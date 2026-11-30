@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod analysis;
+mod audio;
 #[cfg(has_decklink)]
 mod decklink;
 mod files;
@@ -89,12 +90,14 @@ async fn start(state: State<'_, AppState>, source: String, connection: String) -
     drop(previous);
     *state.shared.status.lock().unwrap() = Status::default();
     *state.shared.products.lock().unwrap() = Default::default();
+    *state.shared.audio.lock().unwrap() = None;
 
     let (analyzer, sink) = Analyzer::start(state.shared.clone());
     let (capture, label) = if source == "test" {
         let s = sink.clone();
-        let cap = testsignal::TestSignal::start(state.shared.test_pattern.clone(), move |data, w, h, rb| {
-            s.push_v210(data, w, h, rb)
+        let cap = testsignal::TestSignal::start(state.shared.test_pattern.clone(), move |data, w, h, rb, audio| {
+            s.push_v210(data, w, h, rb);
+            s.push_audio(audio, testsignal::AUDIO_CHANNELS);
         });
         sink.set_format("1080p25 (test)".into(), testsignal::FPS, Some(10), false);
         (Capture::Test(cap), "Test signal".to_string())
@@ -248,6 +251,9 @@ struct RecordIn {
     folder: String,
     file_name: String,
     ffmpeg: String,
+    /// "off", "first" (channels 1-2) or "all" (every pair as a track).
+    #[serde(default)]
+    audio: String,
 }
 
 /// Which FFmpeg would be used, and its version.
@@ -290,6 +296,12 @@ async fn start_recording(app: tauri::AppHandle, state: State<'_, AppState>, opti
         crf: options.crf.clamp(0, 51),
         matrix,
         interlaced,
+        audio: match options.audio.as_str() {
+            "off" => recorder::AudioMode::Off,
+            "all" => recorder::AudioMode::AllPairs,
+            _ => recorder::AudioMode::FirstPair,
+        },
+        audio_channels: st.audio_channels,
     };
     let fps = st.fps.unwrap_or(25.0);
     let rec = recorder::Recorder::start(opts, st.width, st.height, st.row_bytes, fps)?;
@@ -305,7 +317,7 @@ fn finish_recording(state: &AppState) -> Option<serde_json::Value> {
     let result = match rec.finish() {
         Ok(s) => json!({
             "ok": true, "path": s.output.display().to_string(), "frames": s.frames,
-            "dropped": s.dropped, "seconds": s.seconds,
+            "dropped": s.dropped, "seconds": s.seconds, "audioTracks": s.audio_tracks,
         }),
         Err(e) => json!({ "ok": false, "error": e }),
     };
@@ -378,6 +390,8 @@ fn get_status(state: State<'_, AppState>) -> serde_json::Value {
             "seconds": r.seconds(),
             "frames": r.stats.frames.load(Ordering::Relaxed),
             "dropped": r.stats.dropped.load(Ordering::Relaxed),
+            "audioTracks": r.audio_tracks(),
+            "audioDropped": r.stats.audio_dropped.load(Ordering::Relaxed),
         })),
         "lastRecording": state.last_recording.lock().unwrap().clone(),
         "lut": state.shared.lut.lock().unwrap().as_ref().map(|l| json!({ "name": l.name, "view": l.view, "measure": l.measure })),
@@ -394,6 +408,7 @@ fn get_status(state: State<'_, AppState>) -> serde_json::Value {
         "width": st.width,
         "height": st.height,
         "noSignal": st.no_signal,
+        "audioChannels": st.audio_channels,
         "framesReceived": st.frames_received,
         "framesAnalyzed": st.frames_analyzed,
         "minCode": stats.map(|s| s.min_code),
@@ -417,6 +432,48 @@ fn get_frame(state: State<'_, AppState>, want: u32, after: u32) -> Response {
         return Response::new(encode_empty(products.seq));
     }
     Response::new(products.encode(want))
+}
+
+// ---------- audio ----------
+
+/// Audio measurements as raw little-endian f32 values (see `AudioMeter::snapshot`).
+/// Empty when the source has no audio. `after` is the last loudness block the
+/// UI has; `source` is the spectrum source: "pair:N" or "ch:N".
+#[tauri::command]
+fn get_audio(state: State<'_, AppState>, after: f64, pair: usize, source: String, gonio: usize) -> Response {
+    let spectrum = match source.split_once(':') {
+        Some(("ch", n)) => audio::SpectrumSource::Channel(n.parse().unwrap_or(0)),
+        Some((_, n)) => audio::SpectrumSource::Pair(n.parse().unwrap_or(0)),
+        None => audio::SpectrumSource::Pair(0),
+    };
+    let mut guard = state.shared.audio.lock().unwrap();
+    let Some(meter) = guard.as_mut() else { return Response::new(Vec::new()) };
+    let values = meter.snapshot(after.max(0.0) as u64, pair, spectrum, gonio.min(4096));
+    Response::new(values.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>())
+}
+
+/// Which channels count for loudness: "stereo" (with `pair`), "5.1" or "7.1".
+/// Changing it starts a new integrated measurement.
+#[tauri::command]
+fn set_audio_options(state: State<'_, AppState>, layout: String, pair: usize) {
+    let layout = match layout.as_str() {
+        "5.1" => audio::Layout::Surround51,
+        "7.1" => audio::Layout::Surround71,
+        _ => audio::Layout::Stereo(pair.min(15)),
+    };
+    let options = audio::AudioOptions { layout };
+    *state.shared.audio_options.lock().unwrap() = options;
+    if let Some(m) = state.shared.audio.lock().unwrap().as_mut() {
+        m.set_options(options);
+    }
+}
+
+/// Start a new integrated loudness, loudness range and maximum measurement.
+#[tauri::command]
+fn reset_loudness(state: State<'_, AppState>) {
+    if let Some(m) = state.shared.audio.lock().unwrap().as_mut() {
+        m.reset_loudness();
+    }
 }
 
 fn main() {
@@ -446,7 +503,10 @@ fn main() {
             start,
             stop,
             get_status,
-            get_frame
+            get_frame,
+            get_audio,
+            set_audio_options,
+            reset_loudness
         ])
         .run(tauri::generate_context!())
         .expect("error while running Video Analyser");

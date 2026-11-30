@@ -160,6 +160,7 @@ struct Session {
     dl_frame_cb on_frame = nullptr;
     dl_format_cb on_format = nullptr;
     void* user = nullptr;
+    int32_t audio_channels = 0;
     std::atomic<bool> closing{false};
 };
 
@@ -196,15 +197,33 @@ HRESULT InputCallback::VideoInputFormatChanged(BMDVideoInputFormatChangedEvents 
 }
 
 HRESULT InputCallback::VideoInputFrameArrived(IDeckLinkVideoInputFrame* frame,
-                                              IDeckLinkAudioInputPacket* /*audio*/) {
+                                              IDeckLinkAudioInputPacket* audio) {
     Session* s = m_session;
-    if (!frame || s->closing || !s->on_frame) return S_OK;
+    if (s->closing || !s->on_frame) return S_OK;
 
-    if (frame->GetFlags() & bmdFrameHasNoInputSource) {
-        s->on_frame(s->user, nullptr, 0, 0, 0, 1);
+    const int32_t* samples = nullptr;
+    int32_t sample_frames = 0;
+    if (audio && s->audio_channels > 0) {
+        void* abytes = nullptr;
+        if (audio->GetBytes(&abytes) == S_OK && abytes) {
+            samples = static_cast<const int32_t*>(abytes);
+            sample_frames = (int32_t)audio->GetSampleFrameCount();
+        }
+    }
+    const int32_t ach = s->audio_channels;
+
+    if (!frame) {
+        if (samples) s->on_frame(s->user, nullptr, 0, 0, 0, 0, samples, sample_frames, ach);
         return S_OK;
     }
-    if (frame->GetPixelFormat() != bmdFormat10BitYUV) return S_OK;
+    if (frame->GetFlags() & bmdFrameHasNoInputSource) {
+        s->on_frame(s->user, nullptr, 0, 0, 0, 1, nullptr, 0, 0);
+        return S_OK;
+    }
+    if (frame->GetPixelFormat() != bmdFormat10BitYUV) {
+        if (samples) s->on_frame(s->user, nullptr, 0, 0, 0, 0, samples, sample_frames, ach);
+        return S_OK;
+    }
 
     void* bytes = nullptr;
 #if DL_HAS_VIDEO_BUFFER
@@ -219,10 +238,8 @@ HRESULT InputCallback::VideoInputFrameArrived(IDeckLinkVideoInputFrame* frame,
     frame->GetBytes(&bytes);
 #endif
 
-    if (bytes) {
-        s->on_frame(s->user, static_cast<const uint8_t*>(bytes), (int32_t)frame->GetWidth(),
-                    (int32_t)frame->GetHeight(), (int32_t)frame->GetRowBytes(), 0);
-    }
+    s->on_frame(s->user, static_cast<const uint8_t*>(bytes), bytes ? (int32_t)frame->GetWidth() : 0,
+                (int32_t)frame->GetHeight(), (int32_t)frame->GetRowBytes(), 0, samples, sample_frames, ach);
 
 #if DL_HAS_VIDEO_BUFFER
     buffer->EndAccess(bmdBufferAccessRead);
@@ -237,6 +254,7 @@ void destroy(Session* s) {
     if (s->input) {
         s->input->StopStreams();
         s->input->DisableVideoInput();
+        if (s->audio_channels > 0) s->input->DisableAudioInput();
         s->input->SetCallback(nullptr);
         s->input->Release();
     }
@@ -293,9 +311,11 @@ extern "C" void* dl_open(int32_t index, int32_t connection, dl_frame_cb on_frame
     }
 
     dl_bool_t supports_detection = false;
+    int64_t max_audio = 2;
     IDeckLinkProfileAttributes* attrs = nullptr;
     if (s->device->QueryInterface(IID_IDeckLinkProfileAttributes, (void**)&attrs) == S_OK) {
         attrs->GetFlag(BMDDeckLinkSupportsInputFormatDetection, &supports_detection);
+        attrs->GetInt(BMDDeckLinkMaximumAudioChannels, &max_audio);
         attrs->Release();
     }
     if (!supports_detection) {
@@ -329,6 +349,13 @@ extern "C" void* dl_open(int32_t index, int32_t connection, dl_frame_cb on_frame
                 "Could not enable video input. Is the device in use by another application (OBS, Media Express)?");
         destroy(s);
         return nullptr;
+    }
+    // Embedded audio: 48 kHz, 32-bit, as many channels as the device offers (up to 16).
+    // Capture works without it, so a failure here only means no audio.
+    const int32_t channels = max_audio >= 16 ? 16 : (max_audio >= 8 ? 8 : 2);
+    if (s->input->EnableAudioInput(bmdAudioSampleRate48kHz, bmdAudioSampleType32bitInteger,
+                                   (uint32_t)channels) == S_OK) {
+        s->audio_channels = channels;
     }
     if (s->input->StartStreams() != S_OK) {
         set_err(err, err_len, "Could not start capture streams.");

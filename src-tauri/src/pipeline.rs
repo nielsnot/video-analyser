@@ -5,6 +5,7 @@
 //! with the previous frame, the new one is dropped. The scopes then simply
 //! update at whatever rate the analyser can keep up with.
 
+use crate::audio::{AudioMeter, AudioOptions};
 use crate::analysis::{code_to_percent, mask, resolve_matrix, FrameAnalyzer, FrameStats, LutUse, Matrix, Products};
 use crate::lut::{Cube, YccLut};
 use crate::recorder::Recorder;
@@ -29,6 +30,8 @@ pub struct Status {
     pub no_signal: bool,
     pub frames_received: u64,
     pub frames_analyzed: u64,
+    /// Embedded audio channels, 0 when the source has no audio.
+    pub audio_channels: usize,
     pub stats: Option<FrameStats>,
     pub error: Option<String>,
 }
@@ -61,6 +64,10 @@ pub struct Shared {
     pub lut: Mutex<Option<LutSetting>>,
     /// Running recording, if any. Receives every captured frame.
     pub recorder: Mutex<Option<Recorder>>,
+    /// Audio measurements; every audio packet goes through here.
+    pub audio: Mutex<Option<AudioMeter>>,
+    /// Audio settings, kept when the meter is recreated.
+    pub audio_options: Mutex<AudioOptions>,
 }
 
 #[derive(Clone)]
@@ -85,6 +92,8 @@ impl Default for Shared {
             probe_line: AtomicU32::new(0.5f32.to_bits()),
             lut: Mutex::new(None),
             recorder: Mutex::new(None),
+            audio: Mutex::new(None),
+            audio_options: Mutex::default(),
         }
     }
 }
@@ -127,10 +136,34 @@ impl FrameSink {
         if let Some(rec) = self.shared.recorder.lock().unwrap().as_ref() {
             rec.push(data, width, height, row_bytes);
         }
+        if let Some(meter) = self.shared.audio.lock().unwrap().as_mut() {
+            meter.video_frame(mean_luma_pct(data, width, height, row_bytes));
+        }
         let mut slot = self.slot.frame.lock().unwrap();
         if slot.is_none() {
             *slot = Some(Frame { data: data[..needed].to_vec(), width, height, row_bytes });
             self.slot.cv.notify_one();
+        }
+    }
+
+    /// Offer the audio that came with a frame: interleaved 32-bit samples at
+    /// 48 kHz. Call this after `push_v210` for the same frame.
+    pub fn push_audio(&self, samples: &[i32], channels: usize) {
+        if channels == 0 || samples.is_empty() {
+            return;
+        }
+        {
+            let mut guard = self.shared.audio.lock().unwrap();
+            if guard.as_ref().map(|m| m.channels()) != Some(channels) {
+                let mut meter = AudioMeter::new(channels);
+                meter.set_options(*self.shared.audio_options.lock().unwrap());
+                *guard = Some(meter);
+                self.shared.status.lock().unwrap().audio_channels = channels;
+            }
+            guard.as_mut().unwrap().process_i32(samples);
+        }
+        if let Some(rec) = self.shared.recorder.lock().unwrap().as_ref() {
+            rec.push_audio(samples, channels);
         }
     }
 
@@ -147,6 +180,25 @@ impl FrameSink {
         st.source_bit_depth = bit_depth;
         st.source_is_rgb = is_rgb;
     }
+}
+
+/// Average luma (percent) of a sparse grid of pixels, for the A/V sync flash detector.
+pub fn mean_luma_pct(data: &[u8], width: usize, height: usize, row_bytes: usize) -> f32 {
+    let mut sum = 0u64;
+    let mut n = 0u64;
+    for line in (0..height).step_by(16) {
+        let row = &data[line * row_bytes..];
+        for g in (0..width / 6).step_by(8) {
+            let o = g * 16;
+            let w0 = u32::from_le_bytes([row[o], row[o + 1], row[o + 2], row[o + 3]]);
+            sum += ((w0 >> 10) & 0x3ff) as u64;
+            n += 1;
+        }
+    }
+    if n == 0 {
+        return 0.0;
+    }
+    code_to_percent(sum as f32 / n as f32)
 }
 
 /// The analysis worker thread. Stops when dropped.

@@ -4,20 +4,37 @@
 //! skips frames when busy). Frames go through a bounded queue to a writer
 //! thread, which converts v210 to planar 10-bit 4:2:2 and pipes it into an
 //! `ffmpeg` process. If the encoder can't keep up, frames are dropped and
-//! counted instead of stalling the capture.
+//! counted instead of stalling the capture; the next frame is then written
+//! twice, so the picture keeps its length and stays in sync with the sound.
+//!
+//! Embedded audio goes to FFmpeg over a local TCP connection (a second input
+//! next to the video on stdin), which works the same on every platform. Each
+//! stereo pair becomes an AAC track.
 
 use crate::analysis::Matrix;
 use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Frames that may wait for the encoder (about half a second at 25 fps).
 const QUEUE_FRAMES: usize = 12;
+/// Audio packets that may wait (about ten seconds at 25 fps).
+const QUEUE_AUDIO: usize = 250;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AudioMode {
+    Off,
+    /// Channels 1-2 as one stereo AAC track.
+    FirstPair,
+    /// Every stereo pair as its own AAC track.
+    AllPairs,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Codec {
@@ -37,12 +54,29 @@ pub struct RecordOptions {
     pub crf: u32,
     pub matrix: Matrix,
     pub interlaced: bool,
+    pub audio: AudioMode,
+    /// Embedded audio channels of the source (0 = none).
+    pub audio_channels: usize,
+}
+
+impl RecordOptions {
+    /// Number of stereo AAC tracks that will be written.
+    pub fn audio_tracks(&self) -> usize {
+        match (self.audio, self.audio_channels) {
+            (_, 0) | (AudioMode::Off, _) => 0,
+            (AudioMode::FirstPair, _) => 1,
+            (AudioMode::AllPairs, n) => n.div_ceil(2),
+        }
+    }
 }
 
 #[derive(Default)]
 pub struct RecordStats {
     pub frames: AtomicU64,
     pub dropped: AtomicU64,
+    /// Frames still to be repeated to make up for dropped ones.
+    owed: AtomicU64,
+    pub audio_dropped: AtomicU64,
 }
 
 #[derive(Clone, Debug)]
@@ -51,11 +85,18 @@ pub struct RecordSummary {
     pub frames: u64,
     pub dropped: u64,
     pub seconds: f64,
+    pub audio_tracks: usize,
 }
 
 pub struct Recorder {
     tx: Option<SyncSender<Vec<u8>>>,
+    audio_tx: Option<SyncSender<Vec<i32>>>,
+    audio_channels: usize,
+    audio_tracks: usize,
+    /// Audio is only accepted once the first video frame is on its way.
+    video_started: AtomicBool,
     handle: Option<JoinHandle<Result<(), String>>>,
+    audio_handle: Option<JoinHandle<()>>,
     width: usize,
     height: usize,
     row_bytes: usize,
@@ -120,7 +161,8 @@ pub fn fps_rational(fps: f64) -> String {
     }
 }
 
-pub fn ffmpeg_args(opts: &RecordOptions, width: usize, height: usize, fps: f64) -> Vec<String> {
+/// FFmpeg arguments. `audio_port` is the local TCP port FFmpeg reads the audio from.
+pub fn ffmpeg_args(opts: &RecordOptions, width: usize, height: usize, fps: f64, audio_port: Option<u16>) -> Vec<String> {
     let (matrix, primaries, trc) = match opts.matrix {
         Matrix::Rec601 => ("smpte170m", "smpte170m", "bt709"),
         Matrix::Rec709 => ("bt709", "bt709", "bt709"),
@@ -136,6 +178,25 @@ pub fn ffmpeg_args(opts: &RecordOptions, width: usize, height: usize, fps: f64) 
     .collect();
     a.push(format!("{width}x{height}"));
     a.extend(["-r".into(), fps_rational(fps), "-color_range".into(), "tv".into(), "-i".into(), "-".into()]);
+    let tracks = if audio_port.is_some() { opts.audio_tracks() } else { 0 };
+    if let Some(port) = audio_port.filter(|_| tracks > 0) {
+        a.extend(
+            ["-thread_queue_size", "1024", "-f", "s32le", "-ar", "48000", "-ac"].map(String::from),
+        );
+        a.push(opts.audio_channels.to_string());
+        a.extend(["-i".into(), format!("tcp://127.0.0.1:{port}")]);
+        let last = opts.audio_channels - 1;
+        let graph: Vec<String> = (0..tracks)
+            .map(|t| format!("[1:a]pan=stereo|c0=c{}|c1=c{}[a{t}]", (t * 2).min(last), (t * 2 + 1).min(last)))
+            .collect();
+        a.extend(["-filter_complex".into(), graph.join(";"), "-map".into(), "0:v".into()]);
+        for t in 0..tracks {
+            a.extend(["-map".into(), format!("[a{t}]")]);
+            a.push(format!("-metadata:s:a:{t}"));
+            a.push(format!("title=Channels {}-{}", t * 2 + 1, t * 2 + 2));
+        }
+        a.extend(["-c:a", "aac", "-b:a", "256k"].map(String::from));
+    }
     match opts.codec {
         Codec::H264 => a.extend(
             ["-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-profile:v", "high"].map(String::from),
@@ -195,6 +256,23 @@ pub fn v210_to_planar(data: &[u8], width: usize, height: usize, row_bytes: usize
     }
 }
 
+/// Wait for FFmpeg to connect to the audio port; give up after `timeout`.
+fn accept_with_timeout(listener: &TcpListener, timeout: Duration) -> Option<TcpStream> {
+    listener.set_nonblocking(true).ok()?;
+    let until = Instant::now() + timeout;
+    while Instant::now() < until {
+        match listener.accept() {
+            Ok((sock, _)) => {
+                sock.set_nonblocking(false).ok()?;
+                return Some(sock);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(Duration::from_millis(10)),
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
 impl Recorder {
     pub fn start(opts: RecordOptions, width: usize, height: usize, row_bytes: usize, fps: f64) -> Result<Self, String> {
         let ffmpeg = locate_ffmpeg(&opts.ffmpeg).ok_or_else(|| {
@@ -207,8 +285,15 @@ impl Recorder {
         if let Some(dir) = opts.output.parent() {
             std::fs::create_dir_all(dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
         }
+        let tracks = opts.audio_tracks();
+        let listener = if tracks > 0 {
+            Some(TcpListener::bind("127.0.0.1:0").map_err(|e| format!("Could not open a local port for the audio: {e}"))?)
+        } else {
+            None
+        };
+        let port = listener.as_ref().and_then(|l| l.local_addr().ok()).map(|a| a.port());
         let mut child = command(&ffmpeg)
-            .args(ffmpeg_args(&opts, width, height, fps))
+            .args(ffmpeg_args(&opts, width, height, fps, port))
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
@@ -229,16 +314,44 @@ impl Recorder {
         let (tx, rx) = sync_channel::<Vec<u8>>(QUEUE_FRAMES);
         let stats = Arc::new(RecordStats::default());
         let stats2 = stats.clone();
+
+        let (audio_tx, audio_handle) = match listener {
+            Some(listener) => {
+                let (atx, arx) = sync_channel::<Vec<i32>>(QUEUE_AUDIO);
+                let h = std::thread::Builder::new()
+                    .name("recorder-audio".into())
+                    .spawn(move || {
+                        let Some(mut sock) = accept_with_timeout(&listener, Duration::from_secs(15)) else { return };
+                        let _ = sock.set_nodelay(true);
+                        let mut bytes = Vec::new();
+                        for packet in arx {
+                            bytes.clear();
+                            bytes.extend(packet.iter().flat_map(|s| s.to_le_bytes()));
+                            if sock.write_all(&bytes).is_err() {
+                                break;
+                            }
+                        }
+                        // Closing the socket ends FFmpeg's audio input.
+                    })
+                    .map_err(|e| e.to_string())?;
+                (Some(atx), Some(h))
+            }
+            None => (None, None),
+        };
         let handle = std::thread::Builder::new()
             .name("recorder".into())
             .spawn(move || {
                 let mut planar = Vec::new();
                 let mut write_error = None;
-                for frame in rx {
+                'frames: for frame in rx {
                     v210_to_planar(&frame, width, height, row_bytes, &mut planar);
-                    if let Err(e) = stdin.write_all(&planar) {
-                        write_error = Some(e.to_string());
-                        break;
+                    // One write for the frame itself, plus one per dropped frame to make up for.
+                    let repeats = stats2.owed.swap(0, Ordering::Relaxed);
+                    for _ in 0..=repeats {
+                        if let Err(e) = stdin.write_all(&planar) {
+                            write_error = Some(e.to_string());
+                            break 'frames;
+                        }
                     }
                     stats2.frames.fetch_add(1, Ordering::Relaxed);
                 }
@@ -257,7 +370,12 @@ impl Recorder {
 
         Ok(Self {
             tx: Some(tx),
+            audio_tx,
+            audio_channels: opts.audio_channels,
+            audio_tracks: tracks,
+            video_started: AtomicBool::new(false),
             handle: Some(handle),
+            audio_handle,
             width,
             height,
             row_bytes,
@@ -276,9 +394,29 @@ impl Recorder {
                 Some(Ok(())) => true,
                 Some(Err(TrySendError::Full(_))) | Some(Err(TrySendError::Disconnected(_))) | None => false,
             };
-        if !sent {
+        if sent {
+            self.video_started.store(true, Ordering::Relaxed);
+        } else {
             self.stats.dropped.fetch_add(1, Ordering::Relaxed);
+            if self.video_started.load(Ordering::Relaxed) {
+                self.stats.owed.fetch_add(1, Ordering::Relaxed);
+            }
         }
+    }
+
+    /// Offer the audio of a frame (interleaved 32-bit). Never blocks.
+    pub fn push_audio(&self, samples: &[i32], channels: usize) {
+        let Some(tx) = self.audio_tx.as_ref() else { return };
+        if channels != self.audio_channels || !self.video_started.load(Ordering::Relaxed) {
+            return;
+        }
+        if tx.try_send(samples.to_vec()).is_err() {
+            self.stats.audio_dropped.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    pub fn audio_tracks(&self) -> usize {
+        self.audio_tracks
     }
 
     pub fn seconds(&self) -> f64 {
@@ -288,12 +426,17 @@ impl Recorder {
     /// Stop recording, wait for FFmpeg to finish the file.
     pub fn finish(mut self) -> Result<RecordSummary, String> {
         drop(self.tx.take());
+        drop(self.audio_tx.take());
+        if let Some(h) = self.audio_handle.take() {
+            let _ = h.join();
+        }
         let result = self.handle.take().map(|h| h.join().unwrap_or_else(|_| Err("Recorder thread failed".into())));
         let summary = RecordSummary {
             output: self.output.clone(),
             frames: self.stats.frames.load(Ordering::Relaxed),
             dropped: self.stats.dropped.load(Ordering::Relaxed),
             seconds: self.seconds(),
+            audio_tracks: self.audio_tracks,
         };
         match result {
             Some(Err(e)) => Err(e),
@@ -305,6 +448,10 @@ impl Recorder {
 impl Drop for Recorder {
     fn drop(&mut self) {
         drop(self.tx.take());
+        drop(self.audio_tx.take());
+        if let Some(h) = self.audio_handle.take() {
+            let _ = h.join();
+        }
         if let Some(h) = self.handle.take() {
             let _ = h.join();
         }
@@ -371,7 +518,16 @@ mod tests {
                 continue;
             }
             let output = dir.join(format!("{codec:?}.mp4"));
-            let opts = RecordOptions { ffmpeg: String::new(), output: output.clone(), codec, crf: 18, matrix: Matrix::Rec709, interlaced: false };
+            let opts = RecordOptions {
+                ffmpeg: String::new(),
+                output: output.clone(),
+                codec,
+                crf: 18,
+                matrix: Matrix::Rec709,
+                interlaced: false,
+                audio: AudioMode::Off,
+                audio_channels: 0,
+            };
             let (w, h) = (320, 180);
             let rb = v210_row_bytes(w);
             let rec = Recorder::start(opts, w, h, rb, 25.0).expect("start");
@@ -402,6 +558,74 @@ mod tests {
                 Codec::H265 => assert!((990..=1010).contains(&v), "H.265 super-white {v}"),
             }
         }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Records video with 8 channels of audio (all pairs) and checks the tracks,
+    /// the levels and that sound and picture have the same length.
+    #[test]
+    fn records_audio_tracks() {
+        let Some(ffmpeg) = locate_ffmpeg("") else {
+            eprintln!("FFmpeg not found, skipping");
+            return;
+        };
+        let encoders = String::from_utf8_lossy(&command(&ffmpeg).args(["-hide_banner", "-encoders"]).output().unwrap().stdout).to_string();
+        if !encoders.contains("libx264") {
+            eprintln!("libx264 not available, skipping");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("va-rec-audio-{}", std::process::id()));
+        let output = dir.join("audio.mp4");
+        let opts = RecordOptions {
+            ffmpeg: String::new(),
+            output: output.clone(),
+            codec: Codec::H264,
+            crf: 23,
+            matrix: Matrix::Rec709,
+            interlaced: false,
+            audio: AudioMode::AllPairs,
+            audio_channels: 8,
+        };
+        let (w, h) = (320, 180);
+        let rb = v210_row_bytes(w);
+        let rec = Recorder::start(opts, w, h, rb, 25.0).expect("start");
+        assert_eq!(rec.audio_tracks(), 4);
+        let mut audio = Vec::new();
+        for t in 0..50u64 {
+            let (data, rb) = frame(w, h, t as usize);
+            rec.push(&data, w, h, rb);
+            crate::testsignal::render_audio(crate::testsignal::Pattern::Bars, t, &mut audio);
+            rec.push_audio(&audio, 8);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let summary = rec.finish().expect("finish");
+        assert_eq!(summary.audio_tracks, 4);
+        let probe = command(&ffmpeg.with_file_name(if cfg!(windows) { "ffprobe.exe" } else { "ffprobe" }))
+            .args(["-v", "error", "-show_entries", "stream=codec_type,channels,duration", "-of", "csv=p=0"])
+            .arg(&output)
+            .output();
+        if let Ok(out) = probe {
+            let text = String::from_utf8_lossy(&out.stdout).to_string();
+            let audio_lines: Vec<&str> = text.lines().filter(|l| l.starts_with("audio")).collect();
+            assert_eq!(audio_lines.len(), 4, "{text}");
+            let durations: Vec<f64> = text.lines().filter_map(|l| l.rsplit(',').next()?.parse().ok()).collect();
+            let (min, max) = durations.iter().fold((f64::MAX, 0.0f64), |a, &d| (a.0.min(d), a.1.max(d)));
+            assert!(max - min < 0.1, "durations differ: {text}");
+            assert!((max - 2.0).abs() < 0.1, "length: {text}");
+        }
+        // Track 1 holds the line-up tone: about -18 dBFS on the right channel.
+        let pcm = command(&ffmpeg)
+            .args(["-v", "error", "-i"])
+            .arg(&output)
+            .args(["-map", "0:a:0", "-f", "f32le", "-ac", "2", "-"])
+            .output()
+            .unwrap()
+            .stdout;
+        let right: Vec<f32> = pcm.chunks_exact(8).map(|c| f32::from_le_bytes([c[4], c[5], c[6], c[7]])).collect();
+        assert!(right.len() > 48_000);
+        let peak = right[4800..].iter().fold(0.0f32, |a, &v| a.max(v.abs()));
+        let dbfs = 20.0 * peak.log10();
+        assert!((dbfs + 18.0).abs() < 1.0, "line-up level {dbfs}");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

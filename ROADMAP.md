@@ -38,14 +38,14 @@ Each phase is released and tested before the next one starts.
 - [x] Colour inspector (magnified vectorscope on skin and six colours)
 - [x] Vectorscope extras: HSV and opponent projections; semicircle, skin quadrant and rectangle layouts
 
-## Phase 4: Audio (postponed)
+## Phase 4: Audio (v0.7.0) ✅
 
-- [ ] Embedded audio capture from the DeckLink input
-- [ ] Audio meter with peak hold, EBU R128 loudness (momentary, short-term, integrated) and loudness timeline
-- [ ] Phase correlation, goniometer and room meter for 5.1 / 7.1
-- [ ] Audio spectrum (RTA, peak hold, waterfall)
-- [ ] A/V sync measurement (with an audio beep in the A/V sync test pattern)
-- [ ] Audio in recordings
+- [x] Embedded audio capture from the DeckLink input (up to 16 channels, 48 kHz, 32-bit)
+- [x] Audio meter with true peak, peak hold and over counter; EBU R128 loudness (momentary, short-term, integrated, LRA) and loudness timeline
+- [x] Phase correlation, goniometer and room meter for 5.1 / 7.1
+- [x] Audio spectrum (third-octave RTA, line, peak hold, waterfall)
+- [x] A/V sync measurement (with a beep in the A/V sync test pattern), judged against EBU R37
+- [x] Audio in recordings (AAC, one stereo track per pair)
 
 ## Phase 5: Compare and record (v0.5.0) ✅
 

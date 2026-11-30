@@ -203,15 +203,16 @@ export class Tools {
     try {
       return { codec: "h264", crf: 18, folder: "", ffmpeg: "", ...JSON.parse(localStorage.getItem(REC_KEY) || "{}") };
     } catch {
-      return { codec: "h264", crf: 18, folder: "", ffmpeg: "" };
+      return { codec: "h264", crf: 18, folder: "", ffmpeg: "", audio: "first" };
     }
   }
 
   bindRecording() {
     const s = this.loadRecordSettings();
     const codec = this.el("rec-codec"), crf = this.el("rec-crf"), crfOut = this.el("rec-crf-value");
-    const folder = this.el("rec-folder"), ffmpeg = this.el("rec-ffmpeg");
+    const folder = this.el("rec-folder"), ffmpeg = this.el("rec-ffmpeg"), audio = this.el("rec-audio");
     codec.value = s.codec;
+    audio.value = s.audio || "first";
     crf.value = s.crf;
     crfOut.textContent = s.crf;
     folder.value = s.folder;
@@ -219,13 +220,14 @@ export class Tools {
     const save = () => {
       crfOut.textContent = crf.value;
       try {
-        localStorage.setItem(REC_KEY, JSON.stringify({ codec: codec.value, crf: Number(crf.value), folder: folder.value, ffmpeg: ffmpeg.value }));
+        localStorage.setItem(REC_KEY, JSON.stringify({ codec: codec.value, crf: Number(crf.value), folder: folder.value, ffmpeg: ffmpeg.value, audio: audio.value }));
       } catch {
         // not remembered
       }
     };
     for (const input of [codec, crf, folder, ffmpeg]) input.addEventListener("input", save);
     codec.addEventListener("change", save);
+    audio.addEventListener("change", save);
 
     this.el("ffmpeg-check").addEventListener("click", async () => {
       const info = this.el("ffmpeg-info");
@@ -247,7 +249,7 @@ export class Tools {
           this.showResult(r);
         } else {
           const path = await this.app.invoke("start_recording", {
-            options: { codec: codec.value, crf: Number(crf.value), folder: folder.value, fileName: `Video Analyser ${stamp(new Date())}.mp4`, ffmpeg: ffmpeg.value },
+            options: { codec: codec.value, crf: Number(crf.value), folder: folder.value, fileName: `Video Analyser ${stamp(new Date())}.mp4`, ffmpeg: ffmpeg.value, audio: audio.value },
           });
           this.app.notify(`Recording to ${path}`);
         }
@@ -262,8 +264,9 @@ export class Tools {
     if (!r) return;
     this.shownResultKey = JSON.stringify(r);
     if (r.ok) {
-      const dropped = r.dropped ? `, ${r.dropped} frames dropped` : "";
-      this.app.notify(`Saved ${r.path} (${r.frames} frames${dropped})`, { error: r.dropped > 0 });
+      const dropped = r.dropped ? `, ${r.dropped} frames dropped and repeated` : "";
+      const tracks = r.audioTracks ? `, ${r.audioTracks} audio track${r.audioTracks > 1 ? "s" : ""}` : ", no audio";
+      this.app.notify(`Saved ${r.path} (${r.frames} frames${tracks}${dropped})`, { error: r.dropped > 0 });
     } else {
       this.app.notify(r.error, { error: true });
     }
@@ -285,6 +288,9 @@ export class Tools {
       this.el("st-rec-dropped").textContent = String(rec.dropped);
       this.el("st-rec-dropped").classList.toggle("warn", rec.dropped > 0);
       this.el("st-rec-path").textContent = rec.path;
+      const at = rec.audioTracks || 0;
+      this.el("st-rec-audio").textContent = at ? `${at} track${at > 1 ? "s" : ""}${rec.audioDropped ? `, ${rec.audioDropped} packets lost` : ""}` : "None";
+      this.el("st-rec-audio").classList.toggle("warn", rec.audioDropped > 0);
     }
     // Report a finished recording once, also when it ended without the button
     // (for example because the source was stopped).
