@@ -168,6 +168,20 @@ export default {
 
     drawRegions(ctx, rect, app.selection, dpr);
 
+    // Line plot position.
+    if (app.layout && app.layout.panels.some((q) => q.type === "lineplot") && app.probeLine != null) {
+      const y = Math.round(rect.y + (app.probeLine / 100) * rect.h) + 0.5;
+      ctx.save();
+      ctx.strokeStyle = "rgba(0,0,0,0.7)";
+      ctx.lineWidth = 3 * dpr;
+      ctx.beginPath(); ctx.moveTo(rect.x, y); ctx.lineTo(rect.x + rect.w, y); ctx.stroke();
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 1.25 * dpr;
+      ctx.setLineDash([2 * dpr, 3 * dpr]);
+      ctx.beginPath(); ctx.moveTo(rect.x, y); ctx.lineTo(rect.x + rect.w, y); ctx.stroke();
+      ctx.restore();
+    }
+
     if (isFalse(s) && s.falseTable && s.falsePreset !== "spectrum") {
       drawBandTable(ctx, bandShares(histChannel(frame, CH.Y), bandsFor(s)), w, h, dpr);
     }

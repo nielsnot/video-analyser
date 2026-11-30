@@ -51,6 +51,8 @@ pub struct Shared {
     pub test_pattern: Arc<AtomicU8>,
     /// Regions and qualifier limiting the analysis.
     pub selection: Mutex<Selection>,
+    /// Line plot position, 0 (top) .. 1 (bottom), stored as f32 bits.
+    pub probe_line: AtomicU32,
 }
 
 impl Default for Shared {
@@ -62,6 +64,7 @@ impl Default for Shared {
             matrix: AtomicU8::new(0),
             test_pattern: Arc::new(AtomicU8::new(0)),
             selection: Mutex::default(),
+            probe_line: AtomicU32::new(0.5f32.to_bits()),
         }
     }
 }
@@ -173,8 +176,9 @@ fn run(slot: Arc<Slot>, shared: Arc<Shared>) {
         let want = shared.want.load(Ordering::Relaxed) | mask::STATS;
         let matrix = resolve_matrix(shared.matrix.load(Ordering::Relaxed), frame.height);
         let selection = shared.selection.lock().unwrap().clone();
+        let probe = f32::from_bits(shared.probe_line.load(Ordering::Relaxed));
         let (stats, products) =
-            analyzer.analyze(&frame.data, frame.width, frame.height, frame.row_bytes, want, matrix, &selection, seq);
+            analyzer.analyze(&frame.data, frame.width, frame.height, frame.row_bytes, want, matrix, &selection, probe, seq);
         *shared.products.lock().unwrap() = Arc::new(products);
         let mut st = shared.status.lock().unwrap();
         st.frames_analyzed += 1;

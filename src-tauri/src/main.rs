@@ -202,6 +202,12 @@ fn set_selection(state: State<'_, AppState>, selection: SelectionIn) -> Result<(
     Ok(())
 }
 
+/// Position of the line shown by line plots: 0 = top, 1 = bottom.
+#[tauri::command]
+fn set_probe_line(state: State<'_, AppState>, position: f32) {
+    state.shared.probe_line.store(position.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+}
+
 /// Save a text file (e.g. a .cube LUT) to the user's Downloads folder. Returns the full path.
 #[tauri::command]
 async fn save_text_file(app: tauri::AppHandle, name: String, contents: String) -> Result<String, String> {
@@ -280,6 +286,7 @@ fn main() {
             set_test_pattern,
             set_matrix,
             set_selection,
+            set_probe_line,
             save_text_file,
             start,
             stop,

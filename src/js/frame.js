@@ -14,6 +14,8 @@ export const MASK = {
   PREVIEW_Y: 1 << 10,
   PREVIEW_C: 1 << 11,
   DETAIL: 1 << 12,
+  PREVIEW_SEL: 1 << 13,
+  LINE: 1 << 14,
 };
 
 export const CH = { Y: 0, CB: 1, CR: 2, R: 3, G: 4, B: 5 };
@@ -49,6 +51,8 @@ export function parseFrame(result) {
     previewY: null,
     previewC: null,
     detail: null,
+    previewSel: null,
+    line: null,
     wf: [null, null, null, null, null, null],
     vector: null,
     histogram: null,
@@ -81,6 +85,14 @@ export function parseFrame(result) {
       case MASK.DETAIL:
         frame.detail = { width: a, height: b, values: payload };
         break;
+      case MASK.PREVIEW_SEL:
+        frame.previewSel = { width: a, height: b, values: payload };
+        break;
+      case MASK.LINE: {
+        const v = new Uint16Array(bytes.buffer, start, len / 2);
+        frame.line = { width: a, row: b, y: v.subarray(0, a), cb: v.subarray(a, 2 * a), cr: v.subarray(2 * a, 3 * a) };
+        break;
+      }
       case MASK.VECTOR:
         frame.vector = { size: a, counts: new Uint32Array(bytes.buffer, start, len / 4) };
         break;
