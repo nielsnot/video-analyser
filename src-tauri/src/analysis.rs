@@ -6,7 +6,9 @@
 //! and measured exactly. RGB values are derived from YCbCr in the 10-bit code
 //! domain without clamping, so out-of-gamut RGB is measured too.
 
+use crate::selection::{chroma_table, Qualifier, Selection, Selector};
 use std::ops::Range;
+use std::sync::Arc;
 
 /// Waveform image size: 512 columns, 512 rows (two 10-bit codes per row).
 pub const WF_COLS: usize = 512;
@@ -46,6 +48,13 @@ pub mod mask {
     pub const VECTOR: u32 = 1 << 7;
     pub const HISTOGRAM: u32 = 1 << 8;
     pub const STATS: u32 = 1 << 9;
+    /// Preview-sized 10-bit luma (u16 per pixel), for zebra and false colour.
+    pub const PREVIEW_Y: u32 = 1 << 10;
+    /// Preview-sized 10-bit Cb and Cr (two u16 per pixel), for gamut checks.
+    pub const PREVIEW_C: u32 = 1 << 11;
+    /// Preview-sized detail map (u8 per pixel), for focus peaking.
+    pub const DETAIL: u32 = 1 << 12;
+    pub const PREVIEW_ANY: u32 = PREVIEW | PREVIEW_Y | PREVIEW_C | DETAIL;
     /// Waveform bit per channel, indexed by `CH_*`.
     pub const WF: [u32; super::CHANNELS] = [WF_Y, WF_CB, WF_CR, WF_R, WF_G, WF_B];
     pub const DEFAULT: u32 = PREVIEW | WF_Y | STATS;
@@ -213,6 +222,8 @@ pub struct FrameStats {
     /// when RGB was computed for this frame.
     pub rgb_outside_r103: Option<u64>,
     pub matrix: Option<Matrix>,
+    /// Share of the picture that was analysed, when a region or qualifier is active.
+    pub selected_pct: Option<f32>,
 }
 
 impl FrameStats {
@@ -227,7 +238,13 @@ pub struct Preview {
     pub width: usize,
     pub height: usize,
     /// 8-bit RGB, row-major, no padding.
-    pub rgb: Vec<u8>,
+    pub rgb: Option<Vec<u8>>,
+    /// 10-bit luma per preview pixel.
+    pub y: Option<Vec<u16>>,
+    /// 10-bit Cb, Cr per preview pixel (interleaved).
+    pub c: Option<Vec<u16>>,
+    /// Local detail (luma gradient, 0..255) per preview pixel, measured at full resolution.
+    pub detail: Option<Vec<u8>>,
 }
 
 /// Everything the UI can ask for, for one analysed frame.
@@ -272,6 +289,8 @@ struct Band {
     below_black: u64,
     above_white: u64,
     rgb_out: u64,
+    /// Pixels that were analysed (all of them, or the selected ones).
+    included: u64,
 }
 
 impl Band {
@@ -285,6 +304,7 @@ impl Band {
             below_black: 0,
             above_white: 0,
             rgb_out: 0,
+            included: 0,
         }
     }
 
@@ -305,6 +325,7 @@ impl Band {
         self.below_black = 0;
         self.above_white = 0;
         self.rgb_out = 0;
+        self.included = 0;
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -317,13 +338,21 @@ impl Band {
         cols: &[usize],
         w: &Wants,
         coeffs: &RgbCoeffs,
+        sel: &Selector,
     ) {
         let pairs = width.div_ceil(2);
         let mut ly = vec![0i32; width];
         let mut lcb = vec![0i32; pairs];
         let mut lcr = vec![0i32; pairs];
         // Chroma expanded to one value per pixel (simple, vectorisable loops).
-        let (mut pcb, mut pcr) = if w.chroma { (vec![0i32; width], vec![0i32; width]) } else { (vec![], vec![]) };
+        let px_chroma = w.chroma || sel.active;
+        let (mut pcb, mut pcr) = if px_chroma { (vec![0i32; width], vec![0i32; width]) } else { (vec![], vec![]) };
+        // With a selection, the selected pixels of each line are copied into
+        // these compact buffers and everything below runs on them.
+        let mut keep = if sel.active { vec![false; width] } else { vec![] };
+        let cap = if sel.active { width } else { 0 };
+        let (mut sy, mut scb, mut scr) = (Vec::with_capacity(cap), Vec::with_capacity(cap), Vec::with_capacity(cap));
+        let mut scols: Vec<usize> = Vec::with_capacity(cap);
         let (mut lr, mut lg, mut lb) =
             if w.rgb { (vec![0i32; width], vec![0i32; width], vec![0i32; width]) } else { (vec![], vec![], vec![]) };
         let (lo, hi) = (&mut self.lo, &mut self.hi);
@@ -331,10 +360,42 @@ impl Band {
         for line in rows {
             let row = &data[line * row_bytes..line * row_bytes + row_bytes];
             decode_line(row, width, &mut ly, &mut lcb, &mut lcr);
+            if px_chroma {
+                for x in 0..width {
+                    pcb[x] = lcb[x >> 1];
+                    pcr[x] = lcr[x >> 1];
+                }
+            }
+
+            let (ys, cbs, crs, cs): (&[i32], &[i32], &[i32], &[usize]) = if sel.active {
+                let n = sel.line_keep(line, &ly, &pcb, &pcr, &mut keep);
+                sy.clear();
+                scb.clear();
+                scr.clear();
+                scols.clear();
+                if n > 0 {
+                    for x in 0..width {
+                        if keep[x] {
+                            sy.push(ly[x]);
+                            scb.push(pcb[x]);
+                            scr.push(pcr[x]);
+                            scols.push(cols[x]);
+                        }
+                    }
+                }
+                (&sy, &scb, &scr, &scols)
+            } else {
+                (&ly, &pcb, &pcr, cols)
+            };
+            let n = ys.len();
+            if n == 0 {
+                continue;
+            }
+            self.included += n as u64;
 
             // Luma statistics and waveform.
             let (mut l_lo, mut l_hi, mut l_bb, mut l_aw) = (lo[CH_Y], hi[CH_Y], 0u32, 0u32);
-            for &y in &ly {
+            for &y in ys {
                 l_lo = l_lo.min(y);
                 l_hi = l_hi.max(y);
                 l_bb += (y < BLACK_10) as u32;
@@ -345,53 +406,48 @@ impl Band {
             self.below_black += l_bb as u64;
             self.above_white += l_aw as u64;
             if w.wf[CH_Y] {
-                accumulate_wf(&mut self.wf[CH_Y], &ly, cols);
+                accumulate_wf(&mut self.wf[CH_Y], ys, cs);
             }
             if w.hist {
-                accumulate_hist(&mut self.hist[CH_Y * HIST_BINS..(CH_Y + 1) * HIST_BINS], &ly);
+                accumulate_hist(&mut self.hist[CH_Y * HIST_BINS..(CH_Y + 1) * HIST_BINS], ys);
             }
 
             // Chroma.
             if w.chroma {
-                for x in 0..width {
-                    pcb[x] = lcb[x >> 1];
-                    pcr[x] = lcr[x >> 1];
-                }
-                for (c, line) in [(CH_CB, &lcb), (CH_CR, &lcr)] {
+                for (c, line) in [(CH_CB, cbs), (CH_CR, crs)] {
                     let (mut c_lo, mut c_hi) = (lo[c], hi[c]);
-                    for &v in line.iter() {
+                    for &v in line {
                         c_lo = c_lo.min(v);
                         c_hi = c_hi.max(v);
                     }
                     lo[c] = c_lo;
                     hi[c] = c_hi;
-                }
-                if w.vec {
-                    for (&cb, &cr) in lcb.iter().zip(&lcr) {
-                        self.vec[(cr as usize >> 2) * VEC_SIZE + (cb as usize >> 2)] += 1;
-                    }
-                }
-                for (c, line) in [(CH_CB, &pcb), (CH_CR, &pcr)] {
                     if w.wf[c] {
-                        accumulate_wf(&mut self.wf[c], line, cols);
+                        accumulate_wf(&mut self.wf[c], line, cs);
                     }
                     if w.hist {
                         accumulate_hist(&mut self.hist[c * HIST_BINS..(c + 1) * HIST_BINS], line);
+                    }
+                }
+                if w.vec {
+                    for (&cb, &cr) in cbs.iter().zip(crs) {
+                        self.vec[(cr as usize >> 2) * VEC_SIZE + (cb as usize >> 2)] += 1;
                     }
                 }
             }
 
             // RGB.
             if w.rgb {
-                coeffs.rgb_line(&ly, &pcb, &pcr, &mut lr, &mut lg, &mut lb);
+                let (lr, lg, lb) = (&mut lr[..n], &mut lg[..n], &mut lb[..n]);
+                coeffs.rgb_line(ys, cbs, crs, lr, lg, lb);
                 let mut out = 0u32;
-                for x in 0..width {
+                for x in 0..n {
                     let (r, g, b) = (lr[x], lg[x], lb[x]);
                     out += ((r < R103_LO) | (r > R103_HI) | (g < R103_LO) | (g > R103_HI) | (b < R103_LO) | (b > R103_HI))
                         as u32;
                 }
                 self.rgb_out += out as u64;
-                for (c, line) in [(CH_R, &lr), (CH_G, &lg), (CH_B, &lb)] {
+                for (c, line) in [(CH_R, &*lr), (CH_G, &*lg), (CH_B, &*lb)] {
                     let (mut c_lo, mut c_hi) = (lo[c], hi[c]);
                     for &v in line.iter() {
                         c_lo = c_lo.min(v);
@@ -400,7 +456,7 @@ impl Band {
                     lo[c] = c_lo;
                     hi[c] = c_hi;
                     if w.wf[c] {
-                        accumulate_wf(&mut self.wf[c], line, cols);
+                        accumulate_wf(&mut self.wf[c], line, cs);
                     }
                     if w.hist {
                         accumulate_hist(&mut self.hist[c * HIST_BINS..(c + 1) * HIST_BINS], line);
@@ -434,6 +490,7 @@ impl Band {
         self.below_black += other.below_black;
         self.above_white += other.above_white;
         self.rgb_out += other.rgb_out;
+        self.included += other.included;
     }
 }
 
@@ -441,6 +498,7 @@ impl Band {
 /// the work over the available CPU cores.
 pub struct FrameAnalyzer {
     bands: Vec<Band>,
+    chroma_cache: Option<(Qualifier, Matrix, Arc<Vec<bool>>)>,
     threads: usize,
     cols: Vec<usize>,
     width: usize,
@@ -464,6 +522,7 @@ impl FrameAnalyzer {
         let threads = threads.max(1);
         Self {
             bands: (0..threads).map(|_| Band::new()).collect(),
+            chroma_cache: None,
             threads,
             cols: Vec::new(),
             width: 0,
@@ -482,6 +541,7 @@ impl FrameAnalyzer {
         row_bytes: usize,
         want: u32,
         matrix: Matrix,
+        sel: &Selection,
         seq: u32,
     ) -> (FrameStats, Products) {
         let mut stats = FrameStats { matrix: Some(matrix), ..Default::default() };
@@ -502,6 +562,19 @@ impl FrameAnalyzer {
         let wants = Wants { wf, vec, hist, rgb, chroma: rgb || wf[CH_CB] || wf[CH_CR] || vec };
         let coeffs = RgbCoeffs::new(matrix);
 
+        // Regions and qualifier. The qualifier's chroma table is cached.
+        let chroma = sel.qualifier.map(|q| {
+            match &self.chroma_cache {
+                Some((cq, cm, table)) if *cq == q && *cm == matrix => table.clone(),
+                _ => {
+                    let table = Arc::new(chroma_table(&q, matrix));
+                    self.chroma_cache = Some((q, matrix, table.clone()));
+                    table
+                }
+            }
+        });
+        let selector = Selector::new(sel, width, height, chroma);
+
         // Split the frame into bands of whole lines, one per thread.
         let n = self.threads.min(height.div_ceil(64)).max(1);
         let per = height.div_ceil(n);
@@ -511,13 +584,13 @@ impl FrameAnalyzer {
             b.reset(&wants);
         }
         if n == 1 {
-            bands[0].process(data, row_bytes, width, 0..height, cols, &wants, &coeffs);
+            bands[0].process(data, row_bytes, width, 0..height, cols, &wants, &coeffs, &selector);
         } else {
             std::thread::scope(|s| {
                 for (i, band) in bands.iter_mut().enumerate() {
                     let rows = (i * per).min(height)..((i + 1) * per).min(height);
-                    let (wants, coeffs) = (&wants, &coeffs);
-                    s.spawn(move || band.process(data, row_bytes, width, rows, cols, wants, coeffs));
+                    let (wants, coeffs, selector) = (&wants, &coeffs, &selector);
+                    s.spawn(move || band.process(data, row_bytes, width, rows, cols, wants, coeffs, selector));
                 }
             });
             let (first, rest) = bands.split_at_mut(1);
@@ -532,8 +605,11 @@ impl FrameAnalyzer {
             max_code: acc.hi[CH_Y].clamp(0, 1023) as u16,
             below_black: acc.below_black,
             above_white: acc.above_white,
-            total: (width * height) as u64,
+            total: acc.included,
         };
+        if selector.active {
+            stats.selected_pct = Some(acc.included as f32 / (width * height) as f32 * 100.0);
+        }
         for c in 0..CHANNELS {
             if acc.lo[c] <= acc.hi[c] {
                 stats.ranges[c] = Some(ChannelRange { min: acc.lo[c], max: acc.hi[c] });
@@ -560,8 +636,8 @@ impl FrameAnalyzer {
         if wants.hist {
             products.histogram = Some(acc.hist.clone());
         }
-        if want & mask::PREVIEW != 0 {
-            products.preview = Some(make_preview(data, width, height, row_bytes, &coeffs));
+        if want & mask::PREVIEW_ANY != 0 {
+            products.preview = Some(make_preview(data, width, height, row_bytes, &coeffs, want));
         }
         (stats, products)
     }
@@ -681,22 +757,75 @@ pub fn sample_v210(row: &[u8], x: usize) -> (i32, i32, i32) {
     (y as i32, cb as i32, cr as i32)
 }
 
-fn make_preview(data: &[u8], width: usize, height: usize, row_bytes: usize, coeffs: &RgbCoeffs) -> Preview {
+fn make_preview(data: &[u8], width: usize, height: usize, row_bytes: usize, coeffs: &RgbCoeffs, want: u32) -> Preview {
     let pw = width.min(PREVIEW_MAX_W);
     let ph = ((height * pw + width / 2) / width).max(1);
-    let mut rgb = Vec::with_capacity(pw * ph * 3);
+    let (want_rgb, want_y, want_c, want_d) =
+        (want & mask::PREVIEW != 0, want & mask::PREVIEW_Y != 0, want & mask::PREVIEW_C != 0, want & mask::DETAIL != 0);
+    let mut rgb = if want_rgb { Vec::with_capacity(pw * ph * 3) } else { Vec::new() };
+    let mut ys = if want_y { Vec::with_capacity(pw * ph) } else { Vec::new() };
+    let mut cs = if want_c { Vec::with_capacity(pw * ph * 2) } else { Vec::new() };
+    let mut detail = if want_d { Vec::with_capacity(pw * ph) } else { Vec::new() };
     let to8 = |v: i32| (((v - BLACK_10) * 255 + 438) / (WHITE_10 - BLACK_10)).clamp(0, 255) as u8;
+    let sx_of: Vec<usize> = (0..pw).map(|ox| ((ox * 2 + 1) * width / (pw * 2)).min(width - 1)).collect();
+
+    // Luma of the sampled line and its neighbours, for the detail map.
+    let pairs = width.div_ceil(2);
+    let (mut l_prev, mut l_cur, mut l_next) = (vec![0i32; width], vec![0i32; width], vec![0i32; width]);
+    let (mut scratch_cb, mut scratch_cr) = (vec![0i32; pairs], vec![0i32; pairs]);
+    let row = |y: usize| &data[y * row_bytes..y * row_bytes + row_bytes];
+
     for oy in 0..ph {
         let sy = ((oy * 2 + 1) * height / (ph * 2)).min(height - 1);
-        let row = &data[sy * row_bytes..sy * row_bytes + row_bytes];
-        for ox in 0..pw {
-            let sx = ((ox * 2 + 1) * width / (pw * 2)).min(width - 1);
-            let (y, cb, cr) = sample_v210(row, sx);
-            let (r, g, b) = coeffs.rgb(y, cb, cr);
-            rgb.extend_from_slice(&[to8(r), to8(g), to8(b)]);
+        let line = row(sy);
+        for &sx in &sx_of {
+            let (y, cb, cr) = sample_v210(line, sx);
+            if want_rgb {
+                let (r, g, b) = coeffs.rgb(y, cb, cr);
+                rgb.extend_from_slice(&[to8(r), to8(g), to8(b)]);
+            }
+            if want_y {
+                ys.push(y as u16);
+            }
+            if want_c {
+                cs.push(cb as u16);
+                cs.push(cr as u16);
+            }
+        }
+        if want_d {
+            decode_line(row(sy.saturating_sub(1)), width, &mut l_prev, &mut scratch_cb, &mut scratch_cr);
+            decode_line(line, width, &mut l_cur, &mut scratch_cb, &mut scratch_cr);
+            decode_line(row((sy + 1).min(height - 1)), width, &mut l_next, &mut scratch_cb, &mut scratch_cr);
+            for ox in 0..pw {
+                // Largest gradient over the source pixels this preview pixel covers.
+                let x0 = ox * width / pw;
+                let x1 = ((ox + 1) * width / pw).max(x0 + 1).min(width);
+                let mut g = 0i32;
+                for x in x0..x1 {
+                    let gx = (l_cur[(x + 1).min(width - 1)] - l_cur[x.saturating_sub(1)]).abs();
+                    let gy = (l_next[x] - l_prev[x]).abs();
+                    g = g.max(gx + gy);
+                }
+                detail.push((g / 4).min(255) as u8);
+            }
         }
     }
-    Preview { width: pw, height: ph, rgb }
+    Preview {
+        width: pw,
+        height: ph,
+        rgb: want_rgb.then_some(rgb),
+        y: want_y.then_some(ys),
+        c: want_c.then_some(cs),
+        detail: want_d.then_some(detail),
+    }
+}
+
+fn u16s_to_bytes(v: &[u16]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(v.len() * 2);
+    for x in v {
+        out.extend_from_slice(&x.to_le_bytes());
+    }
+    out
 }
 
 fn push_section(out: &mut Vec<u8>, tag: u32, a: u32, b: u32, payload: &[u8]) {
@@ -723,6 +852,8 @@ impl Products {
     /// Header (u32 LE): magic "VAF1", seq, width, height, section count.
     /// Each section: tag (a `mask` bit), a, b, byte length, payload (padded to 4 bytes).
     /// - PREVIEW: a = width, b = height, RGB bytes
+    /// - PREVIEW_Y / PREVIEW_C: a = width, b = height, u16 values (Y, or Cb and Cr interleaved)
+    /// - DETAIL: a = width, b = height, u8 detail values
     /// - WF_*: a = WF_COLS, b = WF_ROWS, u8 intensities
     /// - VECTOR: a = b = VEC_SIZE, u32 counts
     /// - HISTOGRAM: a = HIST_BINS, b = CHANNELS, u32 counts
@@ -733,9 +864,22 @@ impl Products {
             out.extend_from_slice(&v.to_le_bytes());
         }
         let mut count = 0u32;
-        if want & mask::PREVIEW != 0 {
-            if let Some(p) = &self.preview {
-                push_section(&mut out, mask::PREVIEW, p.width as u32, p.height as u32, &p.rgb);
+        if let Some(p) = &self.preview {
+            let (pw, ph) = (p.width as u32, p.height as u32);
+            if let (true, Some(rgb)) = (want & mask::PREVIEW != 0, &p.rgb) {
+                push_section(&mut out, mask::PREVIEW, pw, ph, rgb);
+                count += 1;
+            }
+            if let (true, Some(y)) = (want & mask::PREVIEW_Y != 0, &p.y) {
+                push_section(&mut out, mask::PREVIEW_Y, pw, ph, &u16s_to_bytes(y));
+                count += 1;
+            }
+            if let (true, Some(c)) = (want & mask::PREVIEW_C != 0, &p.c) {
+                push_section(&mut out, mask::PREVIEW_C, pw, ph, &u16s_to_bytes(c));
+                count += 1;
+            }
+            if let (true, Some(d)) = (want & mask::DETAIL != 0, &p.detail) {
+                push_section(&mut out, mask::DETAIL, pw, ph, d);
                 count += 1;
             }
         }
@@ -850,7 +994,10 @@ mod tests {
         | mask::WF_B
         | mask::VECTOR
         | mask::HISTOGRAM
-        | mask::STATS;
+        | mask::STATS
+        | mask::PREVIEW_Y
+        | mask::PREVIEW_C
+        | mask::DETAIL;
 
     #[test]
     fn percent_mapping() {
@@ -872,7 +1019,7 @@ mod tests {
         let (w, h) = (1920, 4);
         let (data, rb) = frame_from_fn(w, h, |x, _| (if x < w / 2 { 20 } else { 1000 }, 512, 512));
         let mut a = FrameAnalyzer::new();
-        let (s, p) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, 1);
+        let (s, p) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &Selection::default(), 1);
         assert_eq!(s.luma.min_code, 20);
         assert_eq!(s.luma.max_code, 1000);
         assert_eq!(s.luma.below_black, (w / 2 * h) as u64);
@@ -891,7 +1038,7 @@ mod tests {
         let (w, h) = (1280, 2);
         let (data, rb) = frame_from_fn(w, h, |x, _| (if x == w - 1 { 1019 } else { 502 }, 512, 512));
         let mut a = FrameAnalyzer::new();
-        let (s, _) = a.analyze(&data, w, h, rb, mask::STATS, Matrix::Rec709, 1);
+        let (s, _) = a.analyze(&data, w, h, rb, mask::STATS, Matrix::Rec709, &Selection::default(), 1);
         assert_eq!(s.luma.total, (w * h) as u64);
         assert_eq!(s.luma.max_code, 1019);
         assert_eq!(s.luma.above_white, 2);
@@ -918,7 +1065,7 @@ mod tests {
         let (w, h) = (12, 2);
         let (data, rb) = frame_from_fn(w, h, |_, _| (y, cb, cr));
         let mut a = FrameAnalyzer::new();
-        let (s, _) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, 1);
+        let (s, _) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &Selection::default(), 1);
         assert_eq!(s.rgb_outside_r103, Some((w * h) as u64));
         assert!(s.ranges[CH_R].unwrap().max > R103_HI);
     }
@@ -929,10 +1076,10 @@ mod tests {
         let (w, h) = (6, 1);
         let (data, rb) = frame_from_fn(w, h, |_, _| (y, cb, cr));
         let mut a = FrameAnalyzer::new();
-        let (_, p) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, 1);
+        let (_, p) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &Selection::default(), 1);
         let v = p.vectorscope.unwrap();
-        assert_eq!(v[(cr as usize >> 2) * VEC_SIZE + (cb as usize >> 2)], 3); // one per pixel pair
-        assert_eq!(v.iter().sum::<u32>(), 3);
+        assert_eq!(v[(cr as usize >> 2) * VEC_SIZE + (cb as usize >> 2)], 6); // one per pixel
+        assert_eq!(v.iter().sum::<u32>(), 6);
         let hist = p.histogram.unwrap();
         assert_eq!(hist[CH_Y * HIST_BINS + y as usize], 6);
         assert_eq!(hist[CH_Y * HIST_BINS..(CH_Y + 1) * HIST_BINS].iter().sum::<u32>(), 6);
@@ -945,11 +1092,13 @@ mod tests {
         let (w, h) = (1920, 1080);
         let (data, rb) = frame_from_fn(w, h, |_, _| (y, cb, cr));
         let mut a = FrameAnalyzer::new();
-        let (_, p) = a.analyze(&data, w, h, rb, mask::PREVIEW, Matrix::Rec709, 1);
+        let (_, p) = a.analyze(&data, w, h, rb, mask::PREVIEW, Matrix::Rec709, &Selection::default(), 1);
         let pv = p.preview.unwrap();
         assert_eq!((pv.width, pv.height), (640, 360));
-        assert_eq!(pv.rgb.len(), 640 * 360 * 3);
-        assert!(pv.rgb[0] > 250 && pv.rgb[1] < 5 && pv.rgb[2] < 5);
+        let rgb = pv.rgb.as_ref().unwrap();
+        assert_eq!(rgb.len(), 640 * 360 * 3);
+        assert!(rgb[0] > 250 && rgb[1] < 5 && rgb[2] < 5);
+        assert!(pv.y.is_none() && pv.detail.is_none());
     }
 
     #[test]
@@ -967,6 +1116,53 @@ mod tests {
     }
 
     #[test]
+    fn preview_luma_chroma_and_detail() {
+        // Left half black, right half white: a vertical edge in the middle.
+        let (w, h) = (1280, 720);
+        let (data, rb) = frame_from_fn(w, h, |x, _| (if x < w / 2 { 64 } else { 940 }, 512, 600));
+        let mut a = FrameAnalyzer::new();
+        let want = mask::PREVIEW_Y | mask::PREVIEW_C | mask::DETAIL;
+        let (_, p) = a.analyze(&data, w, h, rb, want, Matrix::Rec709, &Selection::default(), 1);
+        let pv = p.preview.unwrap();
+        assert!(pv.rgb.is_none());
+        let (pw, ph) = (pv.width, pv.height);
+        assert_eq!((pw, ph), (640, 360));
+        let y = pv.y.unwrap();
+        assert_eq!((y[0], y[pw - 1]), (64, 940));
+        let c = pv.c.unwrap();
+        assert_eq!((c[0], c[1]), (512, 600));
+        let d = pv.detail.unwrap();
+        let row = &d[(ph / 2) * pw..(ph / 2 + 1) * pw];
+        assert_eq!(row[10], 0);
+        assert!(row[pw / 2 - 1].max(row[pw / 2]) > 200, "edge {} {}", row[pw / 2 - 1], row[pw / 2]);
+    }
+
+    #[test]
+    fn selection_limits_the_analysis() {
+        use crate::selection::{Qualifier, Shape};
+        // Left half grey, right half super-white.
+        let (w, h) = (1920, 64);
+        let (data, rb) = frame_from_fn(w, h, |x, _| (if x < w / 2 { 502 } else { 1000 }, 512, 512));
+        let mut a = FrameAnalyzer::new();
+        let left = Selection { shapes: vec![Shape { ellipse: false, x0: 0.0, y0: 0.0, x1: 0.5, y1: 1.0 }], qualifier: None };
+        let (s, p) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &left, 1);
+        assert_eq!(s.luma.total, (w / 2 * h) as u64);
+        assert_eq!(s.luma.max_code, 502);
+        assert_eq!(s.luma.above_white, 0);
+        assert!((s.selected_pct.unwrap() - 50.0).abs() < 0.01);
+        assert_eq!(p.histogram.unwrap()[CH_Y * HIST_BINS + 1000], 0);
+        // The preview still shows the whole picture.
+        assert_eq!(p.preview.unwrap().y.unwrap()[639], 1000);
+
+        // Qualifier on luma only: keep the super-white half.
+        let q = Qualifier { hue_lo: 0.0, hue_hi: 360.0, sat_lo: 0.0, sat_hi: 150.0, y_lo: 941, y_hi: 1023 };
+        let bright = Selection { shapes: vec![], qualifier: Some(q) };
+        let (s, _) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &bright, 2);
+        assert_eq!(s.luma.min_code, 1000);
+        assert_eq!(s.luma.total, (w / 2 * h) as u64);
+    }
+
+    #[test]
     fn parallel_matches_single_thread() {
         let (w, h) = (1280, 720);
         let (data, rb) = frame_from_fn(w, h, |x, y| {
@@ -974,8 +1170,8 @@ mod tests {
         });
         let mut one = FrameAnalyzer::with_threads(1);
         let mut four = FrameAnalyzer::with_threads(4);
-        let (s1, p1) = one.analyze(&data, w, h, rb, ALL, Matrix::Rec709, 1);
-        let (s4, p4) = four.analyze(&data, w, h, rb, ALL, Matrix::Rec709, 1);
+        let (s1, p1) = one.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &Selection::default(), 1);
+        let (s4, p4) = four.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &Selection::default(), 1);
         assert_eq!(s1.luma, s4.luma);
         assert_eq!(s1.ranges, s4.ranges);
         assert_eq!(s1.rgb_outside_r103, s4.rgb_outside_r103);
@@ -987,14 +1183,14 @@ mod tests {
         let (w, h) = (64, 8);
         let (data, rb) = frame_from_fn(w, h, |_, _| (502, 512, 512));
         let mut a = FrameAnalyzer::new();
-        let (_, p) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, 9);
+        let (_, p) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &Selection::default(), 9);
         let bytes = p.encode(ALL);
         let rd = |o: usize| u32::from_le_bytes(bytes[o..o + 4].try_into().unwrap());
         assert_eq!(rd(0), FRAME_MAGIC);
         assert_eq!(rd(4), 9);
         assert_eq!((rd(8), rd(12)), (64, 8));
         let n = rd(16);
-        assert_eq!(n, 10);
+        assert_eq!(n, 13);
         let mut off = 20;
         let mut tags = 0;
         for _ in 0..n {

@@ -27,6 +27,7 @@ export default {
     r103: true,
     peaks: false,
     edgeHistogram: false,
+    markers: [],
   },
   options: [
     { key: "channels", label: "Channels", type: "select", choices: [["luma", "Luma (Y)"], ["rgb", "RGB"], ["chroma", "Chroma (Cb/Cr)"], ["yuv", "YCbCr"], ["yrgb", "YRGB"]] },
@@ -38,6 +39,11 @@ export default {
     { key: "r103", label: "EBU R103 lines (-5 % / 105 %)", type: "check" },
     { key: "peaks", label: "Min / max lines per channel", type: "check" },
     { key: "edgeHistogram", label: "Histogram along the edge", type: "check" },
+    { label: "Double-click the scope to add a level marker; right-click a marker to remove it.", type: "heading" },
+    { label: "Clear markers", type: "action", when: (s) => s.markers && s.markers.length > 0, run: (p, app) => {
+      p.settings.markers = [];
+      app.layout.settingsChanged(p);
+    } },
   ],
 
   needs(s) {
@@ -49,6 +55,26 @@ export default {
 
   create() {
     return { images: {}, trace: null };
+  },
+
+  pointer(kind, e, panel, app) {
+    const s = panel.settings;
+    const hit = codeAt(panel.state, e.x, e.y);
+    if (!hit) return false;
+    if (kind === "dblclick") {
+      s.markers = [...(s.markers || []), hit.code];
+      app.layout.settingsChanged(panel);
+      return true;
+    }
+    if (kind === "contextmenu") {
+      const tol = (6 * panel.state.geom.dpr * 1024) / hit.rect.h; // 6 px in codes
+      const i = (s.markers || []).findIndex((m) => Math.abs(m - hit.code) <= tol);
+      if (i < 0) return false;
+      s.markers = s.markers.filter((_, j) => j !== i);
+      app.layout.settingsChanged(panel);
+      return true;
+    }
+    return false;
   },
 
   draw(canvas, frame, s, state, isNew) {
@@ -140,6 +166,9 @@ export default {
       });
     }
 
+    state.geom = { rects, dpr };
+    drawMarkers(ctx, rects, s, dpr);
+
     if (edge && frame) drawEdgeHistogram(ctx, frame, { x: plot.x + plot.w + 4 * dpr, y: plot.y, w: edge - 6 * dpr, h: plot.h });
 
     if (!frame || !any) drawMessage(ctx, w, h, dpr, idleText(frame));
@@ -147,6 +176,40 @@ export default {
 };
 
 const clampCode = (c) => Math.max(0, Math.min(1023, c));
+
+/** 10-bit code at a y position inside one of the waveform rects, or null. */
+function codeAt(state, x, y) {
+  const g = state.geom;
+  if (!g) return null;
+  const r = g.rects.find((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
+  if (!r) return null;
+  return { code: clampCode(Math.round(1024 - ((y - r.y) / r.h) * 1024 - 0.5)), rect: r };
+}
+
+function drawMarkers(ctx, rects, s, dpr) {
+  const markers = s.markers || [];
+  if (!markers.length) return;
+  const scale = SCALES[s.scale] || SCALES.pct;
+  const seen = new Set();
+  ctx.save();
+  ctx.font = font(dpr, 10);
+  ctx.textAlign = "right";
+  ctx.textBaseline = "bottom";
+  for (const r of rects) {
+    const key = `${r.x},${r.y}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    for (const code of markers) {
+      const y = codeY(r, code);
+      hline(ctx, r.x, r.x + r.w, y, "rgba(255,255,255,0.85)", [8 * dpr, 3 * dpr, 2 * dpr, 3 * dpr], 1.25 * dpr);
+      const pct = ((code - BLACK) / (WHITE - BLACK)) * 100;
+      const label = s.scale === "pct" ? `${pct < 0 ? "\u2212" : ""}${Math.abs(pct).toFixed(1)}%` : scale.fmt(Math.round(pct * 10) / 10);
+      ctx.fillStyle = "#ffffff";
+      ctx.fillText(label, r.x + r.w - 4 * dpr, y - 2 * dpr);
+    }
+  }
+  ctx.restore();
+}
 
 /** Builds (and caches) the coloured trace image of one channel. */
 function channelImage(state, c, wf, s) {

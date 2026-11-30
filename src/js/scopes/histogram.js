@@ -19,7 +19,34 @@ export default {
     { key: "orientation", label: "Orientation", type: "select", choices: [["horizontal", "Horizontal"], ["vertical", "Vertical"]] },
     { key: "scale", label: "Scale", type: "select", choices: [["pct", "Percent"], ["mv", "Millivolts"], ["b8", "8-bit codes"], ["b10", "10-bit codes"]] },
     { key: "log", label: "Logarithmic counts", type: "check" },
+    { label: "In hue or saturation mode, drag across the histogram to measure only that range (sets the qualifier).", type: "heading", when: (s) => s.channels === "hue" || s.channels === "sat" },
   ],
+
+  pointer(kind, e, panel, app) {
+    const g = panel.state.geom;
+    if (!g || (g.kind !== "hue" && g.kind !== "sat")) return false;
+    const { r, vertical } = g;
+    const t = vertical ? 1 - (e.y - r.y) / r.h : (e.x - r.x) / r.w;
+    const max = g.kind === "hue" ? 360 : 150;
+    const v = Math.max(0, Math.min(max, Math.round(t * max)));
+    const st = panel.state;
+    if (kind === "down" && e.button === 0) {
+      st.drag = { from: v, to: v };
+      return true;
+    }
+    if (!st.drag) return false;
+    st.drag.to = v;
+    if (kind === "up") {
+      const lo = Math.min(st.drag.from, st.drag.to);
+      const hi = Math.max(st.drag.from, st.drag.to);
+      st.drag = null;
+      if (hi - lo >= 1) {
+        const patch = g.kind === "hue" ? { hueLo: lo, hueHi: hi } : { satLo: lo, satHi: hi };
+        app.selection.setQualifier({ ...patch, enabled: true });
+      }
+    }
+    return true;
+  },
 
   needs(s) {
     return s.channels === "hue" || s.channels === "sat" ? MASK.VECTOR : MASK.HISTOGRAM;
@@ -54,7 +81,9 @@ export default {
       axis = levelAxis(SCALES[s.scale] || SCALES.pct);
     }
 
+    panelGeom(_state, r, vertical, s.channels);
     axis.background(ctx, r, vertical, dpr);
+    if (s.channels === "hue" || s.channels === "sat") drawRange(ctx, r, vertical, s.channels, app.selection, _state, dpr);
     if (series) {
       for (const ser of series) drawSeries(ctx, r, vertical, ser, s.log, axis);
     }
@@ -62,6 +91,40 @@ export default {
     if (!series) drawMessage(ctx, w, h, dpr, idleText(frame));
   },
 };
+
+function panelGeom(state, r, vertical, kind) {
+  state.geom = { r, vertical, kind };
+}
+
+/** Shade the qualifier range (or the range being dragged) on a hue / sat histogram. */
+function drawRange(ctx, r, vertical, kind, selection, state, dpr) {
+  const max = kind === "hue" ? 360 : 150;
+  let range = null;
+  if (state.drag) range = [Math.min(state.drag.from, state.drag.to), Math.max(state.drag.from, state.drag.to)];
+  else if (selection && selection.qualifier.enabled) {
+    const q = selection.qualifier;
+    range = kind === "hue" ? [Number(q.hueLo), Number(q.hueHi)] : [Number(q.satLo), Number(q.satHi)];
+    if (kind === "hue" && range[1] - range[0] >= 360) range = null;
+  }
+  if (!range) return;
+  const segs = range[0] <= range[1] ? [range] : [[range[0], max], [0, range[1]]];
+  ctx.save();
+  for (const [a, b] of segs) {
+    const p0 = along(r, vertical, a / max);
+    const p1 = along(r, vertical, b / max);
+    ctx.fillStyle = "rgba(255,255,255,0.08)";
+    ctx.strokeStyle = "rgba(255,255,255,0.7)";
+    ctx.lineWidth = 1 * dpr;
+    if (vertical) {
+      ctx.fillRect(r.x, Math.min(p0, p1), r.w, Math.abs(p1 - p0));
+      ctx.strokeRect(r.x + 0.5, Math.min(p0, p1) + 0.5, r.w - 1, Math.abs(p1 - p0));
+    } else {
+      ctx.fillRect(Math.min(p0, p1), r.y, Math.abs(p1 - p0), r.h);
+      ctx.strokeRect(Math.min(p0, p1) + 0.5, r.y + 0.5, Math.abs(p1 - p0), r.h - 1);
+    }
+  }
+  ctx.restore();
+}
 
 /** Position along the level axis, 0..1, for bin index i of n. */
 function along(r, vertical, t) {

@@ -3,6 +3,7 @@
 import { parseFrame } from "./frame.js";
 import { Layout } from "./layout.js";
 import { SCOPES } from "./scopes/index.js";
+import { Selection, bindSelectionControls } from "./selection.js";
 
 const { invoke } = window.__TAURI__.core;
 
@@ -22,18 +23,37 @@ const app = {
   frame: null,
   lastSeq: 0,
   dirty: true,
+  invoke,
+  notify: (text) => showMessage(text),
 };
+
+app.selection = new Selection(invoke, () => {
+  app.dirty = true;
+  if (app.selection.sync) app.selection.sync();
+  document.body.classList.toggle("drawing", app.selection.tool !== "none");
+});
 
 const layout = new Layout(el("workspace"), {
   onChange: () => (app.dirty = true),
   redraw: () => (app.dirty = true),
+  app,
 });
+app.layout = layout;
+bindSelectionControls(app.selection, el);
 
 // ---------- toolbar ----------
 
-function showMessage(text) {
+let messageTimer = null;
+
+/** Show a notification. Errors stay until the next message; others fade after 8 s. */
+function showMessage(text, { error = false } = {}) {
+  clearTimeout(messageTimer);
   message.textContent = text || "";
+  message.classList.toggle("error", error);
+  if (text && !error) messageTimer = setTimeout(() => (message.textContent = ""), 8000);
 }
+
+const showError = (e) => showMessage(String(e), { error: true });
 
 async function loadSources() {
   const keep = sourceSel.value;
@@ -44,7 +64,7 @@ async function loadSources() {
     const device = sources.find((s) => s.kind === "decklink");
     sourceSel.value = sources.some((s) => s.id === keep) ? keep : device ? device.id : "test";
   } catch (e) {
-    showMessage(String(e));
+    showError(e);
   }
   updateSourceControls();
 }
@@ -55,7 +75,7 @@ async function loadPatterns() {
     patternSel.innerHTML = "";
     for (const p of patterns) patternSel.append(new Option(p.name, p.id));
   } catch (e) {
-    showMessage(String(e));
+    showError(e);
   }
 }
 
@@ -78,7 +98,7 @@ async function toggle() {
       app.lastSeq = 0;
     }
   } catch (e) {
-    showMessage(String(e));
+    showError(e);
     app.running = false;
   }
   if (!app.running) app.frame = null;
@@ -91,8 +111,8 @@ async function toggle() {
 }
 
 sourceSel.addEventListener("change", updateSourceControls);
-patternSel.addEventListener("change", () => invoke("set_test_pattern", { pattern: patternSel.value }).catch((e) => showMessage(String(e))));
-matrixSel.addEventListener("change", () => invoke("set_matrix", { matrix: matrixSel.value }).catch((e) => showMessage(String(e))));
+patternSel.addEventListener("change", () => invoke("set_test_pattern", { pattern: patternSel.value }).catch((e) => showError(e)));
+matrixSel.addEventListener("change", () => invoke("set_matrix", { matrix: matrixSel.value }).catch((e) => showError(e)));
 toggleBtn.addEventListener("click", toggle);
 el("refresh").addEventListener("click", loadSources);
 editBtn.addEventListener("click", () => {
@@ -203,8 +223,12 @@ async function pollStatus() {
       el(`st-${c}`).textContent = r ? `${r.min} to ${r.max}` : "–";
     }
     el("st-r103").textContent = fmtShare(s.rgbOutsideR103Pct);
+    const area = el("st-area");
+    area.textContent = s.selectedPct == null ? "Whole picture" : `${fmtShare(s.selectedPct)} of the picture`;
+    setWarn("st-area", s.selectedPct != null && s.selectedPct === 0);
     setWarn("st-r103", s.rgbOutsideR103Pct > 0);
-    if (s.error) showMessage(s.error);
+    if (s.error && s.error !== app.lastError) showError(s.error);
+    app.lastError = s.error;
   } catch (e) {
     // ignore
   }

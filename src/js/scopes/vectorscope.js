@@ -40,6 +40,7 @@ export default {
     gain: 1,
     alertRing: false,
     alertLevel: 100,
+    markers: [],
   },
   options: [
     { key: "standard", label: "Targets for", type: "select", choices: [["auto", "Auto (signal matrix)"], ["601", "Rec. 601"], ["709", "Rec. 709"], ["2020", "Rec. 2020"]] },
@@ -50,8 +51,35 @@ export default {
     { key: "skinLine", label: "Skin tone line", type: "check" },
     { key: "degreeRing", label: "Degree ring", type: "check" },
     { key: "alertRing", label: "Saturation alert ring", type: "check" },
-    { key: "alertLevel", label: "Alert ring level (% of 100 % bars)", type: "range", min: 50, max: 130, step: 5 },
+    { key: "alertLevel", label: "Alert ring level (% of 100 % bars)", type: "range", min: 50, max: 130, step: 5, when: (s) => s.alertRing },
+    { label: "Double-click the scope to add a marker; right-click a marker to remove it.", type: "heading" },
+    { label: "Clear markers", type: "action", when: (s) => s.markers && s.markers.length > 0, run: (p, app) => {
+      p.settings.markers = [];
+      app.layout.settingsChanged(p);
+    } },
   ],
+
+  pointer(kind, e, panel, app) {
+    const g = panel.state.geom;
+    if (!g) return false;
+    const s = panel.settings;
+    const cb = 512 + (e.x - g.cx) / g.k;
+    const cr = 512 - (e.y - g.cy) / g.k;
+    if (kind === "dblclick") {
+      s.markers = [...(s.markers || []), { cb: Math.round(cb), cr: Math.round(cr) }];
+      app.layout.settingsChanged(panel);
+      return true;
+    }
+    if (kind === "contextmenu") {
+      const tol = (8 * g.dpr) / g.k;
+      const i = (s.markers || []).findIndex((m) => Math.hypot(m.cb - cb, m.cr - cr) <= tol);
+      if (i < 0) return false;
+      s.markers = s.markers.filter((_, j) => j !== i);
+      app.layout.settingsChanged(panel);
+      return true;
+    }
+    return false;
+  },
 
   needs() {
     return MASK.VECTOR;
@@ -169,6 +197,30 @@ export default {
         const y = cy - (t.cr / len) * (len * k + 16 * dpr);
         ctx.fillText(t.name, x, y);
       }
+    }
+
+    // Markers: hue angle and saturation relative to the 100 % bars.
+    state.geom = { cx, cy, k, dpr };
+    for (const m of s.markers || []) {
+      const x = cx + (m.cb - 512) * k;
+      const y = cy - (m.cr - 512) * k;
+      const a = 5 * dpr;
+      ctx.strokeStyle = "rgba(0,0,0,0.8)";
+      ctx.lineWidth = 3 * dpr;
+      ctx.beginPath();
+      ctx.moveTo(x - a, y); ctx.lineTo(x + a, y); ctx.moveTo(x, y - a); ctx.lineTo(x, y + a);
+      ctx.stroke();
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 1.25 * dpr;
+      ctx.stroke();
+      let hue = (Math.atan2(m.cr - 512, m.cb - 512) * 180) / Math.PI;
+      if (hue < 0) hue += 360;
+      const sat = (Math.hypot(m.cb - 512, m.cr - 512) / full) * 100;
+      ctx.fillStyle = "#ffffff";
+      ctx.font = font(dpr, 10);
+      ctx.textAlign = "left";
+      ctx.textBaseline = "bottom";
+      ctx.fillText(`${Math.round(hue)}°, ${Math.round(sat)}%`, x + 7 * dpr, y - 4 * dpr);
     }
 
     if (s.alertRing) {
