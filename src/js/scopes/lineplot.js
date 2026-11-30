@@ -17,6 +17,7 @@ const SETS = {
 export default {
   id: "lineplot",
   name: "Line plot",
+  help: "R, G, B and/or luma along one line of the picture, at full resolution. The line is shown dotted on the picture panels; move it with the slider in the settings.",
   defaults: { channels: "yrgb", position: 50 },
   options: [
     { key: "channels", label: "Channels", type: "select", choices: [["yrgb", "Luma and RGB"], ["rgb", "RGB"], ["luma", "Luma"], ["ycbcr", "YCbCr"]] },

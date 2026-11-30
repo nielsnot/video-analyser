@@ -68,6 +68,8 @@ export class Tools {
       ["lut-toggle", "lut-sheet", "lut-close"],
       ["record-settings-toggle", "record-sheet", "record-close"],
       ["qualifier-toggle", "qualifier-sheet", "qualifier-close"],
+      ["settings-toggle", "settings-sheet", "settings-close"],
+      ["help-toggle", "help-sheet", "help-close"],
     ];
     const sheets = pairs.map(([, s]) => this.el(s));
     for (const [btn, sheet, close] of pairs) {

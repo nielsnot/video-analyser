@@ -12,7 +12,7 @@ Video Analyser is the standalone successor to [obs-video-analyser](https://githu
 
 *Picture with zebra (black-and-white stripes above 100 %, blue below 2 %) and focus peaking; false colour with the share per band; a level marker on the waveform and a hue/saturation marker on the vectorscope.*
 
-> **Status: v0.5.0, phases 1, 2, 3 and 5 of the [roadmap](ROADMAP.md)** (audio, phase 4, comes later). The analysis, test patterns and UI work and are covered by tests. Capture from a real DeckLink/UltraStudio device is implemented, but has not yet been verified on hardware.
+> **Status: v0.6.0, phases 1, 2, 3, 5, 6 and 7 of the [roadmap](ROADMAP.md)** (audio, phase 4, comes later). The analysis, test patterns and UI work and are covered by tests. Capture from a real DeckLink/UltraStudio device is implemented, but has not yet been verified on hardware.
 
 ---
 
@@ -133,6 +133,30 @@ All colour scopes use a 640 × 360 sample of the picture and respect the regions
   - colour tags (Rec. 601 / 709 / 2020) and interlaced field order are written into the file;
   - fragmented MP4, so the file stays playable if the app stops unexpectedly.
 
+### 3D views
+
+![Colour chart analysis, 3D RGB cube and HectorScope, timecode and picture relief](docs/chart-and-3d.png)
+
+*The built-in ColorChecker pattern measured against the published values, the same frame as an RGB cube and as a Y'CbCr HectorScope, a time-of-day timecode and a picture relief.*
+
+- **3D colour space:** every pixel placed in an **RGB cube**, a **Y'CbCr cylinder** (HectorScope), **HSV** or **CIE Lab**. Drag to rotate, scroll to zoom, double-click to reset, or let it rotate on its own.
+- **3D views:** a **3D waveform** (level against position, line by line), a **picture relief** (luma as height) and the **histogram over time** (the last few seconds as a stack of histograms).
+
+### Skin and colour chart
+
+![Skin analysis of the largest skin area, 3D waveform, Lab space and histogram over time](docs/faces-and-terrain.png)
+
+- **Faces:** finds the **largest skin-coloured area** in the picture (or uses the first region you drew) and shows a close-up with its levels: median and P10–P90 luma, highlights above 95 %, hue relative to the skin tone line and saturation, next to the same numbers for the whole scene, plus plain-language advice. Values can be kept to compare with a later shot. This is colour-based, not a face recognition model, so a skin-coloured wall counts too; draw a region over the face to be sure.
+- **Colour chart:** drag the four corners over a **ColorChecker 24** chart in the picture; every patch is compared with the published sRGB values using **Delta E 2000** (average, maximum, worst patch, patches under 2). The grey row gives **exposure in stops** and **white balance / tint**, and the primaries show saturation and hue error. Alternatively, compare a grid of any size with the same area in the **reference snapshot**.
+- **Info and timecode:** a large time-of-day timecode (with frames), clock, date, video format and your own text, for example as a label on a recording of the screen.
+
+### Settings, export and help
+- **Settings** (sliders icon): colour-blind-friendly status colours (Okabe–Ito palette), graticule colour and brightness, and larger toolbar buttons. Settings are remembered.
+- **Per scope** (⚙ on the panel): **update rate** (every frame down to once a second), **Save as PNG** and **Copy image** to the clipboard.
+- **Save the whole layout as PNG**, composited from all panels (in Settings, or with a shortcut). Images go to Pictures/Video Analyser.
+- **Keyboard shortcuts** for start/stop, snapshot, record, edit layout, region tools, qualifier, library, PNG export, settings and help. Click a key in Settings to change it; **Esc** closes sheets and drawing tools.
+- **Help** (? icon) shows the **signal path**: which source, matrix, LUT, regions and qualifier are in use, in order. Every scope has an **i** button with a short explanation of what it shows and how to read it.
+
 ### Measurements (side panel)
 - **Measuring:** the whole picture, or the share selected by regions and qualifier.
 - **Signal:** source, detected video mode and frame rate, resolution, source bit depth (8/10/12-bit) and YUV/RGB, colour matrix, frames analysed vs. received.
@@ -152,6 +176,7 @@ All 1920 × 1080 at 25 fps, generated as real 10-bit YCbCr, so you can try every
 - **PLUGE** (−2 %, +2 % and +4 % on black, plus white).
 - **Skin tones:** six skin patches on mid grey.
 - **A/V sync flash:** a white flash once per second with a progress bar (the matching audio beep comes with audio support).
+- **Colour chart:** the 24 ColorChecker patches at their published sRGB values, for trying the colour chart scope.
 
 ### Performance
 - The analysis is **spread over all CPU cores**, each core taking a band of the picture.
@@ -314,6 +339,9 @@ video-analyser/
 │       ├── falsecolor.js         false colour bands, .cube export, gamut maths
 │       ├── samples.js            per-frame pixel samples and density plots for the colour scopes
 │       ├── tools.js              snapshots, reference, library, LUT and recording controls
+│       ├── settings.js           settings, keyboard shortcuts and the signal path
+│       ├── exporter.js           PNG export and copy of a scope or the whole layout
+│       ├── colormath.js          Lab and Delta E 2000
 │       └── scopes/
 │           ├── common.js         shared drawing helpers and colour maths
 │           ├── preview.js        picture
@@ -322,6 +350,11 @@ video-analyser/
 │           ├── histogram.js      histogram
 │           ├── cie.js, diamond.js, satlum.js, channelplot.js, lineplot.js
 │           ├── skintone.js, colorinspector.js, colorbalance.js, quadbalance.js
+│           ├── view3d.js, terrain.js   3D colour spaces and 3D waveform / relief / history
+│           ├── three.js          small 3D projection helpers (no WebGL)
+│           ├── faces.js          skin area analysis
+│           ├── colorchart.js     colour chart analysis
+│           ├── info.js           timecode, clock and labels
 │           ├── plot.js           shared helpers for x/y plots
 │           └── index.js          scope registry
 ├── src-tauri/
@@ -341,7 +374,7 @@ video-analyser/
 │   ├── build.rs                  compiles the shim when DECKLINK_SDK_DIR is set (runs MIDL on Windows)
 │   ├── Cargo.toml
 │   └── tauri.conf.json
-├── docs/screenshot.png
+├── docs/                     screenshots used in this README
 ├── ROADMAP.md
 └── .github/workflows/build.yml
 ```
@@ -379,6 +412,10 @@ video-analyser/
 - **No audio yet** (planned for phase 4), so recordings have no sound.
 - **Snapshots are kept in memory** until the app closes; a snapshot's PNG is the 640-pixel-wide preview.
 - **Recording needs FFmpeg** installed separately; hardware encoders are not used yet.
+- **Faces is colour-based:** it analyses the largest skin-coloured area, not a detected face.
+- **The timecode is the time of day,** not timecode embedded in the SDI signal (RP 188 / VITC).
+- **Copy image** depends on clipboard support in the system web view; if it isn't available, use Save as PNG.
+- **The colour chart** supports the ColorChecker 24 layout and comparison with a reference; the 140-patch chart is not built in.
 - **CI builds have no DeckLink support,** because the SDK can't be downloaded automatically. Build locally for real capture.
 - **Unsigned builds.** macOS Gatekeeper and Windows SmartScreen will warn about them.
 
@@ -403,5 +440,5 @@ The full plan is in [ROADMAP.md](ROADMAP.md). In short:
 3. ✅ **Colour scopes:** CIE diagram, diamond, sat/lum, line and channel plots, skin tone, colour balance, quad balance, colour inspector
 4. **Audio** (later): meters with EBU R128, phase and goniometer, spectrum, A/V sync
 5. ✅ **Compare and record:** snapshots, reference compare, 3D LUTs, recording to H.264 / H.265
-6. **Advanced analysis:** 3D views, face detection, colour chart analysis, timecode
-7. **Finishing:** settings, PNG export, keyboard shortcuts, built-in help
+6. ✅ **Advanced analysis:** 3D views, skin area analysis, colour chart analysis, timecode
+7. ✅ **Finishing:** settings, PNG export, keyboard shortcuts, built-in help

@@ -8,6 +8,7 @@ import { SAMPLE_MASK, getSamples, Density, drawDensity } from "../samples.js";
 export default {
   id: "diamond",
   name: "Diamond",
+  help: "R, G and B against each other: blue against green in the upper diamond, red against green in the lower one. A colour is legal RGB when its trace stays inside both dashed diamonds.",
   defaults: { colorize: true, gain: 1, r103: true },
   options: [
     { key: "colorize", label: "Colourise trace", type: "check" },

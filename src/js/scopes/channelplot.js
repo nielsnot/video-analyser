@@ -21,6 +21,7 @@ const CODE = [0, 1023];
 export default {
   id: "channelplot",
   name: "Channel plot",
+  help: "One component against another. With R against G, for example, a neutral grey ramp is a diagonal line; colour casts bend it away from the diagonal.",
   defaults: { pair: "rg", colorize: true, gain: 1, r103: true },
   options: [
     { key: "pair", label: "Channels", type: "select", choices: [["rg", "R against G"], ["rb", "R against B"], ["gb", "G against B"], ["ycb", "Y against Cb"], ["ycr", "Y against Cr"], ["cbcr", "Cr against Cb"]] },

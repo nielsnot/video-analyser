@@ -100,7 +100,19 @@ export class Layout {
   }
 
   drawAll(frame, isNew, app) {
-    for (const p of this.panels) this.drawPanel(p, frame, isNew, app);
+    this.frameCount = (this.frameCount || 0) + (isNew ? 1 : 0);
+    for (const p of this.panels) {
+      const rate = p.settings.rate || 1;
+      if (isNew && rate > 1 && this.frameCount % rate !== 0) continue;
+      this.drawPanel(p, frame, isNew, app);
+    }
+  }
+
+  /** Redraw panels that change on their own (clocks, auto-rotation). */
+  drawAnimated(frame, app) {
+    for (const p of this.panels) {
+      if (p.scope.animated && p.scope.animated(p.settings)) this.drawPanel(p, frame, false, app);
+    }
   }
 
   drawPanel(p, frame, isNew, app) {
@@ -134,12 +146,14 @@ export class Layout {
         <span class="panel-title"></span>
         <select class="panel-type edit-only" title="Scope type"></select>
         <span class="spacer"></span>
+        <button class="icon panel-help" title="About this scope" aria-label="About this scope">i</button>
         <button class="icon panel-gear" title="Scope settings" aria-label="Scope settings">⚙</button>
         <button class="icon panel-close edit-only" title="Remove scope" aria-label="Remove scope">✕</button>
       </div>
       <div class="panel-body">
         <canvas></canvas>
         <div class="panel-settings" hidden></div>
+        <div class="panel-help-text" hidden></div>
       </div>
       <div class="panel-resize edit-only" title="Resize"></div>`;
     p.el = el;
@@ -153,9 +167,16 @@ export class Layout {
     typeSel.value = p.type;
     typeSel.addEventListener("change", () => this.setType(p, typeSel.value));
 
+    p.helpEl = el.querySelector(".panel-help-text");
     el.querySelector(".panel-gear").addEventListener("click", () => {
+      p.helpEl.hidden = true;
       p.settingsEl.hidden = !p.settingsEl.hidden;
     });
+    el.querySelector(".panel-help").addEventListener("click", () => {
+      p.settingsEl.hidden = true;
+      p.helpEl.hidden = !p.helpEl.hidden;
+    });
+    p.helpEl.addEventListener("click", () => (p.helpEl.hidden = true));
     el.querySelector(".panel-close").addEventListener("click", () => this.remove(p));
     this.enableDrag(p, el.querySelector(".panel-head"), "move");
     this.enableDrag(p, el.querySelector(".panel-resize"), "resize");
@@ -177,6 +198,7 @@ export class Layout {
 
   refreshPanel(p) {
     p.titleEl.textContent = p.scope.name;
+    p.helpEl.textContent = (p.scope.help || "No help for this scope yet.") + " (Click to close.)";
     this.place(p);
     this.buildSettings(p);
   }
@@ -252,6 +274,26 @@ export class Layout {
       box.append(row);
       p.optionRows.push({ opt, row });
     }
+    // Options every panel has: update rate and image export.
+    const rate = document.createElement("label");
+    rate.className = "setting setting-select";
+    const rateName = document.createElement("span");
+    rateName.textContent = "Update";
+    const rateSel = document.createElement("select");
+    for (const [v, l] of [[1, "Every frame"], [2, "Every 2nd frame"], [4, "Every 4th frame"], [10, "Every 10th frame"]]) rateSel.append(new Option(l, String(v)));
+    rateSel.value = String(p.settings.rate || 1);
+    rateSel.addEventListener("change", () => this.updateSetting(p, "rate", Number(rateSel.value)));
+    rate.append(rateName, rateSel);
+    box.append(rate);
+    const exportRow = document.createElement("div");
+    exportRow.className = "setting-buttons";
+    for (const [label, fn] of [["Save as PNG", () => this.app.exporter.savePanel(p)], ["Copy image", () => this.app.exporter.copyPanel(p)]]) {
+      const b = document.createElement("button");
+      b.textContent = label;
+      b.addEventListener("click", fn);
+      exportRow.append(b);
+    }
+    box.append(exportRow);
     this.updateVisibility(p);
     const close = document.createElement("button");
     close.textContent = "Close";
@@ -294,6 +336,9 @@ export class Layout {
     c.addEventListener("pointermove", (ev) => send("move", ev));
     c.addEventListener("pointerup", (ev) => send("up", ev));
     c.addEventListener("dblclick", (ev) => send("dblclick", ev));
+    c.addEventListener("wheel", (ev) => {
+      if (send("wheel", ev)) ev.preventDefault();
+    }, { passive: false });
     c.addEventListener("contextmenu", (ev) => {
       if (send("contextmenu", ev)) ev.preventDefault();
     });

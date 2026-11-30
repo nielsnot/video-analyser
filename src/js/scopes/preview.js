@@ -19,6 +19,7 @@ const isFalse = (s) => s.view === "false";
 export default {
   id: "preview",
   name: "Picture",
+  help: "The incoming picture (640 pixels wide). In the settings: zebra for over- and underexposure, focus peaking, false colour with a share per band and .cube export, a gamut warning, and comparison with the reference snapshot (wipe or blend). Draw regions here with the Rectangle and Ellipse tools; right-click a region to remove it.",
   defaults: {
     fit: "contain",
     info: true,

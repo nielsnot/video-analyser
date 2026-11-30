@@ -67,6 +67,8 @@
         </select>
         <button id="reset" class="edit-only">Reset layout</button>
         <button id="edit">Edit layout</button>
+        <button id="settings-toggle" class="tool" aria-label="Settings" title="Settings and keyboard shortcuts"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h7M12 4h2M2 12h2M7 12h7" stroke="currentColor" stroke-width="1.5" fill="none"/><circle cx="10.5" cy="4" r="1.6" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="5.5" cy="12" r="1.6" fill="none" stroke="currentColor" stroke-width="1.5"/></svg><span class="label-text">Settings</span></button>
+        <button id="help-toggle" class="tool" aria-label="Help" title="Help: signal path and keyboard shortcuts"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M6.2 6.3a1.9 1.9 0 1 1 2.6 1.8c-.5.2-.8.6-.8 1.1v.6" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="11.6" r=".9" fill="currentColor"/></svg><span class="label-text">Help</span></button>
       </div>
     </header>
 
@@ -137,6 +139,45 @@
       </div>
       <p class="sheet-help">Quality: lower numbers give better quality and bigger files; 18 is visually lossless for most material.</p>
       <div class="sheet-row"><span id="ffmpeg-info" class="hint-inline"></span><button id="ffmpeg-check">Check FFmpeg</button></div>
+    </div>
+
+    <div id="settings-sheet" class="sheet sheet-wide sheet-right" hidden>
+      <div class="sheet-head">
+        <strong>Settings</strong>
+        <button id="settings-close" class="icon-button" aria-label="Close">✕</button>
+      </div>
+      <div class="form-grid">
+        <span>Status colours</span>
+        <select id="set-palette">
+          <option value="standard">Standard</option>
+          <option value="colourblind">Colour-blind friendly (Okabe–Ito)</option>
+        </select>
+        <span>Graticule colour</span>
+        <select id="set-graticule">
+          <option value="white">White</option>
+          <option value="green">Green</option>
+          <option value="amber">Amber</option>
+        </select>
+        <span>Graticule brightness</span>
+        <div class="range-row"><input id="set-graticule-level" type="range" min="0.4" max="2" step="0.1" /></div>
+        <span>Buttons</span>
+        <label class="check"><input id="set-large" type="checkbox" /> Larger toolbar buttons</label>
+      </div>
+      <p class="sheet-help">How often each scope updates is set in the scope's own settings (⚙ on the panel), as is saving or copying a single scope as an image.</p>
+      <div class="sheet-row"><strong>Keyboard shortcuts</strong><span class="hint-inline">Click a key to change it.</span></div>
+      <div id="shortcut-list" class="shortcut-list"></div>
+      <div class="sheet-foot"><button id="save-layout-png">Save the whole layout as PNG</button><button id="settings-reset">Reset all settings</button></div>
+    </div>
+
+    <div id="help-sheet" class="sheet sheet-wide sheet-right" hidden>
+      <div class="sheet-head">
+        <strong>Help</strong>
+        <button id="help-close" class="icon-button" aria-label="Close">✕</button>
+      </div>
+      <p class="sheet-help">Every scope has an <strong>i</strong> button with an explanation. Below is what currently happens to the signal, in order.</p>
+      <ol id="signal-path" class="signal-path"></ol>
+      <div class="sheet-row"><strong>Keyboard shortcuts</strong><span class="hint-inline">Change them in Settings. Esc closes sheets and drawing tools.</span></div>
+      <dl id="help-shortcuts" class="help-shortcuts"></dl>
     </div>
 
     <div id="message" class="toast" role="status" aria-live="polite"></div>
