@@ -15,14 +15,15 @@ Each phase is released and tested before the next one starts.
 - [x] Colour matrix selection (auto / Rec. 601 / 709 / 2020) and RGB measurements with EBU R103 check
 - [x] Analysis spread over all CPU cores
 
-## Phase 2: Picture overlays and selection
+## Phase 2: Picture overlays and selection (v0.3.0) ✅
 
-- [ ] Zebra (adjustable over- and underexposure thresholds)
-- [ ] Focus peaking (adjustable colour and threshold)
-- [ ] False colour: presets (exposure, clipping only, skin and mid grey, spectrum) and custom bands; sub-black and super-white; gamut view against Rec. 709 / P3; opacity; band-share table; `.cube` export
-- [ ] Regions of interest: rectangles and ellipses that limit all scopes to that area
-- [ ] Qualifier: limit analysis to a hue, saturation and luma range (including drag-to-select on the histogram)
-- [ ] Markers on waveforms and vectorscopes
+- [x] Zebra (adjustable over- and underexposure thresholds)
+- [x] Focus peaking (adjustable colour and threshold, detected at full resolution)
+- [x] False colour: presets (exposure, clipping only, skin and mid grey, spectrum) and custom bands; sub-black and super-white; opacity; band-share table; `.cube` export
+- [x] Gamut warning against Rec. 709 / DCI-P3
+- [x] Regions of interest: rectangles and ellipses that limit all scopes to that area
+- [x] Qualifier: limit analysis to a hue, saturation and luma range (including drag-to-select on the histogram)
+- [x] Markers on waveforms and vectorscopes
 
 ## Phase 3: Colour scopes
 

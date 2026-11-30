@@ -35,8 +35,9 @@ function storageSet(value) {
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 export class Layout {
-  constructor(root, { onChange, redraw }) {
+  constructor(root, { onChange, redraw, app }) {
     this.root = root;
+    this.app = app;
     this.onChange = onChange; // layout or settings changed (mask may differ)
     this.redraw = redraw; // ask the app to redraw everything
     this.panels = [];
@@ -145,6 +146,7 @@ export class Layout {
     p.canvas = el.querySelector("canvas");
     p.settingsEl = el.querySelector(".panel-settings");
     p.titleEl = el.querySelector(".panel-title");
+    this.enablePointer(p);
 
     const typeSel = el.querySelector(".panel-type");
     for (const s of SCOPES) typeSel.append(new Option(s.name, s.id));
@@ -190,13 +192,34 @@ export class Layout {
   buildSettings(p) {
     const box = p.settingsEl;
     box.innerHTML = "";
+    p.optionRows = [];
     for (const opt of p.scope.options) {
-      const row = document.createElement("label");
+      const row = document.createElement(opt.type === "action" ? "div" : "label");
       row.className = `setting setting-${opt.type}`;
       const name = document.createElement("span");
       name.textContent = opt.label;
       let input;
-      if (opt.type === "select") {
+      if (opt.type === "heading") {
+        row.className = "setting-heading";
+        row.textContent = opt.label;
+      } else if (opt.type === "action") {
+        input = document.createElement("button");
+        input.textContent = opt.label;
+        input.addEventListener("click", () => opt.run(p, this.app));
+        row.append(input);
+      } else if (opt.type === "textarea") {
+        input = document.createElement("textarea");
+        input.rows = opt.rows || 6;
+        input.spellcheck = false;
+        input.value = p.settings[opt.key] || "";
+        input.addEventListener("change", () => this.updateSetting(p, opt.key, input.value));
+        row.append(name, input);
+        if (opt.help) {
+          const help = document.createElement("small");
+          help.textContent = opt.help;
+          row.append(help);
+        }
+      } else if (opt.type === "select") {
         input = document.createElement("select");
         for (const [v, label] of opt.choices) input.append(new Option(label, String(v)));
         input.value = String(p.settings[opt.key]);
@@ -227,7 +250,9 @@ export class Layout {
         row.append(input, name);
       }
       box.append(row);
+      p.optionRows.push({ opt, row });
     }
+    this.updateVisibility(p);
     const close = document.createElement("button");
     close.textContent = "Close";
     close.className = "settings-close";
@@ -235,8 +260,47 @@ export class Layout {
     box.append(close);
   }
 
+  /** Hide options that don't apply to the current settings (`when`). */
+  updateVisibility(p) {
+    for (const { opt, row } of p.optionRows || []) {
+      row.hidden = opt.when ? !opt.when(p.settings) : false;
+    }
+  }
+
   updateSetting(p, key, value) {
     p.settings[key] = value;
+    this.updateVisibility(p);
+    this.changed();
+    this.redraw();
+  }
+
+  /** Forward pointer input on the scope canvas to the scope (regions, markers, ranges). */
+  enablePointer(p) {
+    const c = p.canvas;
+    const info = (ev) => {
+      const r = c.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      return { x: (ev.clientX - r.left) * dpr, y: (ev.clientY - r.top) * dpr, shift: ev.shiftKey, button: ev.button, ev };
+    };
+    const send = (kind, ev) => {
+      if (this.editing || !p.scope.pointer) return false;
+      const handled = p.scope.pointer(kind, info(ev), p, this.app);
+      if (handled) this.redraw();
+      return handled;
+    };
+    c.addEventListener("pointerdown", (ev) => {
+      if (send("down", ev)) c.setPointerCapture(ev.pointerId);
+    });
+    c.addEventListener("pointermove", (ev) => send("move", ev));
+    c.addEventListener("pointerup", (ev) => send("up", ev));
+    c.addEventListener("dblclick", (ev) => send("dblclick", ev));
+    c.addEventListener("contextmenu", (ev) => {
+      if (send("contextmenu", ev)) ev.preventDefault();
+    });
+  }
+
+  /** Save a panel's settings after a scope changed them itself (e.g. markers). */
+  settingsChanged(p) {
     this.changed();
     this.redraw();
   }

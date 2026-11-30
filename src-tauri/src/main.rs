@@ -4,12 +4,13 @@ mod analysis;
 #[cfg(has_decklink)]
 mod decklink;
 mod pipeline;
+mod selection;
 mod testsignal;
 
 use analysis::{code_to_percent, encode_empty, CH_B, CH_CB, CH_CR, CH_G, CH_R, CH_Y};
 use pipeline::{Analyzer, FrameSink, Shared, Status};
 use std::sync::atomic::Ordering;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::{Arc, Mutex};
 use tauri::ipc::Response;
@@ -153,6 +154,65 @@ fn set_matrix(state: State<'_, AppState>, matrix: String) -> Result<(), String> 
     Ok(())
 }
 
+#[derive(Deserialize)]
+struct ShapeIn {
+    ellipse: bool,
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct QualifierIn {
+    hue_lo: f32,
+    hue_hi: f32,
+    sat_lo: f32,
+    sat_hi: f32,
+    y_lo: i32,
+    y_hi: i32,
+}
+
+#[derive(Deserialize)]
+struct SelectionIn {
+    shapes: Vec<ShapeIn>,
+    qualifier: Option<QualifierIn>,
+}
+
+/// Limit the analysis to regions and/or a qualifier. Empty = whole picture.
+#[tauri::command]
+fn set_selection(state: State<'_, AppState>, selection: SelectionIn) -> Result<(), String> {
+    let sel = crate::selection::Selection {
+        shapes: selection
+            .shapes
+            .into_iter()
+            .map(|s| crate::selection::Shape { ellipse: s.ellipse, x0: s.x0, y0: s.y0, x1: s.x1, y1: s.y1 })
+            .collect(),
+        qualifier: selection.qualifier.map(|q| crate::selection::Qualifier {
+            hue_lo: q.hue_lo,
+            hue_hi: q.hue_hi,
+            sat_lo: q.sat_lo,
+            sat_hi: q.sat_hi,
+            y_lo: q.y_lo,
+            y_hi: q.y_hi,
+        }),
+    };
+    *state.shared.selection.lock().unwrap() = sel;
+    Ok(())
+}
+
+/// Save a text file (e.g. a .cube LUT) to the user's Downloads folder. Returns the full path.
+#[tauri::command]
+async fn save_text_file(app: tauri::AppHandle, name: String, contents: String) -> Result<String, String> {
+    use tauri::Manager;
+    let dir = app.path().download_dir().map_err(|e| format!("No Downloads folder found: {e}"))?;
+    let file = std::path::Path::new(&name).file_name().ok_or_else(|| "Invalid file name".to_string())?;
+    let path = dir.join(file);
+    std::fs::write(&path, contents).map_err(|e| format!("Could not save {}: {e}", path.display()))?;
+    Ok(path.display().to_string())
+}
+
 fn range_json(st: &Status, c: usize) -> serde_json::Value {
     match st.stats.and_then(|s| s.ranges[c]) {
         Some(r) => json!({
@@ -171,6 +231,7 @@ fn get_status(state: State<'_, AppState>) -> serde_json::Value {
     json!({
         "matrix": frame.and_then(|s| s.matrix).map(|m| m.name()),
         "rgbOutsideR103Pct": frame.and_then(|s| s.rgb_outside_r103_pct()),
+        "selectedPct": frame.and_then(|s| s.selected_pct),
         "ranges": {
             "y": range_json(&st, CH_Y), "cb": range_json(&st, CH_CB), "cr": range_json(&st, CH_CR),
             "r": range_json(&st, CH_R), "g": range_json(&st, CH_G), "b": range_json(&st, CH_B),
@@ -218,6 +279,8 @@ fn main() {
             list_test_patterns,
             set_test_pattern,
             set_matrix,
+            set_selection,
+            save_text_file,
             start,
             stop,
             get_status,

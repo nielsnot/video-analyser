@@ -6,6 +6,7 @@
 //! update at whatever rate the analyser can keep up with.
 
 use crate::analysis::{code_to_percent, mask, resolve_matrix, FrameAnalyzer, FrameStats, Products};
+use crate::selection::Selection;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
@@ -48,6 +49,8 @@ pub struct Shared {
     pub matrix: AtomicU8,
     /// Selected test pattern (`testsignal::Pattern as u8`).
     pub test_pattern: Arc<AtomicU8>,
+    /// Regions and qualifier limiting the analysis.
+    pub selection: Mutex<Selection>,
 }
 
 impl Default for Shared {
@@ -58,6 +61,7 @@ impl Default for Shared {
             want: AtomicU32::new(mask::DEFAULT),
             matrix: AtomicU8::new(0),
             test_pattern: Arc::new(AtomicU8::new(0)),
+            selection: Mutex::default(),
         }
     }
 }
@@ -168,8 +172,9 @@ fn run(slot: Arc<Slot>, shared: Arc<Shared>) {
         seq = seq.wrapping_add(1).max(1);
         let want = shared.want.load(Ordering::Relaxed) | mask::STATS;
         let matrix = resolve_matrix(shared.matrix.load(Ordering::Relaxed), frame.height);
+        let selection = shared.selection.lock().unwrap().clone();
         let (stats, products) =
-            analyzer.analyze(&frame.data, frame.width, frame.height, frame.row_bytes, want, matrix, seq);
+            analyzer.analyze(&frame.data, frame.width, frame.height, frame.row_bytes, want, matrix, &selection, seq);
         *shared.products.lock().unwrap() = Arc::new(products);
         let mut st = shared.status.lock().unwrap();
         st.frames_analyzed += 1;

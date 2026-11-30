@@ -1,6 +1,6 @@
 # Video Analyser
 
-**Standalone video scopes for Blackmagic DeckLink and UltraStudio capture devices, for Windows, macOS and Linux. Waveform, vectorscope, histogram and picture view, measured on the raw 10-bit signal, including super-whites above 100% and super-blacks below 0%.**
+**Standalone video scopes for Blackmagic DeckLink and UltraStudio capture devices, for Windows, macOS and Linux. Waveform, vectorscope, histogram and picture view with zebra, focus peaking and false colour, measured on the raw 10-bit signal, including super-whites above 100% and super-blacks below 0%.**
 
 ![Video Analyser showing the built-in colour bars](docs/screenshot.png)
 
@@ -8,7 +8,11 @@
 
 Video Analyser is the standalone successor to [obs-video-analyser](https://github.com/nielsnot/obs-video-analyser), an OBS Studio plugin. Instead of running inside OBS, this app talks to the capture hardware directly through the Blackmagic SDK. It requests the raw 10-bit YCbCr frames (v210) and analyses the original code values, so out-of-range video shows up exactly as it arrives on the wire. The features of the OBS plugin are being rebuilt from scratch, phase by phase; see the [roadmap](ROADMAP.md).
 
-> **Status: v0.2.0, phase 1 of the [roadmap](ROADMAP.md).** The analysis, test patterns and UI work and are covered by tests. Capture from a real DeckLink/UltraStudio device is implemented, but has not yet been verified on hardware.
+![Zebra, focus peaking, false colour and markers](docs/overlays.png)
+
+*Picture with zebra (black-and-white stripes above 100 %, blue below 2 %) and focus peaking; false colour with the share per band; a level marker on the waveform and a hue/saturation marker on the vectorscope.*
+
+> **Status: v0.3.0, phases 1 and 2 of the [roadmap](ROADMAP.md).** The analysis, test patterns and UI work and are covered by tests. Capture from a real DeckLink/UltraStudio device is implemented, but has not yet been verified on hardware.
 
 ---
 
@@ -41,13 +45,28 @@ Video Analyser is the standalone successor to [obs-video-analyser](https://githu
 
 ### Free layout
 - **Scope panels on a grid.** Combine any number of picture, waveform, vectorscope and histogram panels, including several of the same type with different settings.
-- **Edit and live mode.** In edit mode (**✎ Edit layout**) you can move panels by their title bar, resize them from the corner, switch a panel to another scope type, add panels and remove them. **✓ Done** locks the layout.
+- **Edit and live mode.** In edit mode (**Edit layout**) you can move panels by their title bar, resize them from the corner, switch a panel to another scope type, add panels and remove them. **Done** locks the layout.
 - **Per-panel settings** behind the ⚙ button.
 - **Remembered** between sessions; **Reset layout** restores the default.
 
 ### Picture
 - Live preview of the incoming signal (downscaled to 640 pixels wide, true aspect ratio).
 - Fit the whole picture or fill the panel; optional format label.
+- **Zebra** for overexposure (black-and-white stripes from an adjustable level, 50–109 %) and underexposure (blue stripes below an adjustable level, −7–20 %).
+- **Focus peaking** in red, green, blue, yellow or white with an adjustable threshold. Edges are detected at full resolution, so fine detail is not lost to the downscaled preview.
+- **False colour** with presets (Exposure, Clipping only, Skin and mid grey, Spectrum) or your own bands, adjustable opacity over a grey picture, and a table with the share of the picture in each band. Super-blacks and super-whites have their own bands.
+- **Export false colour as a `.cube` 3D LUT** (33 points) to the Downloads folder, for use in a monitor, grading app or OBS.
+- **Gamut warning** against Rec. 709 or DCI-P3: pixels whose colour falls outside the chosen gamut, or whose R, G or B is outside 0–100 %, are marked in amber.
+
+### Regions and qualifier
+- **Regions of interest:** draw rectangles or ellipses on a picture panel (Shift for squares and circles; right-click to remove one). All scopes and measurements then only use the pixels inside the regions; everything outside is dimmed in the picture.
+- **Qualifier:** limit the analysis to a range of hue (vectorscope angle), saturation (relative to the 100 % bars) and luma. Set it in the **Qualifier** sheet, or drag across a hue or saturation histogram.
+- Regions and qualifier combine. The side panel shows how much of the picture is being measured.
+
+### Markers
+- **Waveform:** double-click to add a level marker (labelled in the current scale); right-click a marker to remove it.
+- **Vectorscope:** double-click to add a marker that shows its hue angle and saturation.
+- Markers are stored with the panel and remembered between sessions.
 
 ### Waveform
 - **Channels:** luma (Y), RGB, chroma (Cb/Cr), YCbCr or YRGB.
@@ -74,6 +93,7 @@ Video Analyser is the standalone successor to [obs-video-analyser](https://githu
 - **Horizontal or vertical**, linear or **logarithmic** counts, percent / mV / 8-bit / 10-bit scale, with the out-of-range zones tinted.
 
 ### Measurements (side panel)
+- **Measuring:** the whole picture, or the share selected by regions and qualifier.
 - **Signal:** source, detected video mode and frame rate, resolution, source bit depth (8/10/12-bit) and YUV/RGB, colour matrix, frames analysed vs. received.
 - **Luma:** minimum and maximum (percent and 10-bit code), share of pixels above 100 % and below 0 %.
 - **RGB:** range of R, G and B, and the share of pixels where any component falls outside the **EBU R103** range (−5 % to 105 %).
@@ -171,9 +191,11 @@ cargo test --manifest-path src-tauri/Cargo.toml
 1. **Free up the device.** A DeckLink input can only be used by one application at a time. Close OBS, Media Express or DaVinci Resolve, or disable their Blackmagic source.
 2. **Choose a source.** Under **Source**, pick your device (real devices are selected by default when found; **↻** rescans). Choose **SDI** or **HDMI** under **Input**. For the built-in test signal, pick a **Pattern** instead.
 3. Click **Start.** Click **Stop** to release the device again.
-4. **Arrange the scopes.** Click **✎ Edit layout**, then drag panels by their title bar, resize them from the bottom-right corner, change their type with the dropdown, add panels with **+ Add scope**, or remove them with **✕**. Click **✓ Done** when finished.
-5. **Adjust a scope** with its ⚙ button: channels, arrangement, scale, targets, brightness and so on.
-6. **Colour matrix:** leave on **Auto** unless your source uses a different matrix than its resolution suggests.
+4. **Arrange the scopes.** Click **Edit layout**, then drag panels by their title bar, resize them from the bottom-right corner, change their type with the dropdown, add panels with **+ Add scope**, or remove them with **✕**. Click **Done** when finished.
+5. **Adjust a scope** with its ⚙ button: channels, arrangement, scale, targets, brightness and so on. On a picture panel this is where zebra, focus peaking, false colour and the gamut warning are.
+6. **Measure part of the picture:** click **Rectangle** or **Ellipse** and drag on a picture panel. Draw several to combine them, right-click one to remove it, or click **Clear**. Click **Qualifier** to limit the analysis to a hue, saturation and luma range.
+7. **Add markers:** double-click a waveform or vectorscope.
+8. **Colour matrix:** leave on **Auto** unless your source uses a different matrix than its resolution suggests.
 
 ---
 
@@ -226,8 +248,9 @@ Web UI (HTML / Canvas)           layout, scope rendering, side panel
 1. **Capture.** The C++ shim opens the device with `EnableVideoInput(…, bmdFormat10BitYUV, bmdVideoInputEnableFormatDetection)`. When the SDK reports a new format, the shim restarts the stream in that mode, still in v210.
 2. **Handoff.** Every frame callback offers the frame to the analyser. It is copied only if the analyser is idle; otherwise it is dropped. The DeckLink thread is never held up.
 3. **Analysis.** Each line is decoded once into Y, Cb and Cr; RGB is derived in the 10-bit code domain without clamping, so out-of-gamut values are measured too. Each CPU core handles a band of lines; the results are merged afterwards. Runs of identical values are counted locally first, which keeps flat areas fast.
-4. **Transfer.** The UI asks for a frame together with a bit mask of what its panels need (picture, waveform channels, vectorscope, histograms). The backend sends only those parts, as one binary message.
-5. **Display.** Each panel draws its own part of the data on a canvas, with its own graticule and settings.
+4. **Selection.** When regions or a qualifier are active, each line is filtered first and only the selected pixels go into the measurements; the qualifier uses a precomputed table over Cb/Cr, so it costs one lookup per pixel.
+5. **Transfer.** The UI asks for a frame together with a bit mask of what its panels need (picture, waveform channels, vectorscope, histograms). The backend sends only those parts, as one binary message.
+6. **Display.** Each panel draws its own part of the data on a canvas, with its own graticule and settings.
 
 ---
 
@@ -242,6 +265,8 @@ video-analyser/
 │       ├── app.js                toolbar, frame loop, side panel
 │       ├── layout.js             free layout: panels, edit mode, persistence
 │       ├── frame.js              binary frame decoding
+│       ├── selection.js          regions of interest and qualifier
+│       ├── falsecolor.js         false colour bands, .cube export, gamut maths
 │       └── scopes/
 │           ├── common.js         shared drawing helpers and colour maths
 │           ├── preview.js        picture
@@ -258,6 +283,7 @@ video-analyser/
 │   │   ├── decklink.rs           Rust bindings to the shim
 │   │   ├── pipeline.rs           capture → analysis handoff, shared state
 │   │   ├── analysis.rs           v210 decoding, all measurements, binary encoding (+ tests)
+│   │   ├── selection.rs          regions and qualifier applied per pixel (+ tests)
 │   │   └── testsignal.rs         test pattern generator (+ tests)
 │   ├── build.rs                  compiles the shim when DECKLINK_SDK_DIR is set (runs MIDL on Windows)
 │   ├── Cargo.toml
@@ -279,7 +305,9 @@ video-analyser/
 | **"This device does not support automatic input format detection"** | The device can't report its input format. Fixed-mode capture is not implemented yet. |
 | **Status shows "no signal"** | Check the cable and the **Input** selection (SDI vs. HDMI). |
 | **"Frames analysed" is far below "frames received"** | The analysis can't keep up. Use an optimised build (`npm run build`, or `npm run dev -- --release`), or close panels you don't need. |
-| **The layout looks wrong** | Click **✎ Edit layout** → **Reset layout**. |
+| **The layout looks wrong** | Click **Edit layout** → **Reset layout**. |
+| **Where did the `.cube` file go?** | Into your Downloads folder; the notification at the bottom left shows the full path. |
+| **The scopes look empty after drawing a region** | The region or qualifier may exclude everything. Check "Measuring" in the side panel, click **Clear**, or switch the qualifier off. |
 | **Compile errors about `GetBytes` or `IDeckLinkVideoBuffer`** | The build script couldn't detect the SDK version. Report the SDK version in an issue. |
 
 ---
@@ -290,7 +318,8 @@ video-analyser/
 - **Exclusive device access.** The app cannot share an input with OBS at the same time; this is a DeckLink limitation.
 - **Requires format detection.** Devices without automatic input format detection are refused.
 - **8-bit sources** are captured as v210 too. The values are correct; the extra precision is just zero bits.
-- **The picture preview is downscaled** to 640 pixels wide and uses point sampling; the measurements always use every pixel.
+- **The picture preview is downscaled** to 640 pixels wide and uses point sampling; the measurements always use every pixel. Zebra, false colour and the gamut warning are drawn on the preview's samples; focus peaking is measured at full resolution.
+- **The `.cube` export covers 0–100 % only**, because a normalised LUT cannot hold super-blacks and super-whites.
 - **No audio yet** (planned for phase 4).
 - **CI builds have no DeckLink support,** because the SDK can't be downloaded automatically. Build locally for real capture.
 - **Unsigned builds.** macOS Gatekeeper and Windows SmartScreen will warn about them.
@@ -312,7 +341,7 @@ GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)) ru
 The full plan is in [ROADMAP.md](ROADMAP.md). In short:
 
 1. ✅ **Foundation:** picture, free layout, waveform, vectorscope, histogram, test patterns
-2. **Picture overlays and selection:** zebra, focus peaking, false colour, regions of interest, qualifier, markers
+2. ✅ **Picture overlays and selection:** zebra, focus peaking, false colour, regions of interest, qualifier, markers
 3. **Colour scopes:** CIE diagram, diamond, sat/lum, line and channel plots, skin tone, colour balance, quad balance, colour inspector
 4. **Audio:** meters with EBU R128, phase and goniometer, spectrum, A/V sync
 5. **Compare and record:** snapshots, reference compare, 3D LUTs, recording to H.264 / H.265

@@ -1,66 +1,327 @@
-// Picture preview of the incoming signal.
+// Picture panel: the incoming signal with optional false colour, zebra,
+// focus peaking and gamut overlays. Regions of interest are drawn here.
 
-import { MASK } from "../frame.js";
-import { fitCanvas, font, drawMessage, idleText, COLORS, Offscreen } from "./common.js";
+import { MASK, CH, histChannel } from "../frame.js";
+import { fitCanvas, font, drawMessage, idleText, COLORS, Offscreen, pctToCode, matrixIdFromName } from "./common.js";
+import { PRESETS, DEFAULT_CUSTOM, bandsFor, codeTable, bandShares, cubeLut, gamutMatrix, outOfGamut } from "../falsecolor.js";
+import { drawRegions } from "../selection.js";
+
+const PEAKING_COLORS = {
+  red: [255, 59, 48],
+  green: [60, 230, 100],
+  blue: [70, 140, 255],
+  yellow: [255, 214, 10],
+  white: [255, 255, 255],
+};
+
+const isFalse = (s) => s.view === "false";
 
 export default {
   id: "preview",
   name: "Picture",
-  defaults: { fit: "contain", info: true },
+  defaults: {
+    fit: "contain",
+    info: true,
+    view: "picture",
+    falsePreset: "exposure",
+    falseOpacity: 1,
+    falseCustom: DEFAULT_CUSTOM,
+    falseTable: true,
+    zebraHigh: false,
+    zebraHighLevel: 100,
+    zebraLow: false,
+    zebraLowLevel: 2,
+    peaking: false,
+    peakingColor: "red",
+    peakingLevel: 40,
+    gamut: "none",
+  },
   options: [
     { key: "fit", label: "Fit", type: "select", choices: [["contain", "Whole picture"], ["cover", "Fill panel"]] },
     { key: "info", label: "Show format", type: "check" },
+    { key: "view", label: "View", type: "select", choices: [["picture", "Picture"], ["false", "False colour"]] },
+    { key: "falsePreset", label: "False colour preset", type: "select", when: isFalse, choices: Object.entries(PRESETS).map(([id, p]) => [id, p.name]) },
+    {
+      key: "falseCustom", label: "Custom bands", type: "textarea", rows: 5,
+      when: (s) => isFalse(s) && s.falsePreset === "custom",
+      help: "One band per line: from %, to %, colour, name. Example: 95 100 #ffd60a Near clip",
+    },
+    { key: "falseOpacity", label: "False colour opacity", type: "range", min: 0.1, max: 1, step: 0.05, when: isFalse },
+    { key: "falseTable", label: "Show share per band", type: "check", when: (s) => isFalse(s) && s.falsePreset !== "spectrum" },
+    { label: "Export false colour as .cube", type: "action", when: isFalse, run: exportCube },
+    { key: "zebraHigh", label: "Zebra: overexposure", type: "check" },
+    { key: "zebraHighLevel", label: "Overexposure from (%)", type: "range", min: 50, max: 109, step: 1, when: (s) => s.zebraHigh },
+    { key: "zebraLow", label: "Zebra: underexposure", type: "check" },
+    { key: "zebraLowLevel", label: "Underexposure below (%)", type: "range", min: -7, max: 20, step: 1, when: (s) => s.zebraLow },
+    { key: "peaking", label: "Focus peaking", type: "check" },
+    { key: "peakingColor", label: "Peaking colour", type: "select", when: (s) => s.peaking, choices: [["red", "Red"], ["green", "Green"], ["blue", "Blue"], ["yellow", "Yellow"], ["white", "White"]] },
+    { key: "peakingLevel", label: "Peaking threshold (lower = more edges)", type: "range", min: 5, max: 150, step: 5, when: (s) => s.peaking },
+    { key: "gamut", label: "Mark colours outside gamut", type: "select", choices: [["none", "Off"], ["709", "Rec. 709"], ["p3", "DCI-P3 (D65)"]] },
   ],
 
-  needs() {
-    return MASK.PREVIEW;
+  needs(s) {
+    let m = MASK.PREVIEW;
+    if (isFalse(s) || s.zebraHigh || s.zebraLow) m |= MASK.PREVIEW_Y;
+    if (isFalse(s) && s.falseTable) m |= MASK.HISTOGRAM;
+    if (s.peaking) m |= MASK.DETAIL;
+    if (s.gamut !== "none") m |= MASK.PREVIEW_Y | MASK.PREVIEW_C;
+    return m;
   },
 
   create() {
-    return { off: null };
+    return { off: null, masks: {}, stripes: {}, rect: null, drag: null };
   },
 
-  draw(canvas, frame, s, state) {
+  draw(canvas, frame, s, state, _isNew, app) {
     const { ctx, w, h, dpr } = fitCanvas(canvas);
     ctx.fillStyle = "#000";
     ctx.fillRect(0, 0, w, h);
     const p = frame && frame.preview;
     if (!p) {
+      state.rect = null;
       drawMessage(ctx, w, h, dpr, idleText(frame));
       return;
     }
-    if (!state.off || state.off.image.width !== p.width || state.off.image.height !== p.height) {
-      state.off = new Offscreen(p.width, p.height);
-    }
-    const px = state.off.image.data;
-    for (let i = 0, o = 0; i < p.width * p.height * 3; i += 3, o += 4) {
-      px[o] = p.rgb[i];
-      px[o + 1] = p.rgb[i + 1];
-      px[o + 2] = p.rgb[i + 2];
-      px[o + 3] = 255;
-    }
-    const img = state.off.commit();
 
-    // Use the real frame aspect ratio (the preview is downscaled).
+    // Picture rect with the real frame aspect ratio (the preview is downscaled).
     const aspect = frame.width && frame.height ? frame.width / frame.height : p.width / p.height;
     const fit = s.fit === "cover" ? Math.max : Math.min;
     const scale = fit(w / aspect, h);
-    const dw = scale * aspect;
-    const dh = scale;
+    const rect = { x: (w - scale * aspect) / 2, y: (h - scale) / 2, w: scale * aspect, h: scale };
+    state.rect = rect;
+
+    const pw = p.width, ph = p.height, n = pw * ph;
+    if (!state.off || state.off.image.width !== pw || state.off.image.height !== ph) state.off = new Offscreen(pw, ph);
+    const px = state.off.image.data;
+    const Y = frame.previewY && frame.previewY.values;
+
+    if (isFalse(s) && Y) {
+      const key = `${s.falsePreset}|${s.falseCustom}`;
+      if (state.tableKey !== key) {
+        state.table = codeTable(bandsFor(s));
+        state.tableKey = key;
+      }
+      const t = state.table;
+      const a = s.falseOpacity;
+      for (let i = 0, o = 0; i < n; i++, o += 4) {
+        const c = Math.min(1023, Y[i]) * 4;
+        // Bands are mixed over the grey picture by the opacity; grey stays grey.
+        const grey = Math.max(0, Math.min(255, Math.round(((Y[i] - 64) / 876) * 255)));
+        const mix = t[c + 3] ? a : 1;
+        px[o] = t[c] * mix + grey * (1 - mix);
+        px[o + 1] = t[c + 1] * mix + grey * (1 - mix);
+        px[o + 2] = t[c + 2] * mix + grey * (1 - mix);
+        px[o + 3] = 255;
+      }
+    } else {
+      for (let i = 0, o = 0; i < n * 3; i += 3, o += 4) {
+        px[o] = p.rgb[i];
+        px[o + 1] = p.rgb[i + 1];
+        px[o + 2] = p.rgb[i + 2];
+        px[o + 3] = 255;
+      }
+    }
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
-    ctx.drawImage(img, (w - dw) / 2, (h - dh) / 2, dw, dh);
+    ctx.drawImage(state.off.commit(), rect.x, rect.y, rect.w, rect.h);
+
+    // Overlays.
+    if (s.gamut !== "none" && Y && frame.previewC) {
+      const matrix = matrixIdFromName(app.status && app.status.matrix);
+      const key = `${matrix}|${s.gamut}`;
+      if (state.gamutKey !== key) {
+        state.gamutM = gamutMatrix(matrix, s.gamut);
+        state.gamutKey = key;
+      }
+      const C = frame.previewC.values;
+      const M = state.gamutM;
+      const mask = maskFor(state, "gamut", pw, ph, (i) => outOfGamut(Y[i], C[i * 2], C[i * 2 + 1], matrix, M));
+      drawStriped(ctx, state, "gamut", mask, rect, COLORS.warnTrace, 0, dpr);
+    }
+    if (s.zebraHigh && Y) {
+      const lim = pctToCode(s.zebraHighLevel);
+      const mask = maskFor(state, "zhigh", pw, ph, (i) => Y[i] >= lim);
+      // Black and white stripes, so they show on white as well as on grey.
+      drawStriped(ctx, state, "zhigh", mask, rect, [255, 255, 255], 1, dpr, [0, 0, 0]);
+    }
+    if (s.zebraLow && Y) {
+      const lim = pctToCode(s.zebraLowLevel);
+      const mask = maskFor(state, "zlow", pw, ph, (i) => Y[i] < lim);
+      drawStriped(ctx, state, "zlow", mask, rect, [70, 140, 255], -1, dpr);
+    }
+    if (s.peaking && frame.detail) {
+      const D = frame.detail.values;
+      const [r, g, b] = PEAKING_COLORS[s.peakingColor] || PEAKING_COLORS.red;
+      const off = maskCanvas(state, "peak", pw, ph);
+      const d = off.image.data;
+      for (let i = 0, o = 0; i < n; i++, o += 4) {
+        d[o] = r;
+        d[o + 1] = g;
+        d[o + 2] = b;
+        d[o + 3] = D[i] >= s.peakingLevel ? 255 : 0;
+      }
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(off.commit(), rect.x, rect.y, rect.w, rect.h);
+      ctx.restore();
+    }
+
+    drawRegions(ctx, rect, app.selection, dpr);
+
+    if (isFalse(s) && s.falseTable && s.falsePreset !== "spectrum") {
+      drawBandTable(ctx, bandShares(histChannel(frame, CH.Y), bandsFor(s)), w, h, dpr);
+    }
 
     if (s.info) {
       const text = `${frame.width}×${frame.height}`;
-      ctx.font = font(dpr, 10);
+      ctx.font = font(dpr, 11);
       ctx.textAlign = "left";
       ctx.textBaseline = "top";
       const tw = ctx.measureText(text).width;
-      ctx.fillStyle = "rgba(0,0,0,0.55)";
-      ctx.fillRect(6 * dpr, 6 * dpr, tw + 10 * dpr, 16 * dpr);
+      ctx.fillStyle = "rgba(0,0,0,0.6)";
+      ctx.fillRect(6 * dpr, 6 * dpr, tw + 12 * dpr, 18 * dpr);
       ctx.fillStyle = COLORS.label;
-      ctx.fillText(text, 11 * dpr, 9 * dpr);
+      ctx.fillText(text, 12 * dpr, 9 * dpr);
     }
   },
+
+  /** Draw regions with the rectangle / ellipse tool; right-click removes one. */
+  pointer(kind, e, panel, app) {
+    const sel = app.selection;
+    const r = panel.state.rect;
+    if (!r) return false;
+    const nx = Math.max(0, Math.min(1, (e.x - r.x) / r.w));
+    const ny = Math.max(0, Math.min(1, (e.y - r.y) / r.h));
+    if (kind === "contextmenu") return sel.removeShapeAt(nx, ny);
+    if (sel.tool === "none") return false;
+    if (kind === "down" && e.button === 0) {
+      panel.state.drag = { x0: nx, y0: ny };
+      sel.draft = { ellipse: sel.tool === "ellipse", x0: nx, y0: ny, x1: nx, y1: ny };
+      return true;
+    }
+    const drag = panel.state.drag;
+    if (!drag) return false;
+    let x1 = nx, y1 = ny;
+    if (e.shift) {
+      // Square / circle in screen pixels.
+      const side = Math.max(Math.abs(nx - drag.x0) * r.w, Math.abs(ny - drag.y0) * r.h);
+      x1 = drag.x0 + Math.sign(nx - drag.x0 || 1) * (side / r.w);
+      y1 = drag.y0 + Math.sign(ny - drag.y0 || 1) * (side / r.h);
+    }
+    sel.draft = { ellipse: sel.tool === "ellipse", x0: drag.x0, y0: drag.y0, x1, y1 };
+    if (kind === "up") {
+      const shape = sel.draft;
+      sel.draft = null;
+      panel.state.drag = null;
+      if (Math.abs(shape.x1 - shape.x0) > 0.005 && Math.abs(shape.y1 - shape.y0) > 0.005) sel.addShape(shape);
+    }
+    return true;
+  },
 };
+
+function maskCanvas(state, key, w, h) {
+  let off = state.masks[key];
+  if (!off || off.image.width !== w || off.image.height !== h) off = state.masks[key] = new Offscreen(w, h);
+  return off;
+}
+
+/** Build a preview-sized alpha mask from a per-pixel test. */
+function maskFor(state, key, w, h, test) {
+  const off = maskCanvas(state, key, w, h);
+  const d = off.image.data;
+  for (let i = 0, o = 0; i < w * h; i++, o += 4) d[o + 3] = test(i) ? 255 : 0;
+  return off.commit();
+}
+
+/**
+ * Fill the masked area with diagonal stripes (direction 1 or -1; 0 = solid
+ * tint). An optional second colour is drawn between the stripes.
+ */
+function drawStriped(ctx, state, key, mask, rect, [r, g, b], direction, dpr, second = null) {
+  const w = Math.max(1, Math.round(rect.w));
+  const h = Math.max(1, Math.round(rect.h));
+  let layer = state.stripes[key];
+  if (!layer || layer.width !== w || layer.height !== h) {
+    layer = state.stripes[key] = document.createElement("canvas");
+    layer.width = w;
+    layer.height = h;
+  }
+  const lc = layer.getContext("2d");
+  lc.globalCompositeOperation = "source-over";
+  lc.clearRect(0, 0, w, h);
+  if (direction === 0) {
+    lc.fillStyle = `rgba(${r},${g},${b},0.7)`;
+  } else {
+    const size = Math.round(8 * dpr);
+    const tile = document.createElement("canvas");
+    tile.width = tile.height = size;
+    const t = tile.getContext("2d");
+    const stripes = (color, shift) => {
+      t.strokeStyle = color;
+      t.lineWidth = 2.2 * dpr;
+      t.beginPath();
+      for (const base of [-size, 0, size]) {
+        const o = base + shift;
+        if (direction > 0) {
+          t.moveTo(o, size);
+          t.lineTo(o + size, 0);
+        } else {
+          t.moveTo(o, 0);
+          t.lineTo(o + size, size);
+        }
+      }
+      t.stroke();
+    };
+    if (second) stripes(`rgba(${second.join(",")},0.9)`, size / 2);
+    stripes(`rgba(${r},${g},${b},0.9)`, 0);
+    lc.fillStyle = lc.createPattern(tile, "repeat");
+  }
+  lc.fillRect(0, 0, w, h);
+  lc.globalCompositeOperation = "destination-in";
+  lc.imageSmoothingEnabled = false;
+  lc.drawImage(mask, 0, 0, w, h);
+  ctx.drawImage(layer, Math.round(rect.x), Math.round(rect.y));
+}
+
+function drawBandTable(ctx, rows, w, h, dpr) {
+  if (!rows || !rows.length) return;
+  ctx.save();
+  ctx.font = font(dpr, 11);
+  const lineH = 17 * dpr;
+  const pad = 8 * dpr;
+  const fmt = (v) => (v === 0 ? "0" : v < 0.01 ? "< 0.01%" : `${v.toFixed(v < 10 ? 2 : 1)}%`);
+  const nameW = Math.max(...rows.map((r) => ctx.measureText(r.name).width));
+  const valW = ctx.measureText("100.0%").width;
+  const boxW = pad * 3 + 10 * dpr + nameW + valW + 8 * dpr;
+  const boxH = pad * 2 + rows.length * lineH - 4 * dpr;
+  const x = w - boxW - 8 * dpr;
+  const y = h - boxH - 8 * dpr;
+  ctx.fillStyle = "rgba(20,20,20,0.85)";
+  ctx.fillRect(x, y, boxW, boxH);
+  ctx.textBaseline = "middle";
+  rows.forEach((r, i) => {
+    const cy = y + pad + i * lineH + 5 * dpr;
+    ctx.fillStyle = r.color;
+    ctx.fillRect(x + pad, cy - 5 * dpr, 10 * dpr, 10 * dpr);
+    ctx.fillStyle = "#cfcfcf";
+    ctx.textAlign = "left";
+    ctx.fillText(r.name, x + pad * 2 + 10 * dpr, cy);
+    ctx.textAlign = "right";
+    ctx.fillText(fmt(r.share), x + boxW - pad, cy);
+  });
+  ctx.restore();
+}
+
+async function exportCube(panel, app) {
+  const s = panel.settings;
+  const name = (PRESETS[s.falsePreset] || PRESETS.exposure).name;
+  const bands = bandsFor(s);
+  const matrix = matrixIdFromName(app.status && app.status.matrix);
+  const file = `false-colour-${s.falsePreset}.cube`;
+  try {
+    const path = await app.invoke("save_text_file", { name: file, contents: cubeLut(bands, name, matrix) });
+    app.notify(`Saved ${path}`);
+  } catch (e) {
+    app.notify(`Could not save the LUT: ${e}`);
+  }
+}
