@@ -6,6 +6,7 @@
 //! and measured exactly. RGB values are derived from YCbCr in the 10-bit code
 //! domain without clamping, so out-of-gamut RGB is measured too.
 
+use crate::lut::YccLut;
 use crate::selection::{chroma_table, Qualifier, Selection, Selector};
 use std::ops::Range;
 use std::sync::Arc;
@@ -286,6 +287,16 @@ fn wf_row(code: i32) -> usize {
     ((1023 - code.clamp(0, 1023)) >> 1) as usize
 }
 
+/// A 3D LUT and where it applies.
+#[derive(Clone, Copy)]
+pub struct LutUse<'a> {
+    pub lut: &'a YccLut,
+    /// Apply to the picture preview.
+    pub view: bool,
+    /// Apply before all measurements (scopes see the graded signal).
+    pub measure: bool,
+}
+
 /// Which products to compute for a frame.
 #[derive(Clone, Copy)]
 struct Wants {
@@ -357,13 +368,14 @@ impl Band {
         w: &Wants,
         coeffs: &RgbCoeffs,
         sel: &Selector,
+        lut: Option<&YccLut>,
     ) {
         let pairs = width.div_ceil(2);
         let mut ly = vec![0i32; width];
         let mut lcb = vec![0i32; pairs];
         let mut lcr = vec![0i32; pairs];
         // Chroma expanded to one value per pixel (simple, vectorisable loops).
-        let px_chroma = w.chroma || sel.active;
+        let px_chroma = w.chroma || sel.active || lut.is_some();
         let (mut pcb, mut pcr) = if px_chroma { (vec![0i32; width], vec![0i32; width]) } else { (vec![], vec![]) };
         // With a selection, the selected pixels of each line are copied into
         // these compact buffers and everything below runs on them.
@@ -383,6 +395,9 @@ impl Band {
                     pcb[x] = lcb[x >> 1];
                     pcr[x] = lcr[x >> 1];
                 }
+            }
+            if let Some(l) = lut {
+                l.apply_line(&mut ly, &mut pcb, &mut pcr);
             }
 
             let (ys, cbs, crs, cs): (&[i32], &[i32], &[i32], &[usize]) = if sel.active {
@@ -561,6 +576,7 @@ impl FrameAnalyzer {
         matrix: Matrix,
         sel: &Selection,
         probe: f32,
+        lut: Option<LutUse>,
         seq: u32,
     ) -> (FrameStats, Products) {
         let mut stats = FrameStats { matrix: Some(matrix), ..Default::default() };
@@ -593,6 +609,8 @@ impl FrameAnalyzer {
             }
         });
         let selector = Selector::new(sel, width, height, chroma);
+        let measure_lut = lut.filter(|l| l.measure).map(|l| l.lut);
+        let view_lut = lut.filter(|l| l.view).map(|l| l.lut);
 
         // Split the frame into bands of whole lines, one per thread.
         let n = self.threads.min(height.div_ceil(64)).max(1);
@@ -603,13 +621,13 @@ impl FrameAnalyzer {
             b.reset(&wants);
         }
         if n == 1 {
-            bands[0].process(data, row_bytes, width, 0..height, cols, &wants, &coeffs, &selector);
+            bands[0].process(data, row_bytes, width, 0..height, cols, &wants, &coeffs, &selector, measure_lut);
         } else {
             std::thread::scope(|s| {
                 for (i, band) in bands.iter_mut().enumerate() {
                     let rows = (i * per).min(height)..((i + 1) * per).min(height);
                     let (wants, coeffs, selector) = (&wants, &coeffs, &selector);
-                    s.spawn(move || band.process(data, row_bytes, width, rows, cols, wants, coeffs, selector));
+                    s.spawn(move || band.process(data, row_bytes, width, rows, cols, wants, coeffs, selector, measure_lut));
                 }
             });
             let (first, rest) = bands.split_at_mut(1);
@@ -656,10 +674,11 @@ impl FrameAnalyzer {
             products.histogram = Some(acc.hist.clone());
         }
         if want & mask::PREVIEW_ANY != 0 {
-            products.preview = Some(make_preview(data, width, height, row_bytes, &coeffs, want, &selector));
+            products.preview =
+                Some(make_preview(data, width, height, row_bytes, &coeffs, want, &selector, view_lut, measure_lut));
         }
         if want & mask::LINE != 0 {
-            products.line = Some(probe_line(data, width, height, row_bytes, probe));
+            products.line = Some(probe_line(data, width, height, row_bytes, probe, measure_lut));
         }
         (stats, products)
     }
@@ -780,17 +799,18 @@ pub fn sample_v210(row: &[u8], x: usize) -> (i32, i32, i32) {
 }
 
 /// Decode the line at `probe` (0 = top, 1 = bottom) at full resolution.
-fn probe_line(data: &[u8], width: usize, height: usize, row_bytes: usize, probe: f32) -> ProbeLine {
+fn probe_line(data: &[u8], width: usize, height: usize, row_bytes: usize, probe: f32, lut: Option<&YccLut>) -> ProbeLine {
     let row = ((probe.clamp(0.0, 1.0) * (height - 1) as f32).round() as usize).min(height - 1);
     let pairs = width.div_ceil(2);
     let (mut ly, mut lcb, mut lcr) = (vec![0i32; width], vec![0i32; pairs], vec![0i32; pairs]);
     decode_line(&data[row * row_bytes..row * row_bytes + row_bytes], width, &mut ly, &mut lcb, &mut lcr);
-    ProbeLine {
-        row,
-        y: ly.iter().map(|&v| v as u16).collect(),
-        cb: (0..width).map(|x| lcb[x >> 1] as u16).collect(),
-        cr: (0..width).map(|x| lcr[x >> 1] as u16).collect(),
+    let mut pcb: Vec<i32> = (0..width).map(|x| lcb[x >> 1]).collect();
+    let mut pcr: Vec<i32> = (0..width).map(|x| lcr[x >> 1]).collect();
+    if let Some(l) = lut {
+        l.apply_line(&mut ly, &mut pcb, &mut pcr);
     }
+    let to16 = |v: &i32| (*v).clamp(0, 1023) as u16;
+    ProbeLine { row, y: ly.iter().map(to16).collect(), cb: pcb.iter().map(to16).collect(), cr: pcr.iter().map(to16).collect() }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -802,6 +822,8 @@ fn make_preview(
     coeffs: &RgbCoeffs,
     want: u32,
     sel: &Selector,
+    view_lut: Option<&YccLut>,
+    measure_lut: Option<&YccLut>,
 ) -> Preview {
     let pw = width.min(PREVIEW_MAX_W);
     let ph = ((height * pw + width / 2) / width).max(1);
@@ -829,6 +851,10 @@ fn make_preview(
         let line = row(sy);
         for &sx in &sx_of {
             let (y, cb, cr) = sample_v210(line, sx);
+            let (y, cb, cr) = match view_lut {
+                Some(l) => l.apply(y, cb, cr),
+                None => (y, cb, cr),
+            };
             if want_rgb {
                 let (r, g, b) = coeffs.rgb(y, cb, cr);
                 rgb.extend_from_slice(&[to8(r), to8(g), to8(b)]);
@@ -849,7 +875,12 @@ fn make_preview(
                 pcb[x] = scratch_cb[x >> 1];
                 pcr[x] = scratch_cr[x >> 1];
             }
-            sel.line_keep(sy, &l_cur, &pcb, &pcr, &mut keep);
+            // The qualifier judges the same signal as the measurements.
+            let mut lc = l_cur.clone();
+            if let Some(l) = measure_lut {
+                l.apply_line(&mut lc, &mut pcb, &mut pcr);
+            }
+            sel.line_keep(sy, &lc, &pcb, &pcr, &mut keep);
             selected.extend(sx_of.iter().map(|&sx| keep[sx] as u8));
         }
         if want_d {
@@ -1093,7 +1124,7 @@ mod tests {
         let (w, h) = (1920, 4);
         let (data, rb) = frame_from_fn(w, h, |x, _| (if x < w / 2 { 20 } else { 1000 }, 512, 512));
         let mut a = FrameAnalyzer::new();
-        let (s, p) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &Selection::default(), 0.5, 1);
+        let (s, p) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &Selection::default(), 0.5, None, 1);
         assert_eq!(s.luma.min_code, 20);
         assert_eq!(s.luma.max_code, 1000);
         assert_eq!(s.luma.below_black, (w / 2 * h) as u64);
@@ -1112,7 +1143,7 @@ mod tests {
         let (w, h) = (1280, 2);
         let (data, rb) = frame_from_fn(w, h, |x, _| (if x == w - 1 { 1019 } else { 502 }, 512, 512));
         let mut a = FrameAnalyzer::new();
-        let (s, _) = a.analyze(&data, w, h, rb, mask::STATS, Matrix::Rec709, &Selection::default(), 0.5, 1);
+        let (s, _) = a.analyze(&data, w, h, rb, mask::STATS, Matrix::Rec709, &Selection::default(), 0.5, None, 1);
         assert_eq!(s.luma.total, (w * h) as u64);
         assert_eq!(s.luma.max_code, 1019);
         assert_eq!(s.luma.above_white, 2);
@@ -1139,7 +1170,7 @@ mod tests {
         let (w, h) = (12, 2);
         let (data, rb) = frame_from_fn(w, h, |_, _| (y, cb, cr));
         let mut a = FrameAnalyzer::new();
-        let (s, _) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &Selection::default(), 0.5, 1);
+        let (s, _) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &Selection::default(), 0.5, None, 1);
         assert_eq!(s.rgb_outside_r103, Some((w * h) as u64));
         assert!(s.ranges[CH_R].unwrap().max > R103_HI);
     }
@@ -1150,7 +1181,7 @@ mod tests {
         let (w, h) = (6, 1);
         let (data, rb) = frame_from_fn(w, h, |_, _| (y, cb, cr));
         let mut a = FrameAnalyzer::new();
-        let (_, p) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &Selection::default(), 0.5, 1);
+        let (_, p) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &Selection::default(), 0.5, None, 1);
         let v = p.vectorscope.unwrap();
         assert_eq!(v[(cr as usize >> 2) * VEC_SIZE + (cb as usize >> 2)], 6); // one per pixel
         assert_eq!(v.iter().sum::<u32>(), 6);
@@ -1166,7 +1197,7 @@ mod tests {
         let (w, h) = (1920, 1080);
         let (data, rb) = frame_from_fn(w, h, |_, _| (y, cb, cr));
         let mut a = FrameAnalyzer::new();
-        let (_, p) = a.analyze(&data, w, h, rb, mask::PREVIEW, Matrix::Rec709, &Selection::default(), 0.5, 1);
+        let (_, p) = a.analyze(&data, w, h, rb, mask::PREVIEW, Matrix::Rec709, &Selection::default(), 0.5, None, 1);
         let pv = p.preview.unwrap();
         assert_eq!((pv.width, pv.height), (640, 360));
         let rgb = pv.rgb.as_ref().unwrap();
@@ -1196,7 +1227,7 @@ mod tests {
         let (data, rb) = frame_from_fn(w, h, |x, _| (if x < w / 2 { 64 } else { 940 }, 512, 600));
         let mut a = FrameAnalyzer::new();
         let want = mask::PREVIEW_Y | mask::PREVIEW_C | mask::DETAIL;
-        let (_, p) = a.analyze(&data, w, h, rb, want, Matrix::Rec709, &Selection::default(), 0.5, 1);
+        let (_, p) = a.analyze(&data, w, h, rb, want, Matrix::Rec709, &Selection::default(), 0.5, None, 1);
         let pv = p.preview.unwrap();
         assert!(pv.rgb.is_none());
         let (pw, ph) = (pv.width, pv.height);
@@ -1219,7 +1250,7 @@ mod tests {
         let (data, rb) = frame_from_fn(w, h, |x, _| (if x < w / 2 { 502 } else { 1000 }, 512, 512));
         let mut a = FrameAnalyzer::new();
         let left = Selection { shapes: vec![Shape { ellipse: false, x0: 0.0, y0: 0.0, x1: 0.5, y1: 1.0 }], qualifier: None };
-        let (s, p) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &left, 0.5, 1);
+        let (s, p) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &left, 0.5, None, 1);
         assert_eq!(s.luma.total, (w / 2 * h) as u64);
         assert_eq!(s.luma.max_code, 502);
         assert_eq!(s.luma.above_white, 0);
@@ -1231,7 +1262,7 @@ mod tests {
         // Qualifier on luma only: keep the super-white half.
         let q = Qualifier { hue_lo: 0.0, hue_hi: 360.0, sat_lo: 0.0, sat_hi: 150.0, y_lo: 941, y_hi: 1023 };
         let bright = Selection { shapes: vec![], qualifier: Some(q) };
-        let (s, _) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &bright, 0.5, 2);
+        let (s, _) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &bright, 0.5, None, 2);
         assert_eq!(s.luma.min_code, 1000);
         assert_eq!(s.luma.total, (w / 2 * h) as u64);
     }
@@ -1245,7 +1276,7 @@ mod tests {
         let mut a = FrameAnalyzer::new();
         let left = Selection { shapes: vec![Shape { ellipse: false, x0: 0.0, y0: 0.0, x1: 0.25, y1: 1.0 }], qualifier: None };
         let want = mask::PREVIEW_SEL | mask::LINE;
-        let (_, p) = a.analyze(&data, w, h, rb, want, Matrix::Rec709, &left, 0.25, 1);
+        let (_, p) = a.analyze(&data, w, h, rb, want, Matrix::Rec709, &left, 0.25, None, 1);
         let sel = p.preview.as_ref().unwrap().selected.as_ref().unwrap();
         assert_eq!(sel.len(), 640 * 360);
         assert_eq!((sel[0], sel[159], sel[161], sel[639]), (1, 1, 0, 0));
@@ -1257,9 +1288,36 @@ mod tests {
         let bytes = p.encode(want);
         assert_eq!(u32::from_le_bytes(bytes[16..20].try_into().unwrap()), 2);
         // Without a selection no mask is sent.
-        let (_, p) = a.analyze(&data, w, h, rb, want, Matrix::Rec709, &Selection::default(), 0.0, 2);
+        let (_, p) = a.analyze(&data, w, h, rb, want, Matrix::Rec709, &Selection::default(), 0.0, None, 2);
         assert!(p.preview.unwrap().selected.is_none());
         assert_eq!(p.line.unwrap().row, 0);
+    }
+
+    #[test]
+    fn lut_changes_measurements_and_picture_separately() {
+        // Inverting LUT: black <-> white.
+        let mut cube = String::from("LUT_3D_SIZE 2\n");
+        for b in 0..2 {
+            for g in 0..2 {
+                for r in 0..2 {
+                    cube.push_str(&format!("{} {} {}\n", 1 - r, 1 - g, 1 - b));
+                }
+            }
+        }
+        let lut = YccLut::new(&crate::lut::parse_cube(&cube).unwrap(), Matrix::Rec709);
+        let (w, h) = (640, 64);
+        let (data, rb) = frame_from_fn(w, h, |_, _| (64, 512, 512)); // all black
+        let mut a = FrameAnalyzer::new();
+        let want = mask::STATS | mask::PREVIEW_Y;
+        let sel = Selection::default();
+        let only_view = Some(LutUse { lut: &lut, view: true, measure: false });
+        let (s, p) = a.analyze(&data, w, h, rb, want, Matrix::Rec709, &sel, 0.5, only_view, 1);
+        assert_eq!(s.luma.max_code, 64); // measurements untouched
+        assert!(p.preview.unwrap().y.unwrap()[0] > 930); // picture shows white
+        let only_measure = Some(LutUse { lut: &lut, view: false, measure: true });
+        let (s, p) = a.analyze(&data, w, h, rb, want, Matrix::Rec709, &sel, 0.5, only_measure, 2);
+        assert!(s.luma.min_code > 930); // scopes see white
+        assert_eq!(p.preview.unwrap().y.unwrap()[0], 64);
     }
 
     #[test]
@@ -1270,8 +1328,8 @@ mod tests {
         });
         let mut one = FrameAnalyzer::with_threads(1);
         let mut four = FrameAnalyzer::with_threads(4);
-        let (s1, p1) = one.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &Selection::default(), 0.5, 1);
-        let (s4, p4) = four.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &Selection::default(), 0.5, 1);
+        let (s1, p1) = one.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &Selection::default(), 0.5, None, 1);
+        let (s4, p4) = four.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &Selection::default(), 0.5, None, 1);
         assert_eq!(s1.luma, s4.luma);
         assert_eq!(s1.ranges, s4.ranges);
         assert_eq!(s1.rgb_outside_r103, s4.rgb_outside_r103);
@@ -1283,7 +1341,7 @@ mod tests {
         let (w, h) = (64, 8);
         let (data, rb) = frame_from_fn(w, h, |_, _| (502, 512, 512));
         let mut a = FrameAnalyzer::new();
-        let (_, p) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &Selection::default(), 0.5, 9);
+        let (_, p) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &Selection::default(), 0.5, None, 9);
         let bytes = p.encode(ALL);
         let rd = |o: usize| u32::from_le_bytes(bytes[o..o + 4].try_into().unwrap());
         assert_eq!(rd(0), FRAME_MAGIC);

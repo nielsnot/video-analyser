@@ -3,7 +3,10 @@
 mod analysis;
 #[cfg(has_decklink)]
 mod decklink;
+mod files;
+mod lut;
 mod pipeline;
+mod recorder;
 mod selection;
 mod testsignal;
 
@@ -32,6 +35,9 @@ struct Session {
 struct AppState {
     shared: Arc<Shared>,
     session: Mutex<Option<Session>>,
+    /// Result of the last finished recording, for the UI to show once.
+    last_recording: Mutex<Option<serde_json::Value>>,
+    lut_generation: std::sync::atomic::AtomicU64,
 }
 
 #[derive(Serialize)]
@@ -78,6 +84,7 @@ fn open_decklink(_index: usize, _connection: &str, _sink: FrameSink) -> Result<C
 #[tauri::command]
 async fn start(state: State<'_, AppState>, source: String, connection: String) -> Result<(), String> {
     // Stop whatever is running first, so the device is free again.
+    finish_recording(&state);
     let previous = state.session.lock().unwrap().take();
     drop(previous);
     *state.shared.status.lock().unwrap() = Status::default();
@@ -115,6 +122,8 @@ async fn start(state: State<'_, AppState>, source: String, connection: String) -
 
 #[tauri::command]
 async fn stop(state: State<'_, AppState>) -> Result<(), String> {
+    // A recording can't continue without a source.
+    finish_recording(&state);
     let previous = state.session.lock().unwrap().take();
     drop(previous);
     state.shared.status.lock().unwrap().running = false;
@@ -202,6 +211,132 @@ fn set_selection(state: State<'_, AppState>, selection: SelectionIn) -> Result<(
     Ok(())
 }
 
+// ---------- 3D LUT ----------
+
+/// Load a .cube LUT (its text) and choose where it applies.
+#[tauri::command]
+fn set_lut(state: State<'_, AppState>, name: String, text: String, view: bool, measure: bool) -> Result<String, String> {
+    let cube = lut::parse_cube(&text)?;
+    let title = if cube.title.is_empty() { name.clone() } else { cube.title.clone() };
+    let generation = state.lut_generation.fetch_add(1, Ordering::Relaxed) + 1;
+    *state.shared.lut.lock().unwrap() =
+        Some(pipeline::LutSetting { name, cube: Arc::new(cube), view, measure, generation });
+    Ok(title)
+}
+
+/// Change where the loaded LUT applies.
+#[tauri::command]
+fn set_lut_options(state: State<'_, AppState>, view: bool, measure: bool) {
+    if let Some(l) = state.shared.lut.lock().unwrap().as_mut() {
+        l.view = view;
+        l.measure = measure;
+    }
+}
+
+#[tauri::command]
+fn clear_lut(state: State<'_, AppState>) {
+    *state.shared.lut.lock().unwrap() = None;
+}
+
+// ---------- recording ----------
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RecordIn {
+    codec: String,
+    crf: u32,
+    folder: String,
+    file_name: String,
+    ffmpeg: String,
+}
+
+/// Which FFmpeg would be used, and its version.
+#[tauri::command]
+async fn check_ffmpeg(path: String) -> Result<serde_json::Value, String> {
+    let exe = recorder::locate_ffmpeg(&path).ok_or_else(|| {
+        if path.trim().is_empty() { "FFmpeg was not found.".to_string() } else { format!("FFmpeg was not found at {path}.") }
+    })?;
+    let version = recorder::ffmpeg_version(&exe)?;
+    Ok(json!({ "path": exe.display().to_string(), "version": version }))
+}
+
+#[tauri::command]
+async fn start_recording(app: tauri::AppHandle, state: State<'_, AppState>, options: RecordIn) -> Result<String, String> {
+    use tauri::Manager;
+    if state.shared.recorder.lock().unwrap().is_some() {
+        return Err("Already recording.".into());
+    }
+    let st = state.shared.status.lock().unwrap().clone();
+    if !st.running || st.width == 0 || st.row_bytes == 0 {
+        return Err("Start a source first: recording needs an incoming signal.".into());
+    }
+    if st.no_signal {
+        return Err("There is no input signal to record.".into());
+    }
+    let folder = if options.folder.trim().is_empty() {
+        app.path().video_dir().map_err(|e| format!("No Videos folder found: {e}"))?.join("Video Analyser")
+    } else {
+        std::path::PathBuf::from(options.folder.trim())
+    };
+    let name = files::safe_file_name(&options.file_name).ok_or("Invalid file name")?;
+    let codec = if options.codec == "h265" { recorder::Codec::H265 } else { recorder::Codec::H264 };
+    let mode = st.mode.clone().unwrap_or_default();
+    let interlaced = mode.contains('i') && !mode.contains('p');
+    let matrix = analysis::resolve_matrix(state.shared.matrix.load(Ordering::Relaxed), st.height);
+    let opts = recorder::RecordOptions {
+        ffmpeg: options.ffmpeg,
+        output: folder.join(name),
+        codec,
+        crf: options.crf.clamp(0, 51),
+        matrix,
+        interlaced,
+    };
+    let fps = st.fps.unwrap_or(25.0);
+    let rec = recorder::Recorder::start(opts, st.width, st.height, st.row_bytes, fps)?;
+    let path = rec.output.display().to_string();
+    *state.shared.recorder.lock().unwrap() = Some(rec);
+    *state.last_recording.lock().unwrap() = None;
+    Ok(path)
+}
+
+/// Stop the recording (if any) and remember how it went.
+fn finish_recording(state: &AppState) -> Option<serde_json::Value> {
+    let rec = state.shared.recorder.lock().unwrap().take()?;
+    let result = match rec.finish() {
+        Ok(s) => json!({
+            "ok": true, "path": s.output.display().to_string(), "frames": s.frames,
+            "dropped": s.dropped, "seconds": s.seconds,
+        }),
+        Err(e) => json!({ "ok": false, "error": e }),
+    };
+    *state.last_recording.lock().unwrap() = Some(result.clone());
+    Some(result)
+}
+
+#[tauri::command]
+async fn stop_recording(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    finish_recording(&state).ok_or_else(|| "Not recording.".to_string())
+}
+
+// ---------- files ----------
+
+/// Save base64 data (e.g. a PNG from a canvas) to the Pictures or Downloads folder.
+#[tauri::command]
+async fn save_binary_file(app: tauri::AppHandle, name: String, base64: String, folder: String) -> Result<String, String> {
+    use tauri::Manager;
+    let dir = match folder.as_str() {
+        "pictures" => app.path().picture_dir().map(|d| d.join("Video Analyser")),
+        _ => app.path().download_dir(),
+    }
+    .map_err(|e| format!("Folder not found: {e}"))?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
+    let file = files::safe_file_name(&name).ok_or("Invalid file name")?;
+    let data = files::decode_base64(base64.split(',').next_back().unwrap_or(""))?;
+    let path = dir.join(file);
+    std::fs::write(&path, data).map_err(|e| format!("Could not save {}: {e}", path.display()))?;
+    Ok(path.display().to_string())
+}
+
 /// Position of the line shown by line plots: 0 = top, 1 = bottom.
 #[tauri::command]
 fn set_probe_line(state: State<'_, AppState>, position: f32) {
@@ -238,6 +373,14 @@ fn get_status(state: State<'_, AppState>) -> serde_json::Value {
         "matrix": frame.and_then(|s| s.matrix).map(|m| m.name()),
         "rgbOutsideR103Pct": frame.and_then(|s| s.rgb_outside_r103_pct()),
         "selectedPct": frame.and_then(|s| s.selected_pct),
+        "recording": state.shared.recorder.lock().unwrap().as_ref().map(|r| json!({
+            "path": r.output.display().to_string(),
+            "seconds": r.seconds(),
+            "frames": r.stats.frames.load(Ordering::Relaxed),
+            "dropped": r.stats.dropped.load(Ordering::Relaxed),
+        })),
+        "lastRecording": state.last_recording.lock().unwrap().clone(),
+        "lut": state.shared.lut.lock().unwrap().as_ref().map(|l| json!({ "name": l.name, "view": l.view, "measure": l.measure })),
         "ranges": {
             "y": range_json(&st, CH_Y), "cb": range_json(&st, CH_CB), "cr": range_json(&st, CH_CR),
             "r": range_json(&st, CH_R), "g": range_json(&st, CH_G), "b": range_json(&st, CH_B),
@@ -278,7 +421,12 @@ fn get_frame(state: State<'_, AppState>, want: u32, after: u32) -> Response {
 
 fn main() {
     tauri::Builder::default()
-        .manage(AppState { shared: Arc::new(Shared::default()), session: Mutex::new(None) })
+        .manage(AppState {
+            shared: Arc::new(Shared::default()),
+            session: Mutex::new(None),
+            last_recording: Mutex::new(None),
+            lut_generation: std::sync::atomic::AtomicU64::new(0),
+        })
         .invoke_handler(tauri::generate_handler![
             build_info,
             list_sources,
@@ -288,6 +436,13 @@ fn main() {
             set_selection,
             set_probe_line,
             save_text_file,
+            save_binary_file,
+            set_lut,
+            set_lut_options,
+            clear_lut,
+            check_ffmpeg,
+            start_recording,
+            stop_recording,
             start,
             stop,
             get_status,

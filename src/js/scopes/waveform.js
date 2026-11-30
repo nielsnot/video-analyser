@@ -28,6 +28,7 @@ export default {
     peaks: false,
     edgeHistogram: false,
     markers: [],
+    showReference: true,
   },
   options: [
     { key: "channels", label: "Channels", type: "select", choices: [["luma", "Luma (Y)"], ["rgb", "RGB"], ["chroma", "Chroma (Cb/Cr)"], ["yuv", "YCbCr"], ["yrgb", "YRGB"]] },
@@ -39,6 +40,7 @@ export default {
     { key: "r103", label: "EBU R103 lines (-5 % / 105 %)", type: "check" },
     { key: "peaks", label: "Min / max lines per channel", type: "check" },
     { key: "edgeHistogram", label: "Histogram along the edge", type: "check" },
+    { key: "showReference", label: "Show the reference snapshot in pink", type: "check" },
     { label: "Double-click the scope to add a level marker; right-click a marker to remove it.", type: "heading" },
     { label: "Clear markers", type: "action", when: (s) => s.markers && s.markers.length > 0, run: (p, app) => {
       p.settings.markers = [];
@@ -77,7 +79,7 @@ export default {
     return false;
   },
 
-  draw(canvas, frame, s, state, isNew) {
+  draw(canvas, frame, s, state, isNew, app) {
     const { ctx, w, h, dpr, resized } = fitCanvas(canvas);
     const channels = CHANNEL_SETS[s.channels] || CHANNEL_SETS.luma;
     const arrangement = channels.length === 1 ? "overlay" : s.arrangement;
@@ -140,6 +142,21 @@ export default {
     ctx.globalCompositeOperation = "lighter";
     ctx.drawImage(state.trace, 0, 0);
     ctx.restore();
+
+    // Reference snapshot in pink, on top of the live trace.
+    const ref = s.showReference && app && app.reference;
+    if (ref) {
+      channels.forEach((c, i) => {
+        const wf = ref.wf[c];
+        if (!wf) return;
+        const img = channelImage(state, c, wf, s, COLORS.reference, `ref${c}`, 0.7);
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(img, rects[i].x, rects[i].y, rects[i].w, rects[i].h);
+        ctx.restore();
+      });
+    }
     seen.clear();
     rects.forEach((r, i) => {
       const key = `${r.x},${r.y}`;
@@ -212,16 +229,15 @@ function drawMarkers(ctx, rects, s, dpr) {
 }
 
 /** Builds (and caches) the coloured trace image of one channel. */
-function channelImage(state, c, wf, s) {
-  const key = `${c}`;
+function channelImage(state, c, wf, s, color = null, key = `${c}`, alpha = 1) {
   let off = state.images[key];
   if (!off || off.image.width !== wf.cols || off.image.height !== wf.rows) {
     off = state.images[key] = new Offscreen(wf.cols, wf.rows);
   }
   const px = off.image.data;
-  const [cr, cg, cb] = COLORS.channel[c];
-  const [wr, wg, wb] = COLORS.warnTrace;
-  const gain = s.gain;
+  const [cr, cg, cb] = color || COLORS.channel[c];
+  const [wr, wg, wb] = color || COLORS.warnTrace;
+  const gain = s.gain * alpha;
   const levelChannel = c === CH.Y || c >= CH.R;
   const whiteRow = (1023 - WHITE) >> 1;
   const blackRow = (1023 - BLACK) >> 1;

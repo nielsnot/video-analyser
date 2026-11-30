@@ -390,12 +390,84 @@ body.drawing .panel-body canvas { cursor: crosshair; }
 .setting-heading { color: var(--text-faint); font-size: 11px; line-height: 1.4; }
 .setting-action button { width: 100%; }
 
+/* ---------- compare, LUT and recording ---------- */
+
+.record { display: inline-flex; align-items: center; gap: 7px; }
+.rec-dot { width: 9px; height: 9px; border-radius: 50%; background: #8a8a8a; }
+.record.active { background: #3a2422; border-color: #6b302b; }
+.record.active .rec-dot { background: var(--tally); box-shadow: 0 0 6px 1px rgba(255, 59, 48, 0.7); }
+
+.sheet-wide { width: 560px; }
+.sheet-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 0; }
+.sheet .check { color: var(--text); margin: 6px 0; }
+.file-button {
+  color: var(--text);
+  background: #3a3a3a;
+  border: 1px solid #4a4a4a;
+  border-radius: var(--radius);
+  padding: 4px 9px;
+  cursor: pointer;
+}
+.file-button:hover { background: #424242; }
+
+.form-grid {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px 10px;
+  align-items: center;
+  margin: 10px 0;
+}
+.form-grid > span { color: var(--text-dim); }
+.form-grid input[type="text"] {
+  background: #1f1f1f;
+  border: 1px solid #4a4a4a;
+  border-radius: var(--radius);
+  padding: 4px 6px;
+}
+.range-row { display: flex; align-items: center; gap: 8px; }
+.range-row input { flex: 1; accent-color: #cfcfcf; }
+.hint-inline { color: var(--text-dim); font-size: 12px; }
+
+.library-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 10px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+.library-grid:empty::before {
+  content: "Click Snapshot to keep the current frame here.";
+  color: var(--text-faint);
+  font-size: 12px;
+}
+.snap { border: 1px solid var(--rule); border-radius: var(--radius); padding: 6px; background: #262626; }
+.snap.is-reference { border-color: #ff5fc8; }
+.snap img { width: 100%; display: block; border-radius: 2px; }
+.snap-name { font-size: 12px; margin: 5px 0; }
+.snap-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.snap-actions button { font-size: 11px; min-height: 22px; padding: 1px 6px; }
+
+.readout .path { color: var(--text-faint); font-size: 11px; word-break: break-all; margin: 6px 0 0; }
+
+.toolbar select { max-width: 190px; text-overflow: ellipsis; }
+
+.tool { display: inline-flex; align-items: center; gap: 6px; }
+.tool svg { width: 16px; height: 16px; flex: none; }
+
 /* The window title already names the app; give the controls the room. */
-@media (max-width: 1400px) {
-  .brand, .group-label { display: none; }
+@media (max-width: 1840px) {
+  .brand, .group-label, .label-text { display: none; }
+  .toolbar select { max-width: 170px; }
   .toolbar { gap: 10px; }
   .group + .group { padding-left: 10px; }
   .group { gap: 6px; }
+}
+
+@media (max-width: 1400px) {
+  .toolbar select { max-width: 140px; }
+  .toolbar { gap: 8px; padding: 8px 8px; }
+  .group + .group { padding-left: 8px; }
+  .toolbar button { padding: 4px 7px; }
 }
 
 @media (max-width: 900px) {

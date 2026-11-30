@@ -4,6 +4,7 @@ import { parseFrame } from "./frame.js";
 import { Layout } from "./layout.js";
 import { SCOPES } from "./scopes/index.js";
 import { Selection, bindSelectionControls } from "./selection.js";
+import { Tools } from "./tools.js";
 
 const { invoke } = window.__TAURI__.core;
 
@@ -24,7 +25,7 @@ const app = {
   lastSeq: 0,
   dirty: true,
   invoke,
-  notify: (text) => showMessage(text),
+  notify: (text, opts) => showMessage(text, opts),
 };
 
 app.selection = new Selection(invoke, () => {
@@ -40,6 +41,7 @@ const layout = new Layout(el("workspace"), {
 });
 app.layout = layout;
 bindSelectionControls(app.selection, el);
+const tools = new Tools(app, el);
 
 // ---------- toolbar ----------
 
@@ -134,11 +136,12 @@ async function fetchFrame() {
   if (!app.running || fetching) return;
   fetching = true;
   try {
-    const result = await invoke("get_frame", { want: layout.neededMask(), after: app.lastSeq });
+    const result = await invoke("get_frame", { want: layout.neededMask() | tools.extraMask(), after: app.lastSeq });
     const frame = parseFrame(result);
     if (frame && !frame.empty) {
       app.frame = frame;
       app.lastSeq = frame.seq;
+      tools.onFrame(frame);
       layout.drawAll(frame, true, app);
       app.dirty = false;
     }
@@ -197,6 +200,7 @@ async function pollStatus() {
   try {
     const s = await invoke("get_status");
     app.status = s;
+    tools.onStatus(s);
     el("st-source").textContent = s.source || "–";
     el("st-mode").textContent = s.noSignal ? "No signal" : s.mode || "–";
     el("st-fps").textContent = s.fps && !s.noSignal ? `${s.fps.toFixed(2)} fps` : "–";

@@ -11,21 +11,21 @@
       <div class="brand">Video Analyser</div>
 
       <div class="group">
-        <label>
-          Source
-          <select id="source"></select>
+        <label title="Source">
+          <span class="label-text">Source</span>
+          <select id="source" aria-label="Source"></select>
         </label>
-        <label>
-          Input
-          <select id="connection">
+        <label title="Input">
+          <span class="label-text">Input</span>
+          <select id="connection" aria-label="Input">
             <option value="default">As in Desktop Video Setup</option>
             <option value="sdi">SDI</option>
             <option value="hdmi">HDMI</option>
           </select>
         </label>
-        <label hidden>
-          Pattern
-          <select id="pattern"></select>
+        <label hidden title="Test pattern">
+          <span class="label-text">Pattern</span>
+          <select id="pattern" aria-label="Test pattern"></select>
         </label>
         <button id="refresh" class="icon-button" title="Rescan devices" aria-label="Rescan devices">↻</button>
       </div>
@@ -33,9 +33,9 @@
       <div class="group">
         <button id="toggle" class="capture"><span class="tally" aria-hidden="true"></span><span id="toggle-label">Start</span></button>
         <label title="Colour matrix used to derive RGB and to place the vectorscope targets">
-          Matrix
-          <select id="matrix">
-            <option value="auto">Auto</option>
+          <span class="label-text">Matrix</span>
+          <select id="matrix" aria-label="Colour matrix">
+            <option value="auto">Auto matrix</option>
             <option value="601">Rec. 601</option>
             <option value="709">Rec. 709</option>
             <option value="2020">Rec. 2020</option>
@@ -45,10 +45,18 @@
 
       <div class="group" aria-label="Measured area">
         <span class="group-label">Area</span>
-        <button id="tool-rect" aria-pressed="false" title="Draw a rectangle on a picture panel to measure only that area (Shift for a square, right-click to remove)">Rectangle</button>
-        <button id="tool-ellipse" aria-pressed="false" title="Draw an ellipse on a picture panel to measure only that area (Shift for a circle, right-click to remove)">Ellipse</button>
+        <button id="tool-rect" class="tool" aria-pressed="false" aria-label="Rectangle" title="Draw a rectangle on a picture panel to measure only that area (Shift for a square, right-click to remove)"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="4" width="12" height="8" fill="none" stroke="currentColor" stroke-width="1.5"/></svg><span class="label-text">Rectangle</span></button>
+        <button id="tool-ellipse" class="tool" aria-pressed="false" aria-label="Ellipse" title="Draw an ellipse on a picture panel to measure only that area (Shift for a circle, right-click to remove)"><svg viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="8" rx="6" ry="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg><span class="label-text">Ellipse</span></button>
         <button id="clear-regions" title="Remove all regions and measure the whole picture again" disabled>Clear</button>
         <button id="qualifier-toggle" aria-pressed="false" title="Measure only a range of hue, saturation and luma">Qualifier</button>
+      </div>
+
+      <div class="group" aria-label="Compare and record">
+        <button id="snapshot" title="Take a snapshot of the current frame and use it as the reference">Snapshot</button>
+        <button id="library-toggle" title="Snapshots, reference and PNG export">Library</button>
+        <button id="lut-toggle" aria-pressed="false" title="Apply a 3D LUT (.cube) to the picture or the measurements">LUT</button>
+        <button id="record" class="record" title="Record the input to H.264 / H.265"><span class="rec-dot" aria-hidden="true"></span><span id="record-label">Record</span></button>
+        <button id="record-settings-toggle" class="icon-button" title="Recording settings" aria-label="Recording settings">⚙</button>
       </div>
 
       <span class="spacer"></span>
@@ -84,6 +92,51 @@
       </div>
       <p class="sheet-help">Hue is the vectorscope angle: red is near 103°, yellow 167°, skin 123°. A hue range from 0 to 360 includes greys. Saturation is relative to the 100 % colour bars.</p>
       <div class="sheet-foot"><button id="qualifier-reset">Reset ranges</button></div>
+    </div>
+
+    <div id="library-sheet" class="sheet sheet-wide" hidden>
+      <div class="sheet-head">
+        <strong>Snapshots</strong>
+        <button id="library-close" class="icon-button" aria-label="Close">✕</button>
+      </div>
+      <p class="sheet-help">The reference is drawn in pink on waveforms, vectorscopes and histograms. Picture panels can compare it with a wipe or a blend (in their settings). Snapshots are kept until the app closes.</p>
+      <div class="sheet-row"><span id="reference-name">No reference</span><button id="reference-clear" disabled>Stop comparing</button></div>
+      <div id="library-grid" class="library-grid"></div>
+    </div>
+
+    <div id="lut-sheet" class="sheet" hidden>
+      <div class="sheet-head">
+        <strong>3D LUT</strong>
+        <button id="lut-close" class="icon-button" aria-label="Close">✕</button>
+      </div>
+      <p class="sheet-help">Load a .cube LUT. It expects normalised R'G'B' (0 = 0 %, 1 = 100 %); levels outside 0–100 % are clamped by the LUT.</p>
+      <div class="sheet-row"><span id="lut-name">No LUT loaded</span><label class="file-button">Load .cube…<input id="lut-file" type="file" accept=".cube" hidden /></label></div>
+      <label class="check"><input id="lut-view" type="checkbox" checked /> Apply to the picture</label>
+      <label class="check"><input id="lut-measure" type="checkbox" /> Apply to scopes and measurements</label>
+      <div class="sheet-foot"><button id="lut-remove" disabled>Remove LUT</button></div>
+    </div>
+
+    <div id="record-sheet" class="sheet" hidden>
+      <div class="sheet-head">
+        <strong>Recording</strong>
+        <button id="record-close" class="icon-button" aria-label="Close">✕</button>
+      </div>
+      <p class="sheet-help">Records the incoming signal (without the scopes or LUT) with FFmpeg. Audio is not recorded yet.</p>
+      <div class="form-grid">
+        <span>Format</span>
+        <select id="rec-codec">
+          <option value="h264">H.264, 8-bit (plays everywhere)</option>
+          <option value="h265">H.265, 10-bit (keeps all 10-bit levels)</option>
+        </select>
+        <span>Quality</span>
+        <div class="range-row"><input id="rec-crf" type="range" min="10" max="30" step="1" value="18" /><output id="rec-crf-value">18</output></div>
+        <span>Folder</span>
+        <input id="rec-folder" type="text" placeholder="Videos/Video Analyser" />
+        <span>FFmpeg</span>
+        <input id="rec-ffmpeg" type="text" placeholder="Found automatically" />
+      </div>
+      <p class="sheet-help">Quality: lower numbers give better quality and bigger files; 18 is visually lossless for most material.</p>
+      <div class="sheet-row"><span id="ffmpeg-info" class="hint-inline"></span><button id="ffmpeg-check">Check FFmpeg</button></div>
     </div>
 
     <div id="message" class="toast" role="status" aria-live="polite"></div>
@@ -134,6 +187,24 @@
           </div>
           <dl>
             <dt>Outside EBU R103</dt><dd id="st-r103">–</dd>
+          </dl>
+        </section>
+
+        <section id="rec-section" hidden>
+          <h2>Recording</h2>
+          <dl>
+            <dt>Duration</dt><dd id="st-rec-time">–</dd>
+            <dt>Frames</dt><dd id="st-rec-frames">–</dd>
+            <dt>Dropped</dt><dd id="st-rec-dropped">–</dd>
+          </dl>
+          <p id="st-rec-path" class="path"></p>
+        </section>
+
+        <section id="lut-section" hidden>
+          <h2>LUT</h2>
+          <dl>
+            <dt>Name</dt><dd id="st-lut-name">–</dd>
+            <dt>Applied to</dt><dd id="st-lut-where">–</dd>
           </dl>
         </section>
 
