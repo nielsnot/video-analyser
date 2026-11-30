@@ -25,18 +25,18 @@ Each phase is released and tested before the next one starts.
 - [x] Qualifier: limit analysis to a hue, saturation and luma range (including drag-to-select on the histogram)
 - [x] Markers on waveforms and vectorscopes
 
-## Phase 3: Colour scopes
+## Phase 3: Colour scopes (v0.4.0) ✅
 
-- [ ] CIE 1931 xy / 1976 u'v' diagram with gamut triangles, D65 and Planckian locus
-- [ ] Diamond (RGB gamut view)
-- [ ] Sat/Lum plot
-- [ ] Line plot (R, G, B and luma along a chosen line)
-- [ ] Channel plot (R/G, R/B, G/B, Y/Cb, Y/Cr, Cb/Cr with legal and R103 boxes)
-- [ ] Skin tone view with statistics
-- [ ] Colour balance (shadows, mids and highlights)
-- [ ] Quad balance (grid comparison)
-- [ ] Colour inspector (magnified vectorscope on skin and six colours)
-- [ ] Vectorscope extras: other projections (HSV, opponent) and layouts
+- [x] CIE 1931 xy / 1976 u'v' diagram with gamut triangles, D65 and Planckian locus
+- [x] Diamond (RGB gamut view)
+- [x] Sat/Lum plot
+- [x] Line plot (R, G, B and luma along a chosen line)
+- [x] Channel plot (R/G, R/B, G/B, Y/Cb, Y/Cr, Cb/Cr with legal and R103 boxes)
+- [x] Skin tone view with statistics (and "measure only skin")
+- [x] Colour balance (shadows, mids and highlights)
+- [x] Quad balance (grid comparison)
+- [x] Colour inspector (magnified vectorscope on skin and six colours)
+- [x] Vectorscope extras: HSV and opponent projections; semicircle, skin quadrant and rectangle layouts
 
 ## Phase 4: Audio
 

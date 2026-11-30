@@ -289,7 +289,7 @@ mod tests {
         let mut buf = Vec::new();
         let rb = g.render(p, t, &mut buf);
         let mut a = FrameAnalyzer::new();
-        a.analyze(&buf, WIDTH, HEIGHT, rb, mask::STATS | mask::HISTOGRAM, Matrix::Rec709, &Default::default(), 1).0
+        a.analyze(&buf, WIDTH, HEIGHT, rb, mask::STATS | mask::HISTOGRAM, Matrix::Rec709, &Default::default(), 0.5, 1).0
     }
 
     #[test]

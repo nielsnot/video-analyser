@@ -12,7 +12,7 @@ Video Analyser is the standalone successor to [obs-video-analyser](https://githu
 
 *Picture with zebra (black-and-white stripes above 100 %, blue below 2 %) and focus peaking; false colour with the share per band; a level marker on the waveform and a hue/saturation marker on the vectorscope.*
 
-> **Status: v0.3.0, phases 1 and 2 of the [roadmap](ROADMAP.md).** The analysis, test patterns and UI work and are covered by tests. Capture from a real DeckLink/UltraStudio device is implemented, but has not yet been verified on hardware.
+> **Status: v0.4.0, phases 1 to 3 of the [roadmap](ROADMAP.md).** The analysis, test patterns and UI work and are covered by tests. Capture from a real DeckLink/UltraStudio device is implemented, but has not yet been verified on hardware.
 
 ---
 
@@ -44,7 +44,7 @@ Video Analyser is the standalone successor to [obs-video-analyser](https://githu
 - **Works with current and older SDKs.** The build script detects whether your SDK uses the newer `IDeckLinkVideoBuffer` API (SDK 14.3 and later) and picks the matching code path.
 
 ### Free layout
-- **Scope panels on a grid.** Combine any number of picture, waveform, vectorscope and histogram panels, including several of the same type with different settings.
+- **Scope panels on a grid.** Combine any number of the 13 scope types, including several of the same type with different settings.
 - **Edit and live mode.** In edit mode (**Edit layout**) you can move panels by their title bar, resize them from the corner, switch a panel to another scope type, add panels and remove them. **Done** locks the layout.
 - **Per-panel settings** behind the ⚙ button.
 - **Remembered** between sessions; **Reset layout** restores the default.
@@ -91,6 +91,30 @@ Video Analyser is the standalone successor to [obs-video-analyser](https://githu
 - **Channels:** RGB, luma, YCbCr, hue or saturation.
 - **Hue** and **saturation** histograms are derived from the vectorscope data (hue is drawn in its own colour; neutral greys are left out).
 - **Horizontal or vertical**, linear or **logarithmic** counts, percent / mV / 8-bit / 10-bit scale, with the out-of-range zones tinted.
+
+### Colour scopes
+
+![CIE diagram, diamond, sat/lum, channel plot and line plot](docs/colour-scopes.png)
+
+*Colour bars in the CIE diagram, diamond, Sat/Lum and channel plot, plus a line plot of the line marked on the picture.*
+
+- **CIE diagram:** the picture's colours in CIE 1931 xy or CIE 1976 u'v', with the spectral locus, D65, the Planckian locus (2000–10000 K) and gamut triangles for Rec. 709, DCI-P3, Rec. 2020, ACES AP0 / AP1, ProPhoto RGB and Adobe RGB.
+- **Diamond:** B against G (upper) and R against G (lower), with the legal RGB gamut and the EBU R103 tolerance as outlines.
+- **Sat/Lum:** saturation against luma, with an adjustable saturation limit.
+- **Channel plot:** R/G, R/B, G/B, Y/Cb, Y/Cr or Cr/Cb, with the legal range and the R103 tolerance as boxes.
+- **Line plot:** luma, RGB or YCbCr along one picture line at full resolution; the line is shown on the picture panels.
+- **Vectorscope projections and layouts:** besides Cb/Cr, an HSV hue/saturation projection and an opponent-colour projection (R−G against Y−B); layouts as a full circle, upper half, skin quadrant or a rectangle with a grid.
+
+![Skin tone, colour inspector, colour balance and quad balance](docs/skin-and-balance.png)
+
+*Skin tone view, colour inspector, colour balance and quad balance on the skin tone test pattern.*
+
+- **Skin tone:** the picture in grey with skin-coloured pixels marked as on target, redder or more yellow than the skin tone line, with the skin share, average hue, saturation and luma. One click turns the skin range into the qualifier, so every scope measures only skin.
+- **Colour inspector:** a magnified vectorscope around skin or one of the six bar colours, and a table with the share, hue error and saturation near each of them.
+- **Colour balance:** the average colour cast of shadows, mid-tones and highlights on a magnified target with a tolerance circle and fading trails.
+- **Quad balance:** the picture split into 2 × 2, 3 × 3 or 4 × 4 cells, each with its average colour, luma difference and colour cast compared with the whole picture.
+
+All colour scopes use a 640 × 360 sample of the picture and respect the regions and the qualifier (except the skin tone view and quad balance, which always look at the whole picture).
 
 ### Measurements (side panel)
 - **Measuring:** the whole picture, or the share selected by regions and qualifier.
@@ -267,12 +291,16 @@ video-analyser/
 │       ├── frame.js              binary frame decoding
 │       ├── selection.js          regions of interest and qualifier
 │       ├── falsecolor.js         false colour bands, .cube export, gamut maths
+│       ├── samples.js            per-frame pixel samples and density plots for the colour scopes
 │       └── scopes/
 │           ├── common.js         shared drawing helpers and colour maths
 │           ├── preview.js        picture
 │           ├── waveform.js       waveform
 │           ├── vectorscope.js    vectorscope
 │           ├── histogram.js      histogram
+│           ├── cie.js, diamond.js, satlum.js, channelplot.js, lineplot.js
+│           ├── skintone.js, colorinspector.js, colorbalance.js, quadbalance.js
+│           ├── plot.js           shared helpers for x/y plots
 │           └── index.js          scope registry
 ├── src-tauri/
 │   ├── cpp/
@@ -342,7 +370,7 @@ The full plan is in [ROADMAP.md](ROADMAP.md). In short:
 
 1. ✅ **Foundation:** picture, free layout, waveform, vectorscope, histogram, test patterns
 2. ✅ **Picture overlays and selection:** zebra, focus peaking, false colour, regions of interest, qualifier, markers
-3. **Colour scopes:** CIE diagram, diamond, sat/lum, line and channel plots, skin tone, colour balance, quad balance, colour inspector
+3. ✅ **Colour scopes:** CIE diagram, diamond, sat/lum, line and channel plots, skin tone, colour balance, quad balance, colour inspector
 4. **Audio:** meters with EBU R128, phase and goniometer, spectrum, A/V sync
 5. **Compare and record:** snapshots, reference compare, 3D LUTs, recording to H.264 / H.265
 6. **Advanced analysis:** 3D views, face detection, colour chart analysis, timecode

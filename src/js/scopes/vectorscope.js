@@ -1,8 +1,11 @@
 // Vectorscope: Cb (horizontal) against Cr (vertical), with bar targets,
-// skin tone line, degree ring and a saturation alert ring.
+// skin tone line, degree ring and a saturation alert ring. Alternative
+// projections (HSV, opponent colours) and layouts (semicircle, skin quadrant,
+// rectangle) are available in the settings.
 
 import { MASK } from "../frame.js";
 import { COLORS, fitCanvas, font, drawMessage, idleText, rgbToYcc, yccToRgb8, matrixIdFromName, Offscreen } from "./common.js";
+import { SAMPLE_MASK, getSamples, Density, drawDensity } from "../samples.js";
 
 const BARS = [
   ["R", 1, 0, 0],
@@ -15,11 +18,55 @@ const BARS = [
 const SKIN_ANGLE = 123; // degrees from +Cb, counter-clockwise
 
 /** Bar target positions in code offsets from the centre (512, 512). */
-function targets(matrix, level) {
+export function targets(matrix, level) {
   return BARS.map(([name, r, g, b]) => {
     const c = rgbToYcc(r * level, g * level, b * level, matrix);
     return { name, cb: c.cb - 512, cr: c.cr - 512 };
   });
+}
+
+/**
+ * Position of a colour in the chosen projection, in the same units as Cb/Cr
+ * code offsets so the graticule can be shared.
+ *  - hsv: angle from the HSV hue (red where red sits on a Cb/Cr scope), radius = HSV saturation
+ *  - opponent: red-green horizontally, yellow-blue vertically
+ */
+function project(projection, r, g, b, full) {
+  if (projection === "hsv") {
+    const R = Math.max(0, Math.min(1, r)), G = Math.max(0, Math.min(1, g)), B = Math.max(0, Math.min(1, b));
+    const max = Math.max(R, G, B), min = Math.min(R, G, B), d = max - min;
+    if (max <= 0 || d <= 0) return [0, 0];
+    let hue;
+    if (max === R) hue = ((G - B) / d) % 6;
+    else if (max === G) hue = (B - R) / d + 2;
+    else hue = (R - G) / d + 4;
+    const a = ((hue * 60 + 103 + 360) % 360) * (Math.PI / 180);
+    const sat = d / max;
+    return [Math.cos(a) * sat * full, Math.sin(a) * sat * full];
+  }
+  // Opponent colours.
+  const k = full * 0.8;
+  return [(r - g) * k, ((r + g) / 2 - b) * k];
+}
+
+function projectedTargets(projection, matrix, level, full) {
+  return BARS.map(([name, r, g, b]) => {
+    if (projection === "cbcr") {
+      const c = rgbToYcc(r * level, g * level, b * level, matrix);
+      return { name, cb: c.cb - 512, cr: c.cr - 512 };
+    }
+    const [x, y] = project(projection, r * level, g * level, b * level, full);
+    return { name, cb: x, cr: y };
+  });
+}
+
+/** Centre and radius (for +-512 codes at zoom 1) for a layout. */
+function layoutGeometry(layout, w, h, dpr) {
+  const m = 14 * dpr;
+  // The 100 % ring lies at about 1.05 R, so 0.85 of the space keeps it and its labels inside.
+  if (layout === "semicircle") return { cx: w / 2, cy: h - m, R: Math.min(w / 2 - m, h - 2 * m) * 0.85 };
+  if (layout === "skin") return { cx: w - m, cy: h - m, R: (Math.min(w, h) - 2 * m) * 0.85 };
+  return { cx: w / 2, cy: h / 2, R: Math.min(w, h) / 2 - m };
 }
 
 /** Chroma magnitude (in codes) of the 100 % bars; used as the 100 % saturation reference. */
@@ -41,8 +88,12 @@ export default {
     alertRing: false,
     alertLevel: 100,
     markers: [],
+    projection: "cbcr",
+    layout: "circle",
   },
   options: [
+    { key: "projection", label: "Projection", type: "select", choices: [["cbcr", "Cb / Cr (standard)"], ["hsv", "HSV hue and saturation"], ["opponent", "Opponent colours (R−G, Y−B)"]] },
+    { key: "layout", label: "Layout", type: "select", choices: [["circle", "Circle"], ["semicircle", "Upper half"], ["skin", "Skin quadrant"], ["rectangle", "Rectangle with grid"]] },
     { key: "standard", label: "Targets for", type: "select", choices: [["auto", "Auto (signal matrix)"], ["601", "Rec. 601"], ["709", "Rec. 709"], ["2020", "Rec. 2020"]] },
     { key: "targets", label: "Bar targets", type: "select", choices: [["both", "75 % and 100 %"], ["75", "75 %"], ["100", "100 %"], ["none", "None"]] },
     { key: "zoom", label: "Zoom", type: "select", choices: [[1, "1×"], [2, "2×"], [4, "4×"]] },
@@ -50,9 +101,9 @@ export default {
     { key: "colorize", label: "Colourise trace", type: "check" },
     { key: "skinLine", label: "Skin tone line", type: "check" },
     { key: "degreeRing", label: "Degree ring", type: "check" },
-    { key: "alertRing", label: "Saturation alert ring", type: "check" },
+    { key: "alertRing", label: "Saturation alert ring", type: "check", when: (s) => (s.projection || "cbcr") === "cbcr" },
     { key: "alertLevel", label: "Alert ring level (% of 100 % bars)", type: "range", min: 50, max: 130, step: 5, when: (s) => s.alertRing },
-    { label: "Double-click the scope to add a marker; right-click a marker to remove it.", type: "heading" },
+    { label: "Double-click the scope to add a marker; right-click a marker to remove it.", type: "heading", when: (s) => (s.projection || "cbcr") === "cbcr" },
     { label: "Clear markers", type: "action", when: (s) => s.markers && s.markers.length > 0, run: (p, app) => {
       p.settings.markers = [];
       app.layout.settingsChanged(p);
@@ -61,7 +112,7 @@ export default {
 
   pointer(kind, e, panel, app) {
     const g = panel.state.geom;
-    if (!g) return false;
+    if (!g || (panel.settings.projection || "cbcr") !== "cbcr") return false;
     const s = panel.settings;
     const cb = 512 + (e.x - g.cx) / g.k;
     const cr = 512 - (e.y - g.cy) / g.k;
@@ -81,12 +132,12 @@ export default {
     return false;
   },
 
-  needs() {
-    return MASK.VECTOR;
+  needs(s) {
+    return (s.projection || "cbcr") === "cbcr" ? MASK.VECTOR : SAMPLE_MASK;
   },
 
   create() {
-    return { off: null, colorKey: null };
+    return { off: null, colorKey: null, density: new Density() };
   },
 
   draw(canvas, frame, s, state, _isNew, app) {
@@ -95,9 +146,9 @@ export default {
     ctx.fillRect(0, 0, w, h);
     const matrix = s.standard === "auto" ? matrixIdFromName(app.status && app.status.matrix) : s.standard;
     const zoom = Number(s.zoom) || 1;
-    const cx = w / 2;
-    const cy = h / 2;
-    const R = Math.min(w, h) / 2 - 14 * dpr; // radius for +-512 codes at zoom 1
+    const projection = s.projection || "cbcr";
+    const layout = s.layout || "circle";
+    const { cx, cy, R } = layoutGeometry(layout, w, h, dpr); // R: radius for +-512 codes at zoom 1
     if (R < 20) return;
     const k = (R * zoom) / 512; // pixels per code
     const full = fullSaturation(matrix);
@@ -108,8 +159,22 @@ export default {
     ctx.clip();
 
     // Trace.
-    const vec = frame && frame.vector;
+    const vec = projection === "cbcr" ? frame && frame.vector : null;
+    const smp = projection !== "cbcr" ? getSamples(frame, matrix) : null;
     let beyond = null;
+    if (smp && smp.n) {
+      const span = 1024 / zoom;
+      const map = (i, o) => {
+        const [x, y] = project(projection, smp.r[i], smp.g[i], smp.b[i], full);
+        o.x = x / span + 0.5;
+        o.y = y / span + 0.5;
+        return true;
+      };
+      const color = s.colorize ? (i, c) => { c.r = Math.max(0, smp.r[i]); c.g = Math.max(0, smp.g[i]); c.b = Math.max(0, smp.b[i]); } : null;
+      const size = (1024 * k) / dpr;
+      const img = state.density.render(Math.min(size, 1200), Math.min(size, 1200), smp.n, map, color, s.gain);
+      drawDensity(ctx, img, cx - 512 * k, cy - 512 * k, 1024 * k, 1024 * k, dpr);
+    }
     if (vec) {
       const img = traceImage(state, vec, s, matrix);
       // Draw a few slightly offset copies with "lighten" so single bins
@@ -134,15 +199,27 @@ export default {
     ctx.moveTo(cx, cy - full * k * 1.1);
     ctx.lineTo(cx, cy + full * k * 1.1);
     ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(cx, cy, full * k, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.strokeStyle = COLORS.grid;
-    ctx.beginPath();
-    ctx.arc(cx, cy, full * 0.75 * k, 0, Math.PI * 2);
-    ctx.stroke();
+    if (layout === "rectangle") {
+      // Square grid every 25 % of the 100 % bars.
+      ctx.strokeStyle = COLORS.grid;
+      for (let f = -1.25; f <= 1.25001; f += 0.25) {
+        if (Math.abs(f) < 1e-6) continue;
+        ctx.beginPath();
+        ctx.moveTo(cx + f * full * k, cy - full * k * 1.25); ctx.lineTo(cx + f * full * k, cy + full * k * 1.25);
+        ctx.moveTo(cx - full * k * 1.25, cy - f * full * k); ctx.lineTo(cx + full * k * 1.25, cy - f * full * k);
+        ctx.stroke();
+      }
+    } else {
+      ctx.beginPath();
+      ctx.arc(cx, cy, full * k, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = COLORS.grid;
+      ctx.beginPath();
+      ctx.arc(cx, cy, full * 0.75 * k, 0, Math.PI * 2);
+      ctx.stroke();
+    }
 
-    if (s.degreeRing) {
+    if (s.degreeRing && layout !== "rectangle" && projection !== "opponent") {
       ctx.strokeStyle = COLORS.gridMajor;
       ctx.fillStyle = COLORS.label;
       ctx.font = font(dpr, 9);
@@ -164,7 +241,13 @@ export default {
     }
 
     if (s.skinLine) {
-      const t = (SKIN_ANGLE * Math.PI) / 180;
+      // The skin line follows typical skin colour in the chosen projection.
+      let angle = SKIN_ANGLE;
+      if (projection !== "cbcr") {
+        const [x, y] = project(projection, 0.8, 0.6, 0.5, full);
+        angle = (Math.atan2(y, x) * 180) / Math.PI;
+      }
+      const t = (angle * Math.PI) / 180;
       ctx.strokeStyle = "rgba(255, 255, 255, 0.45)";
       ctx.setLineDash([4 * dpr, 3 * dpr]);
       ctx.beginPath();
@@ -179,7 +262,7 @@ export default {
       const box = (level === 1 ? 28 : 24) * k; // target box size in codes
       ctx.strokeStyle = level === 1 ? "rgba(255,255,255,0.45)" : "rgba(255,255,255,0.75)";
       if (level === 1 && levels.length > 1) ctx.setLineDash([3 * dpr, 2 * dpr]);
-      for (const t of targets(matrix, level)) {
+      for (const t of projectedTargets(projection, matrix, level, full)) {
         const x = cx + t.cb * k;
         const y = cy - t.cr * k;
         ctx.strokeRect(x - box / 2, y - box / 2, box, box);
@@ -191,8 +274,8 @@ export default {
       ctx.font = font(dpr, 10);
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      for (const t of targets(matrix, levels[levels.length - 1])) {
-        const len = Math.hypot(t.cb, t.cr);
+      for (const t of projectedTargets(projection, matrix, levels[levels.length - 1], full)) {
+        const len = Math.hypot(t.cb, t.cr) || 1;
         const x = cx + (t.cb / len) * (len * k + 16 * dpr);
         const y = cy - (t.cr / len) * (len * k + 16 * dpr);
         ctx.fillText(t.name, x, y);
@@ -201,7 +284,7 @@ export default {
 
     // Markers: hue angle and saturation relative to the 100 % bars.
     state.geom = { cx, cy, k, dpr };
-    for (const m of s.markers || []) {
+    for (const m of projection === "cbcr" ? s.markers || [] : []) {
       const x = cx + (m.cb - 512) * k;
       const y = cy - (m.cr - 512) * k;
       const a = 5 * dpr;
@@ -223,7 +306,7 @@ export default {
       ctx.fillText(`${Math.round(hue)}°, ${Math.round(sat)}%`, x + 7 * dpr, y - 4 * dpr);
     }
 
-    if (s.alertRing) {
+    if (s.alertRing && projection === "cbcr") {
       ctx.strokeStyle = COLORS.warn;
       ctx.setLineDash([5 * dpr, 4 * dpr]);
       ctx.beginPath();
@@ -238,7 +321,8 @@ export default {
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
     ctx.fillStyle = COLORS.label;
-    ctx.fillText(`Rec. ${matrix}`, 8 * dpr, 6 * dpr);
+    const projName = { cbcr: `Rec. ${matrix}`, hsv: "HSV", opponent: "Opponent" }[projection];
+    ctx.fillText(projName, 8 * dpr, 6 * dpr);
     if (zoom > 1) {
       ctx.textAlign = "right";
       ctx.fillText(`Zoom ${zoom}×`, w - 8 * dpr, 6 * dpr);
@@ -248,7 +332,7 @@ export default {
       ctx.fillStyle = beyond > 0 ? COLORS.warn : COLORS.label;
       ctx.fillText(`Beyond ring: ${fmtShare(beyond)}`, 8 * dpr, 20 * dpr);
     }
-    if (!vec) drawMessage(ctx, w, h, dpr, idleText(frame));
+    if (!vec && !(smp && smp.n)) drawMessage(ctx, w, h, dpr, idleText(frame));
   },
 };
 

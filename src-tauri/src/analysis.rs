@@ -54,7 +54,12 @@ pub mod mask {
     pub const PREVIEW_C: u32 = 1 << 11;
     /// Preview-sized detail map (u8 per pixel), for focus peaking.
     pub const DETAIL: u32 = 1 << 12;
-    pub const PREVIEW_ANY: u32 = PREVIEW | PREVIEW_Y | PREVIEW_C | DETAIL;
+    /// Preview-sized selection mask (u8 per pixel: 1 = measured), only sent
+    /// while regions or a qualifier are active.
+    pub const PREVIEW_SEL: u32 = 1 << 13;
+    /// One full-resolution line (Y, Cb, Cr per pixel) at the probe position.
+    pub const LINE: u32 = 1 << 14;
+    pub const PREVIEW_ANY: u32 = PREVIEW | PREVIEW_Y | PREVIEW_C | DETAIL | PREVIEW_SEL;
     /// Waveform bit per channel, indexed by `CH_*`.
     pub const WF: [u32; super::CHANNELS] = [WF_Y, WF_CB, WF_CR, WF_R, WF_G, WF_B];
     pub const DEFAULT: u32 = PREVIEW | WF_Y | STATS;
@@ -245,6 +250,17 @@ pub struct Preview {
     pub c: Option<Vec<u16>>,
     /// Local detail (luma gradient, 0..255) per preview pixel, measured at full resolution.
     pub detail: Option<Vec<u8>>,
+    /// 1 where the preview pixel is measured (regions / qualifier), else 0.
+    pub selected: Option<Vec<u8>>,
+}
+
+/// One picture line at full resolution (Cb / Cr repeated per pixel).
+#[derive(Clone, Debug, Default)]
+pub struct ProbeLine {
+    pub row: usize,
+    pub y: Vec<u16>,
+    pub cb: Vec<u16>,
+    pub cr: Vec<u16>,
 }
 
 /// Everything the UI can ask for, for one analysed frame.
@@ -254,6 +270,8 @@ pub struct Products {
     pub width: usize,
     pub height: usize,
     pub preview: Option<Preview>,
+    /// Full-resolution line at the probe position.
+    pub line: Option<ProbeLine>,
     /// Waveform intensity images (WF_COLS x WF_ROWS, row 0 = code 1023), per channel.
     pub waveforms: [Option<Vec<u8>>; CHANNELS],
     /// Vectorscope counts, VEC_SIZE x VEC_SIZE, index = (cr >> 2) * VEC_SIZE + (cb >> 2).
@@ -542,6 +560,7 @@ impl FrameAnalyzer {
         want: u32,
         matrix: Matrix,
         sel: &Selection,
+        probe: f32,
         seq: u32,
     ) -> (FrameStats, Products) {
         let mut stats = FrameStats { matrix: Some(matrix), ..Default::default() };
@@ -637,7 +656,10 @@ impl FrameAnalyzer {
             products.histogram = Some(acc.hist.clone());
         }
         if want & mask::PREVIEW_ANY != 0 {
-            products.preview = Some(make_preview(data, width, height, row_bytes, &coeffs, want));
+            products.preview = Some(make_preview(data, width, height, row_bytes, &coeffs, want, &selector));
+        }
+        if want & mask::LINE != 0 {
+            products.line = Some(probe_line(data, width, height, row_bytes, probe));
         }
         (stats, products)
     }
@@ -757,7 +779,30 @@ pub fn sample_v210(row: &[u8], x: usize) -> (i32, i32, i32) {
     (y as i32, cb as i32, cr as i32)
 }
 
-fn make_preview(data: &[u8], width: usize, height: usize, row_bytes: usize, coeffs: &RgbCoeffs, want: u32) -> Preview {
+/// Decode the line at `probe` (0 = top, 1 = bottom) at full resolution.
+fn probe_line(data: &[u8], width: usize, height: usize, row_bytes: usize, probe: f32) -> ProbeLine {
+    let row = ((probe.clamp(0.0, 1.0) * (height - 1) as f32).round() as usize).min(height - 1);
+    let pairs = width.div_ceil(2);
+    let (mut ly, mut lcb, mut lcr) = (vec![0i32; width], vec![0i32; pairs], vec![0i32; pairs]);
+    decode_line(&data[row * row_bytes..row * row_bytes + row_bytes], width, &mut ly, &mut lcb, &mut lcr);
+    ProbeLine {
+        row,
+        y: ly.iter().map(|&v| v as u16).collect(),
+        cb: (0..width).map(|x| lcb[x >> 1] as u16).collect(),
+        cr: (0..width).map(|x| lcr[x >> 1] as u16).collect(),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn make_preview(
+    data: &[u8],
+    width: usize,
+    height: usize,
+    row_bytes: usize,
+    coeffs: &RgbCoeffs,
+    want: u32,
+    sel: &Selector,
+) -> Preview {
     let pw = width.min(PREVIEW_MAX_W);
     let ph = ((height * pw + width / 2) / width).max(1);
     let (want_rgb, want_y, want_c, want_d) =
@@ -766,6 +811,10 @@ fn make_preview(data: &[u8], width: usize, height: usize, row_bytes: usize, coef
     let mut ys = if want_y { Vec::with_capacity(pw * ph) } else { Vec::new() };
     let mut cs = if want_c { Vec::with_capacity(pw * ph * 2) } else { Vec::new() };
     let mut detail = if want_d { Vec::with_capacity(pw * ph) } else { Vec::new() };
+    let want_s = want & mask::PREVIEW_SEL != 0 && sel.active;
+    let mut selected = if want_s { Vec::with_capacity(pw * ph) } else { Vec::new() };
+    let (mut pcb, mut pcr, mut keep) =
+        if want_s { (vec![0i32; width], vec![0i32; width], vec![false; width]) } else { (vec![], vec![], vec![]) };
     let to8 = |v: i32| (((v - BLACK_10) * 255 + 438) / (WHITE_10 - BLACK_10)).clamp(0, 255) as u8;
     let sx_of: Vec<usize> = (0..pw).map(|ox| ((ox * 2 + 1) * width / (pw * 2)).min(width - 1)).collect();
 
@@ -792,9 +841,19 @@ fn make_preview(data: &[u8], width: usize, height: usize, row_bytes: usize, coef
                 cs.push(cr as u16);
             }
         }
+        if want_d || want_s {
+            decode_line(line, width, &mut l_cur, &mut scratch_cb, &mut scratch_cr);
+        }
+        if want_s {
+            for x in 0..width {
+                pcb[x] = scratch_cb[x >> 1];
+                pcr[x] = scratch_cr[x >> 1];
+            }
+            sel.line_keep(sy, &l_cur, &pcb, &pcr, &mut keep);
+            selected.extend(sx_of.iter().map(|&sx| keep[sx] as u8));
+        }
         if want_d {
             decode_line(row(sy.saturating_sub(1)), width, &mut l_prev, &mut scratch_cb, &mut scratch_cr);
-            decode_line(line, width, &mut l_cur, &mut scratch_cb, &mut scratch_cr);
             decode_line(row((sy + 1).min(height - 1)), width, &mut l_next, &mut scratch_cb, &mut scratch_cr);
             for ox in 0..pw {
                 // Largest gradient over the source pixels this preview pixel covers.
@@ -817,6 +876,7 @@ fn make_preview(data: &[u8], width: usize, height: usize, row_bytes: usize, coef
         y: want_y.then_some(ys),
         c: want_c.then_some(cs),
         detail: want_d.then_some(detail),
+        selected: want_s.then_some(selected),
     }
 }
 
@@ -854,6 +914,8 @@ impl Products {
     /// - PREVIEW: a = width, b = height, RGB bytes
     /// - PREVIEW_Y / PREVIEW_C: a = width, b = height, u16 values (Y, or Cb and Cr interleaved)
     /// - DETAIL: a = width, b = height, u8 detail values
+    /// - PREVIEW_SEL: a = width, b = height, u8 (1 = measured)
+    /// - LINE: a = width, b = row, u16 Y[width] then Cb[width] then Cr[width]
     /// - WF_*: a = WF_COLS, b = WF_ROWS, u8 intensities
     /// - VECTOR: a = b = VEC_SIZE, u32 counts
     /// - HISTOGRAM: a = HIST_BINS, b = CHANNELS, u32 counts
@@ -882,6 +944,18 @@ impl Products {
                 push_section(&mut out, mask::DETAIL, pw, ph, d);
                 count += 1;
             }
+            if let (true, Some(s)) = (want & mask::PREVIEW_SEL != 0, &p.selected) {
+                push_section(&mut out, mask::PREVIEW_SEL, pw, ph, s);
+                count += 1;
+            }
+        }
+        if let (true, Some(l)) = (want & mask::LINE != 0, &self.line) {
+            let mut v = Vec::with_capacity(l.y.len() * 3);
+            v.extend_from_slice(&l.y);
+            v.extend_from_slice(&l.cb);
+            v.extend_from_slice(&l.cr);
+            push_section(&mut out, mask::LINE, l.y.len() as u32, l.row as u32, &u16s_to_bytes(&v));
+            count += 1;
         }
         for c in 0..CHANNELS {
             if want & mask::WF[c] != 0 {
@@ -1019,7 +1093,7 @@ mod tests {
         let (w, h) = (1920, 4);
         let (data, rb) = frame_from_fn(w, h, |x, _| (if x < w / 2 { 20 } else { 1000 }, 512, 512));
         let mut a = FrameAnalyzer::new();
-        let (s, p) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &Selection::default(), 1);
+        let (s, p) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &Selection::default(), 0.5, 1);
         assert_eq!(s.luma.min_code, 20);
         assert_eq!(s.luma.max_code, 1000);
         assert_eq!(s.luma.below_black, (w / 2 * h) as u64);
@@ -1038,7 +1112,7 @@ mod tests {
         let (w, h) = (1280, 2);
         let (data, rb) = frame_from_fn(w, h, |x, _| (if x == w - 1 { 1019 } else { 502 }, 512, 512));
         let mut a = FrameAnalyzer::new();
-        let (s, _) = a.analyze(&data, w, h, rb, mask::STATS, Matrix::Rec709, &Selection::default(), 1);
+        let (s, _) = a.analyze(&data, w, h, rb, mask::STATS, Matrix::Rec709, &Selection::default(), 0.5, 1);
         assert_eq!(s.luma.total, (w * h) as u64);
         assert_eq!(s.luma.max_code, 1019);
         assert_eq!(s.luma.above_white, 2);
@@ -1065,7 +1139,7 @@ mod tests {
         let (w, h) = (12, 2);
         let (data, rb) = frame_from_fn(w, h, |_, _| (y, cb, cr));
         let mut a = FrameAnalyzer::new();
-        let (s, _) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &Selection::default(), 1);
+        let (s, _) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &Selection::default(), 0.5, 1);
         assert_eq!(s.rgb_outside_r103, Some((w * h) as u64));
         assert!(s.ranges[CH_R].unwrap().max > R103_HI);
     }
@@ -1076,7 +1150,7 @@ mod tests {
         let (w, h) = (6, 1);
         let (data, rb) = frame_from_fn(w, h, |_, _| (y, cb, cr));
         let mut a = FrameAnalyzer::new();
-        let (_, p) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &Selection::default(), 1);
+        let (_, p) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &Selection::default(), 0.5, 1);
         let v = p.vectorscope.unwrap();
         assert_eq!(v[(cr as usize >> 2) * VEC_SIZE + (cb as usize >> 2)], 6); // one per pixel
         assert_eq!(v.iter().sum::<u32>(), 6);
@@ -1092,7 +1166,7 @@ mod tests {
         let (w, h) = (1920, 1080);
         let (data, rb) = frame_from_fn(w, h, |_, _| (y, cb, cr));
         let mut a = FrameAnalyzer::new();
-        let (_, p) = a.analyze(&data, w, h, rb, mask::PREVIEW, Matrix::Rec709, &Selection::default(), 1);
+        let (_, p) = a.analyze(&data, w, h, rb, mask::PREVIEW, Matrix::Rec709, &Selection::default(), 0.5, 1);
         let pv = p.preview.unwrap();
         assert_eq!((pv.width, pv.height), (640, 360));
         let rgb = pv.rgb.as_ref().unwrap();
@@ -1122,7 +1196,7 @@ mod tests {
         let (data, rb) = frame_from_fn(w, h, |x, _| (if x < w / 2 { 64 } else { 940 }, 512, 600));
         let mut a = FrameAnalyzer::new();
         let want = mask::PREVIEW_Y | mask::PREVIEW_C | mask::DETAIL;
-        let (_, p) = a.analyze(&data, w, h, rb, want, Matrix::Rec709, &Selection::default(), 1);
+        let (_, p) = a.analyze(&data, w, h, rb, want, Matrix::Rec709, &Selection::default(), 0.5, 1);
         let pv = p.preview.unwrap();
         assert!(pv.rgb.is_none());
         let (pw, ph) = (pv.width, pv.height);
@@ -1145,7 +1219,7 @@ mod tests {
         let (data, rb) = frame_from_fn(w, h, |x, _| (if x < w / 2 { 502 } else { 1000 }, 512, 512));
         let mut a = FrameAnalyzer::new();
         let left = Selection { shapes: vec![Shape { ellipse: false, x0: 0.0, y0: 0.0, x1: 0.5, y1: 1.0 }], qualifier: None };
-        let (s, p) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &left, 1);
+        let (s, p) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &left, 0.5, 1);
         assert_eq!(s.luma.total, (w / 2 * h) as u64);
         assert_eq!(s.luma.max_code, 502);
         assert_eq!(s.luma.above_white, 0);
@@ -1157,9 +1231,35 @@ mod tests {
         // Qualifier on luma only: keep the super-white half.
         let q = Qualifier { hue_lo: 0.0, hue_hi: 360.0, sat_lo: 0.0, sat_hi: 150.0, y_lo: 941, y_hi: 1023 };
         let bright = Selection { shapes: vec![], qualifier: Some(q) };
-        let (s, _) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &bright, 2);
+        let (s, _) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &bright, 0.5, 2);
         assert_eq!(s.luma.min_code, 1000);
         assert_eq!(s.luma.total, (w / 2 * h) as u64);
+    }
+
+    #[test]
+    fn selection_mask_and_probe_line() {
+        use crate::selection::Shape;
+        let (w, h) = (1280, 720);
+        // Each line has its own luma, so the probe row can be checked.
+        let (data, rb) = frame_from_fn(w, h, |x, y| ((100 + y % 800) as u16, (300 + x % 400) as u16, 512));
+        let mut a = FrameAnalyzer::new();
+        let left = Selection { shapes: vec![Shape { ellipse: false, x0: 0.0, y0: 0.0, x1: 0.25, y1: 1.0 }], qualifier: None };
+        let want = mask::PREVIEW_SEL | mask::LINE;
+        let (_, p) = a.analyze(&data, w, h, rb, want, Matrix::Rec709, &left, 0.25, 1);
+        let sel = p.preview.as_ref().unwrap().selected.as_ref().unwrap();
+        assert_eq!(sel.len(), 640 * 360);
+        assert_eq!((sel[0], sel[159], sel[161], sel[639]), (1, 1, 0, 0));
+        let line = p.line.as_ref().unwrap();
+        assert_eq!(line.row, 180);
+        assert_eq!(line.y.len(), w);
+        assert_eq!(line.y[0], 100 + 180);
+        assert_eq!(line.cb[5], 300 + 4); // chroma of the pixel pair
+        let bytes = p.encode(want);
+        assert_eq!(u32::from_le_bytes(bytes[16..20].try_into().unwrap()), 2);
+        // Without a selection no mask is sent.
+        let (_, p) = a.analyze(&data, w, h, rb, want, Matrix::Rec709, &Selection::default(), 0.0, 2);
+        assert!(p.preview.unwrap().selected.is_none());
+        assert_eq!(p.line.unwrap().row, 0);
     }
 
     #[test]
@@ -1170,8 +1270,8 @@ mod tests {
         });
         let mut one = FrameAnalyzer::with_threads(1);
         let mut four = FrameAnalyzer::with_threads(4);
-        let (s1, p1) = one.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &Selection::default(), 1);
-        let (s4, p4) = four.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &Selection::default(), 1);
+        let (s1, p1) = one.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &Selection::default(), 0.5, 1);
+        let (s4, p4) = four.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &Selection::default(), 0.5, 1);
         assert_eq!(s1.luma, s4.luma);
         assert_eq!(s1.ranges, s4.ranges);
         assert_eq!(s1.rgb_outside_r103, s4.rgb_outside_r103);
@@ -1183,7 +1283,7 @@ mod tests {
         let (w, h) = (64, 8);
         let (data, rb) = frame_from_fn(w, h, |_, _| (502, 512, 512));
         let mut a = FrameAnalyzer::new();
-        let (_, p) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &Selection::default(), 9);
+        let (_, p) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &Selection::default(), 0.5, 9);
         let bytes = p.encode(ALL);
         let rd = |o: usize| u32::from_le_bytes(bytes[o..o + 4].try_into().unwrap());
         assert_eq!(rd(0), FRAME_MAGIC);
