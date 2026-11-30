@@ -48,7 +48,7 @@ fn build_info() -> serde_json::Value {
 #[tauri::command]
 async fn list_sources() -> Result<Vec<SourceInfo>, String> {
     #[allow(unused_mut)]
-    let mut sources = vec![SourceInfo { id: "test".into(), name: "Testsignaal (ingebouwd)".into(), kind: "test" }];
+    let mut sources = vec![SourceInfo { id: "test".into(), name: "Test signal (built-in)".into(), kind: "test" }];
     #[cfg(has_decklink)]
     for (i, name) in decklink::list_devices().into_iter().enumerate() {
         sources.push(SourceInfo { id: format!("decklink:{i}"), name, kind: "decklink" });
@@ -69,7 +69,7 @@ fn open_decklink(index: usize, connection: &str, sink: FrameSink) -> Result<Capt
 
 #[cfg(not(has_decklink))]
 fn open_decklink(_index: usize, _connection: &str, _sink: FrameSink) -> Result<Capture, String> {
-    Err("Deze build heeft geen DeckLink-ondersteuning (DECKLINK_SDK_DIR was niet gezet).".into())
+    Err("This build has no DeckLink support (DECKLINK_SDK_DIR was not set).".into())
 }
 
 #[tauri::command]
@@ -85,9 +85,9 @@ async fn start(state: State<'_, AppState>, source: String, connection: String) -
         let s = sink.clone();
         let cap = testsignal::TestSignal::start(move |data, w, h, rb| s.push_v210(data, w, h, rb));
         sink.set_format("1080p25 (test)".into(), testsignal::FPS, Some(10), false);
-        (Capture::Test(cap), "Testsignaal".to_string())
+        (Capture::Test(cap), "Test signal".to_string())
     } else if let Some(idx) = source.strip_prefix("decklink:") {
-        let index: usize = idx.parse().map_err(|_| format!("Ongeldige bron: {source}"))?;
+        let index: usize = idx.parse().map_err(|_| format!("Invalid source: {source}"))?;
         match open_decklink(index, &connection, sink) {
             Ok(cap) => (cap, format!("DeckLink {}", index + 1)),
             Err(e) => {
@@ -96,7 +96,7 @@ async fn start(state: State<'_, AppState>, source: String, connection: String) -
             }
         }
     } else {
-        return Err(format!("Onbekende bron: {source}"));
+        return Err(format!("Unknown source: {source}"));
     };
 
     {

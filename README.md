@@ -1,39 +1,39 @@
 # video-analyser
 
-Losstaande videoscopes voor Blackmagic-capture (DeckLink / UltraStudio) op **Windows, macOS en Linux**.
+Standalone video scopes for Blackmagic capture devices (DeckLink / UltraStudio) on **Windows, macOS and Linux**.
 
-De opvolger van [obs-video-analyser](https://github.com/nielsnot/obs-video-analyser). Het belangrijkste verschil: de app leest de **ruwe 10-bit YUV-frames (v210)** rechtstreeks van de kaart, nog vóórdat ze naar RGB worden omgezet. Daardoor zijn waarden **boven 100% (super-whites) en onder 0% (super-blacks)** gewoon zichtbaar en meetbaar, van −7% (code 4) tot 109% (code 1019).
+The successor to [obs-video-analyser](https://github.com/nielsnot/obs-video-analyser). The key difference: the app reads the **raw 10-bit YUV frames (v210)** straight from the card, before any conversion to RGB. That means values **above 100% (super-whites) and below 0% (super-blacks)** stay visible and measurable, from −7% (code 4) to 109% (code 1019).
 
-> Status: proof-of-concept. Op dit moment is er een luma-waveform plus statistieken (min/max en het aandeel pixels boven 100% en onder 0%).
+> Status: proof of concept. Currently provides a luma waveform plus statistics (min/max and the share of pixels above 100% and below 0%).
 
-## Hoe het werkt
+## How it works
 
 ```
-UltraStudio / DeckLink ──v210──▶ C++ shim (DeckLink SDK) ──▶ Rust: analyse-thread ──▶ Web-UI (Tauri)
-                                 formaatdetectie, SDI/HDMI     waveform + statistiek      canvas-weergave
+UltraStudio / DeckLink ──v210──▶ C++ shim (DeckLink SDK) ──▶ Rust: analysis thread ──▶ Web UI (Tauri)
+                                 format detection, SDI/HDMI    waveform + statistics      canvas rendering
 ```
 
-- `src-tauri/cpp/decklink_shim.cpp` opent de kaart in **v210** met automatische formaatdetectie. Wisselt de bron van resolutie of framerate, dan schakelt de app vanzelf mee. Er wordt bewust nooit RGB opgevraagd, omdat de hardwareconversie naar RGB waarden kan afkappen.
-- `src-tauri/src/analysis.rs` decodeert v210 en bouwt de waveform op en de statistieken (ongeveer 3 ms per 1080p-frame).
-- `src-tauri/src/pipeline.rs` geeft de frames door aan de analyse-thread zonder de capture-callback te blokkeren.
-- `src-tauri/src/testsignal.rs` is een ingebouwd testsignaal (ramp en balken van −4% tot 109%), zodat je de app ook zonder kaart kunt proberen.
-- `src/` is de interface: gewone HTML, CSS en JS, zonder bundler.
+- `src-tauri/cpp/decklink_shim.cpp` opens the card in **v210** with automatic format detection. When the source changes resolution or frame rate, the app follows automatically. RGB is deliberately never requested, because the hardware conversion to RGB can clip values.
+- `src-tauri/src/analysis.rs` decodes v210 and builds the waveform and statistics (about 3 ms per 1080p frame).
+- `src-tauri/src/pipeline.rs` hands frames to the analysis thread without blocking the capture callback.
+- `src-tauri/src/testsignal.rs` is a built-in test signal (ramp and bars from −4% to 109%), so you can try the app without a card.
+- `src/` is the UI: plain HTML, CSS and JS, no bundler.
 
-## Wat je nodig hebt
+## Requirements
 
 | | Windows | macOS |
 |---|---|---|
 | Rust | [rustup](https://rustup.rs) | [rustup](https://rustup.rs) |
-| Node.js | 18 of nieuwer | 18 of nieuwer |
-| C++-compiler | Visual Studio 2022 (of Build Tools) met **"Desktop development with C++"**, inclusief de Windows SDK | Xcode Command Line Tools (`xcode-select --install`) |
-| Blackmagic Desktop Video | driver geïnstalleerd | driver geïnstalleerd |
-| **DeckLink SDK** | Desktop Video SDK 14.3 of nieuwer | Desktop Video SDK 14.3 of nieuwer |
+| Node.js | 18 or newer | 18 or newer |
+| C++ compiler | Visual Studio 2022 (or Build Tools) with **"Desktop development with C++"**, including the Windows SDK | Xcode Command Line Tools (`xcode-select --install`) |
+| Blackmagic Desktop Video | driver installed | driver installed |
+| **DeckLink SDK** | Desktop Video SDK 14.3 or newer | Desktop Video SDK 14.3 or newer |
 
-Download de SDK via [blackmagicdesign.com/developer](https://www.blackmagicdesign.com/developer/products/capture-and-playback/sdk-and-software) ("Desktop Video SDK") en pak hem uit. Zet de SDK **niet** in deze repo.
+Download the SDK from [blackmagicdesign.com/developer](https://www.blackmagicdesign.com/developer/products/capture-and-playback/sdk-and-software) ("Desktop Video SDK") and unpack it. Do **not** put the SDK in this repository.
 
-## Bouwen en starten
+## Build and run
 
-Wijs `DECKLINK_SDK_DIR` naar de uitgepakte SDK-map (de map met `Win`, `Mac` en `Linux` erin).
+Point `DECKLINK_SDK_DIR` at the unpacked SDK folder (the one containing `Win`, `Mac` and `Linux`).
 
 **Windows (PowerShell):**
 
@@ -51,34 +51,34 @@ npm install
 npm run dev
 ```
 
-Voor een installeerbare versie (.msi/.exe op Windows, .app/.dmg op macOS) gebruik je `npm run build`. Het resultaat staat in `src-tauri/target/release/bundle/`.
+For an installable version (.msi/.exe on Windows, .app/.dmg on macOS), run `npm run build`. The output ends up in `src-tauri/target/release/bundle/`.
 
-Zonder `DECKLINK_SDK_DIR` bouwt de app ook, maar dan alleen met het testsignaal. Onderin het zijpaneel staat of DeckLink-ondersteuning is meegebouwd.
+Without `DECKLINK_SDK_DIR` the app still builds, but with the test signal only. The bottom of the side panel shows whether DeckLink support was included.
 
-> Wijzig je `DECKLINK_SDK_DIR` na een eerdere build, dan pakt Cargo dat automatisch op.
+> If you change `DECKLINK_SDK_DIR` after an earlier build, Cargo picks it up automatically.
 
-## Gebruik
+## Usage
 
-1. **Sluit OBS** (of zet de Blackmagic-bron daar uit). Een DeckLink-ingang kan maar door één programma tegelijk gebruikt worden.
-2. Kies je UltraStudio bij **Bron** en kies bij **Ingang** SDI of HDMI (of laat het staan zoals ingesteld in Desktop Video Setup).
-3. Klik **Start**. Alles boven 100% en onder 0% wordt in de waveform rood weergegeven, en de statistieken rechts lichten op.
+1. **Close OBS** (or disable its Blackmagic source). A DeckLink input can only be used by one application at a time.
+2. Select your UltraStudio under **Source** and choose SDI or HDMI under **Input** (or leave it as configured in Desktop Video Setup).
+3. Click **Start**. Everything above 100% and below 0% is drawn in red in the waveform, and the statistics on the right are highlighted.
 
-## Problemen oplossen
+## Troubleshooting
 
-- **"midl.exe not found" / "midl.exe failed" (Windows):** de SDK levert op Windows alleen een `.idl`-bestand, dat met MIDL uit de Windows SDK wordt omgezet. Installeer de workload "Desktop development with C++", of start de build vanuit de **"x64 Native Tools Command Prompt for VS 2022"**. Je kunt ook `MIDL` op het volledige pad naar `midl.exe` zetten.
-- **"Could not enable video input":** een ander programma (OBS, Media Express, DaVinci Resolve) gebruikt de kaart al.
-- **Geen apparaten in de lijst:** controleer in Blackmagic Desktop Video Setup of de UltraStudio herkend wordt, en of de app met DeckLink-ondersteuning is gebouwd.
-- **Oudere SDK (vóór 14.3):** wordt automatisch herkend, omdat het buildscript kijkt of `IDeckLinkVideoBuffer` in de headers staat.
+- **"midl.exe not found" / "midl.exe failed" (Windows):** on Windows the SDK only ships an `.idl` file, which is converted with MIDL from the Windows SDK. Install the "Desktop development with C++" workload, or start the build from the **"x64 Native Tools Command Prompt for VS 2022"**. You can also set `MIDL` to the full path of `midl.exe`.
+- **"Could not enable video input":** another application (OBS, Media Express, DaVinci Resolve) is already using the card.
+- **No devices in the list:** check in Blackmagic Desktop Video Setup that the UltraStudio is detected, and that the app was built with DeckLink support.
+- **Older SDK (before 14.3):** detected automatically; the build script checks whether `IDeckLinkVideoBuffer` appears in the headers.
 
 ## CI
 
-GitHub Actions bouwt bij elke push voor Windows, macOS en Linux en draait de unit-tests. Omdat de DeckLink SDK niet automatisch te downloaden is, bevatten die builds alleen het testsignaal.
+GitHub Actions builds for Windows, macOS and Linux on every push and runs the unit tests. Because the DeckLink SDK can't be downloaded automatically, those builds contain the test signal only.
 
 ## Roadmap
 
-- [ ] RGB-parade en vectorscope (de chroma zit al in de v210-data)
+- [ ] RGB parade and vectorscope (the chroma is already in the v210 data)
 - [ ] Histogram
-- [ ] Rendering via WebGPU / hogere resolutie van de waveform
-- [ ] Gamut-waarschuwingen (YUV-waarden die buiten RGB vallen)
-- [ ] Optioneel: USB-capture en webcams via FFmpeg
-- [ ] Gesigneerde installers
+- [ ] WebGPU rendering / higher waveform resolution
+- [ ] Gamut warnings (YUV values that fall outside RGB)
+- [ ] Optional: USB capture and webcams via FFmpeg
+- [ ] Signed installers

@@ -208,7 +208,7 @@ async function pollStatus() {
   try {
     const s = await invoke("get_status");
     el("st-source").textContent = s.source || "–";
-    el("st-mode").textContent = s.noSignal ? "geen signaal" : s.mode ? `${s.mode}${s.fps ? ` · ${s.fps.toFixed(2)} fps` : ""}` : "–";
+    el("st-mode").textContent = s.noSignal ? "no signal" : s.mode ? `${s.mode}${s.fps ? ` · ${s.fps.toFixed(2)} fps` : ""}` : "–";
     el("st-res").textContent = s.width ? `${s.width}×${s.height}` : "–";
     el("st-depth").textContent = s.sourceBitDepth ? `${s.sourceBitDepth}-bit${s.sourceIsRgb ? " RGB" : " YUV"}` : "–";
     el("st-frames").textContent = s.framesReceived ? `${s.framesAnalyzed} / ${s.framesReceived}` : "–";
@@ -237,7 +237,7 @@ window.addEventListener("resize", () => drawScope(running ? true : null));
 (async () => {
   try {
     const info = await invoke("build_info");
-    el("build").textContent = `v${info.version} · DeckLink-ondersteuning: ${info.decklink ? "ja" : "nee (alleen testsignaal)"}`;
+    el("build").textContent = `v${info.version} · DeckLink support: ${info.decklink ? "yes" : "no (test signal only)"}`;
   } catch (e) {}
   await loadSources();
   drawScope(null);

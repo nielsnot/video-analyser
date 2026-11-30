@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="nl">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -10,18 +10,18 @@
     <header class="toolbar">
       <div class="brand">Video Analyser</div>
       <label>
-        Bron
+        Source
         <select id="source"></select>
       </label>
       <label>
-        Ingang
+        Input
         <select id="connection">
-          <option value="default">Zoals in Desktop Video Setup</option>
+          <option value="default">As in Desktop Video Setup</option>
           <option value="sdi">SDI</option>
           <option value="hdmi">HDMI</option>
         </select>
       </label>
-      <button id="refresh" title="Apparaten opnieuw zoeken">↻</button>
+      <button id="refresh" title="Rescan devices">↻</button>
       <button id="toggle" class="primary">Start</button>
       <span id="message" class="message"></span>
     </header>
@@ -33,12 +33,12 @@
       </section>
 
       <aside class="panel">
-        <h2>Signaal</h2>
+        <h2>Signal</h2>
         <dl>
-          <dt>Bron</dt><dd id="st-source">–</dd>
-          <dt>Formaat</dt><dd id="st-mode">–</dd>
-          <dt>Resolutie</dt><dd id="st-res">–</dd>
-          <dt>Bit-diepte bron</dt><dd id="st-depth">–</dd>
+          <dt>Source</dt><dd id="st-source">–</dd>
+          <dt>Format</dt><dd id="st-mode">–</dd>
+          <dt>Resolution</dt><dd id="st-res">–</dd>
+          <dt>Source bit depth</dt><dd id="st-depth">–</dd>
           <dt>Frames</dt><dd id="st-frames">–</dd>
         </dl>
 
@@ -46,8 +46,8 @@
         <dl>
           <dt>Minimum</dt><dd id="st-min">–</dd>
           <dt>Maximum</dt><dd id="st-max">–</dd>
-          <dt>Boven 100%</dt><dd id="st-above">–</dd>
-          <dt>Onder 0%</dt><dd id="st-below">–</dd>
+          <dt>Above 100%</dt><dd id="st-above">–</dd>
+          <dt>Below 0%</dt><dd id="st-below">–</dd>
         </dl>
 
         <p id="build" class="hint"></p>
