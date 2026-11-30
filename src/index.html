@@ -21,24 +21,41 @@
           <option value="hdmi">HDMI</option>
         </select>
       </label>
-      <button id="refresh" title="Rescan devices">↻</button>
+      <label hidden>
+        Pattern
+        <select id="pattern"></select>
+      </label>
+      <button id="refresh" class="icon" title="Rescan devices">↻</button>
       <button id="toggle" class="primary">Start</button>
+      <label title="Colour matrix used to derive RGB and place the vectorscope targets">
+        Matrix
+        <select id="matrix">
+          <option value="auto">Auto</option>
+          <option value="601">Rec. 601</option>
+          <option value="709">Rec. 709</option>
+          <option value="2020">Rec. 2020</option>
+        </select>
+      </label>
       <span id="message" class="message"></span>
+      <span class="spacer"></span>
+      <select id="add" class="edit-only" title="Add a scope">
+        <option value="">+ Add scope</option>
+      </select>
+      <button id="reset" class="edit-only">Reset layout</button>
+      <button id="edit">✎ Edit layout</button>
     </header>
 
     <main>
-      <section class="scope">
-        <div class="scope-title">Waveform · luma (Y), 10-bit, limited range</div>
-        <canvas id="waveform"></canvas>
-      </section>
+      <section id="workspace" class="workspace"></section>
 
-      <aside class="panel">
+      <aside class="panel-side">
         <h2>Signal</h2>
         <dl>
           <dt>Source</dt><dd id="st-source">–</dd>
           <dt>Format</dt><dd id="st-mode">–</dd>
           <dt>Resolution</dt><dd id="st-res">–</dd>
           <dt>Source bit depth</dt><dd id="st-depth">–</dd>
+          <dt>Matrix</dt><dd id="st-matrix">–</dd>
           <dt>Frames</dt><dd id="st-frames">–</dd>
         </dl>
 
@@ -50,10 +67,24 @@
           <dt>Below 0%</dt><dd id="st-below">–</dd>
         </dl>
 
+        <h2>RGB</h2>
+        <dl>
+          <dt>R</dt><dd id="st-r">–</dd>
+          <dt>G</dt><dd id="st-g">–</dd>
+          <dt>B</dt><dd id="st-b">–</dd>
+          <dt>Outside R103</dt><dd id="st-r103">–</dd>
+        </dl>
+
+        <h2>Chroma</h2>
+        <dl>
+          <dt>Cb</dt><dd id="st-cb">–</dd>
+          <dt>Cr</dt><dd id="st-cr">–</dd>
+        </dl>
+
         <p id="build" class="hint"></p>
       </aside>
     </main>
 
-    <script src="main.js"></script>
+    <script type="module" src="js/app.js"></script>
   </body>
 </html>

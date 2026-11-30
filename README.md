@@ -1,26 +1,25 @@
 # Video Analyser
 
-**Standalone video scopes for Blackmagic DeckLink and UltraStudio capture devices, for Windows, macOS and Linux. It measures the signal as it arrives on the wire, including super-whites above 100% and super-blacks below 0%.**
+**Standalone video scopes for Blackmagic DeckLink and UltraStudio capture devices, for Windows, macOS and Linux. Waveform, vectorscope, histogram and picture view, measured on the raw 10-bit signal, including super-whites above 100% and super-blacks below 0%.**
 
-![Video Analyser showing the built-in test signal](docs/screenshot.png)
+![Video Analyser showing the built-in colour bars](docs/screenshot.png)
 
-*The built-in test signal: a full-range luma ramp plus fixed bars. Everything outside 0–100% is drawn in red and counted in the side panel.*
+*Built-in EBU colour bars with a strip of limit levels: picture, YRGB waveform parade, vectorscope with 75 % and 100 % targets, and RGB histogram. Everything outside 0–100% is highlighted and counted in the side panel.*
 
-Video Analyser is the successor to [obs-video-analyser](https://github.com/nielsnot/obs-video-analyser). The OBS version analysed video after OBS had converted it to 8-bit RGB, and that conversion clips everything below 0% and above 100%. This app talks to the capture hardware directly. It requests the raw 10-bit YCbCr frames (v210) and analyses the original code values, so out-of-range video shows up exactly as it is.
+Video Analyser is the standalone successor to [obs-video-analyser](https://github.com/nielsnot/obs-video-analyser), an OBS Studio plugin. Instead of running inside OBS, this app talks to the capture hardware directly through the Blackmagic SDK. It requests the raw 10-bit YCbCr frames (v210) and analyses the original code values, so out-of-range video shows up exactly as it arrives on the wire. The features of the OBS plugin are being rebuilt from scratch, phase by phase; see the [roadmap](ROADMAP.md).
 
-> **Status: proof of concept (v0.1.0).** The analysis pipeline, the test signal and the UI work and are covered by tests. Capture from a real DeckLink/UltraStudio device is implemented, but has not yet been verified on hardware.
+> **Status: v0.2.0, phase 1 of the [roadmap](ROADMAP.md).** The analysis, test patterns and UI work and are covered by tests. Capture from a real DeckLink/UltraStudio device is implemented, but has not yet been verified on hardware.
 
 ---
 
 ## Contents
 
 - [Features](#features)
-- [Why a standalone app?](#why-a-standalone-app)
 - [Supported hardware](#supported-hardware)
 - [Requirements](#requirements)
 - [Building and running](#building-and-running)
 - [Using the app](#using-the-app)
-- [Reading the scope](#reading-the-scope)
+- [Reading the scopes](#reading-the-scopes)
 - [How it works](#how-it-works)
 - [Project structure](#project-structure)
 - [Troubleshooting](#troubleshooting)
@@ -34,56 +33,75 @@ Video Analyser is the successor to [obs-video-analyser](https://github.com/niels
 
 ### Capture
 - **Direct DeckLink SDK capture.** The app uses Blackmagic's own SDK, not OBS, FFmpeg or a webcam driver.
-- **Raw 10-bit YCbCr 4:2:2 (v210).** The app always requests YUV, never RGB, because the card's RGB conversion can clip values outside the legal range. The analysis works on the untouched 10-bit code values.
-- **Automatic format detection.** When the source changes resolution, frame rate or scan mode (for example from 1080i50 to 1080p25), the app reconfigures the input on the fly. Nothing needs to be set by hand.
-- **Input selection.** Choose SDI or HDMI, or keep whatever is configured in Blackmagic Desktop Video Setup.
-- **No-signal detection.** When nothing is connected, the app shows "no signal" instead of a frozen picture.
-- **Works with current and older SDKs.** Desktop Video SDK 14.3 changed how frame buffers are accessed (`IDeckLinkVideoBuffer`). The build script detects which API your SDK has and uses the matching code path.
+- **Raw 10-bit YCbCr 4:2:2 (v210).** The app always requests YUV, never RGB, because the card's RGB conversion can clip values outside the legal range. All measurements use the untouched 10-bit code values.
+- **Automatic format detection.** When the source changes resolution, frame rate or scan mode (for example from 1080i50 to 1080p25), the app reconfigures the input on the fly.
+- **Input selection.** SDI or HDMI, or whatever is configured in Blackmagic Desktop Video Setup.
+- **No-signal detection** instead of a frozen picture.
+- **Works with current and older SDKs.** The build script detects whether your SDK uses the newer `IDeckLinkVideoBuffer` API (SDK 14.3 and later) and picks the matching code path.
 
-### Waveform scope
-- **Luma (Y) waveform** at 720 × 512 resolution. Each row covers two 10-bit code values.
-- **Extended scale from −7% to 109%**, the full range a 10-bit signal can carry (code 4 to code 1019).
-- **Out-of-range highlighting.** The zones above 100% and below 0% are tinted, and any part of the trace that lands there is drawn in **red** instead of green.
-- **Graticule** with lines every 10% and labels at 0, 25, 50, 75 and 100%. Dashed red lines mark the absolute limits at −7% and 109%.
-- **Logarithmic intensity**, so a few out-of-range pixels are still visible next to large uniform areas.
-- **HiDPI-aware drawing.** The scope scales with the window and stays sharp on Retina and other high-DPI displays.
+### Free layout
+- **Scope panels on a grid.** Combine any number of picture, waveform, vectorscope and histogram panels, including several of the same type with different settings.
+- **Edit and live mode.** In edit mode (**✎ Edit layout**) you can move panels by their title bar, resize them from the corner, switch a panel to another scope type, add panels and remove them. **✓ Done** locks the layout.
+- **Per-panel settings** behind the ⚙ button.
+- **Remembered** between sessions; **Reset layout** restores the default.
 
-### Measurements
-- **Minimum and maximum luma** for each frame, as a percentage and as the 10-bit code value.
-- **Share of pixels above 100%** (super-white) and **below 0%** (super-black), as a percentage of the frame.
-- **Red highlighting** of these values as soon as anything leaves the legal range.
-- **Signal information:** source, detected video mode and frame rate, resolution, source bit depth (8/10/12-bit) and whether the source is YUV or RGB.
-- **Frame counters:** frames received vs. frames analysed, so you can see whether the analysis keeps up.
+### Picture
+- Live preview of the incoming signal (downscaled to 640 pixels wide, true aspect ratio).
+- Fit the whole picture or fill the panel; optional format label.
 
-### Built-in test signal
-- A 1080p25 v210 generator, so you can try the app without any hardware.
-- **Top half:** a luma ramp from −6.8% (code 4) to 109% (code 1019).
-- **Bottom half:** bars at −4%, 0%, 50%, 100%, 105% and 109%.
-- **Moving bar:** a 104% super-white bar moves across the bottom so you can see that the scope is live.
+### Waveform
+- **Channels:** luma (Y), RGB, chroma (Cb/Cr), YCbCr or YRGB.
+- **Arrangement:** parade (side by side), overlay (on top of each other) or stack (above each other).
+- **Scales:** percent, millivolts (700 mV = 100 %), 8-bit codes or 10-bit codes.
+- **Extended range:** −7 % to 109 %, the full range a 10-bit signal can carry (code 4 to 1019). The zones above 100 % and below 0 % are tinted, and any trace that lands there turns orange.
+- **EBU R103 lines** at −5 % and 105 %, plus dashed lines at the absolute limits.
+- **Min / max lines** per channel for the current frame.
+- **Histogram along the edge** of the waveform.
+- **Trace brightness** and **persistence** (afterglow) controls.
+- 512 × 512 resolution with logarithmic intensity, so a few out-of-range pixels stay visible next to large flat areas.
 
-### Performance and robustness
-- **About 3 ms of analysis per 1080p frame** (optimised build), plenty of headroom for 1080p60.
-- **The capture thread never blocks.** Frames go to a separate analysis thread through a single slot. If the analysis is still busy, the incoming frame is skipped rather than queued, so latency stays low and memory use stays flat.
-- **Efficient UI transfer.** The scope image goes to the UI as raw bytes, not JSON, and the UI only redraws when a new image is available.
+### Vectorscope
+- Cb (horizontal) against Cr (vertical), with a **colourised** or plain trace.
+- **Bar targets** for Rec. 601, 709 or 2020 at 75 % and/or 100 %, labelled R, Mg, B, Cy, G, Yl. By default the targets follow the signal's colour matrix.
+- **Skin tone line** (123°).
+- **Degree ring** with ticks every 5° and labels every 30°.
+- **Saturation alert ring** at an adjustable level (50–130 % of the 100 % bars), with the share of the picture beyond it.
+- **Zoom** 1×, 2× or 4×.
+
+### Histogram
+- **Channels:** RGB, luma, YCbCr, hue or saturation.
+- **Hue** and **saturation** histograms are derived from the vectorscope data (hue is drawn in its own colour; neutral greys are left out).
+- **Horizontal or vertical**, linear or **logarithmic** counts, percent / mV / 8-bit / 10-bit scale, with the out-of-range zones tinted.
+
+### Measurements (side panel)
+- **Signal:** source, detected video mode and frame rate, resolution, source bit depth (8/10/12-bit) and YUV/RGB, colour matrix, frames analysed vs. received.
+- **Luma:** minimum and maximum (percent and 10-bit code), share of pixels above 100 % and below 0 %.
+- **RGB:** range of R, G and B, and the share of pixels where any component falls outside the **EBU R103** range (−5 % to 105 %).
+- **Chroma:** range of Cb and Cr in code values.
+- Values outside the legal range are shown in red.
+
+### Colour matrix
+- **Auto** (Rec. 601 for SD, Rec. 709 for HD and up), or forced to **Rec. 601, 709 or 2020**. The matrix is used to derive RGB and to place the vectorscope targets.
+
+### Test patterns
+All 1920 × 1080 at 25 fps, generated as real 10-bit YCbCr, so you can try every scope without hardware:
+- **Ramp + limits:** luma ramp from −6.8 % to 109 %, bars at −4 / 0 / 50 / 100 / 105 / 109 %, and a moving 104 % bar.
+- **Colour bars (EBU 100/0/75/0)** with 100 % saturated primaries and a strip of limit levels (−7 % to 109 %).
+- **Steps** from −7 % to 109 %.
+- **PLUGE** (−2 %, +2 % and +4 % on black, plus white).
+- **Skin tones:** six skin patches on mid grey.
+- **A/V sync flash:** a white flash once per second with a progress bar (the matching audio beep comes with audio support).
+
+### Performance
+- The analysis is **spread over all CPU cores**, each core taking a band of the picture.
+- **Only what's visible is computed.** The UI tells the backend which data the open panels need.
+- **The capture thread never blocks.** If the analysis is busy, an incoming frame is skipped rather than queued, so latency stays low.
+- Results travel to the UI as raw binary data, not JSON.
 
 ### Cross-platform
 - One codebase for **Windows, macOS and Linux**, built with [Tauri 2](https://tauri.app): a Rust backend with a web-based UI.
-- Small native installers: `.exe` / `.msi` on Windows, `.app` / `.dmg` on macOS, `.deb` / AppImage on Linux.
-- The app also builds **without** the DeckLink SDK (test signal only). This is what CI uses.
-
----
-
-## Why a standalone app?
-
-| | obs-video-analyser | Video Analyser |
-|---|---|---|
-| Where the pixels come from | OBS render pipeline (after colour conversion) | Capture card, before any conversion |
-| Bit depth analysed | 8-bit RGB | 10-bit YCbCr |
-| Values below 0% / above 100% | Clipped to 0% / 100% | Preserved and measured (−7% to 109%) |
-| Needs OBS running | Yes | No |
-| Platforms | Wherever OBS runs | Windows, macOS, Linux |
-
-Limited-range video puts black at code 64 and white at code 940 (10-bit). Codes 4–63 and 941–1019 are legal to transmit and appear in real footage: overexposed highlights, crushed shadows, some camera log curves, test patterns. Once video is converted to RGB for display, those values are clamped, and a scope that reads the RGB image can never show them.
+- Native installers: `.exe` / `.msi` on Windows, `.app` / `.dmg` on macOS, `.deb` / AppImage on Linux.
+- Builds without the DeckLink SDK too (test patterns only), which is what CI uses.
 
 ---
 
@@ -91,7 +109,7 @@ Limited-range video puts black at code 64 and white at code 940 (10-bit). Codes 
 
 Video Analyser works with Blackmagic devices that have a capture input and support **automatic input format detection** through the DeckLink SDK. That covers most current DeckLink cards and UltraStudio devices.
 
-The primary target device is the **UltraStudio Recorder 3G** (Thunderbolt, 3G-SDI and HDMI input, up to 1080p60, 10-bit). Devices that show up as a USB webcam (such as the ATEM Mini's USB output) do not go through the DeckLink SDK and are not supported yet.
+The primary target device is the **UltraStudio Recorder 3G** (Thunderbolt, 3G-SDI and HDMI input, up to 1080p60, 10-bit). Devices that show up as a USB webcam (such as the ATEM Mini's USB output) do not go through the DeckLink SDK and are not supported.
 
 ---
 
@@ -138,7 +156,7 @@ npm run build
 
 The installers end up in `src-tauri/target/release/bundle/`.
 
-**Without the SDK:** if `DECKLINK_SDK_DIR` is not set, the app still builds, with the test signal as the only source. The line at the bottom of the side panel shows whether DeckLink support is included ("DeckLink support: yes/no").
+**Without the SDK:** if `DECKLINK_SDK_DIR` is not set, the app still builds, with the test patterns as the only source. The line at the bottom of the side panel shows whether DeckLink support is included ("DeckLink support: yes/no").
 
 **Running the tests:**
 
@@ -151,30 +169,39 @@ cargo test --manifest-path src-tauri/Cargo.toml
 ## Using the app
 
 1. **Free up the device.** A DeckLink input can only be used by one application at a time. Close OBS, Media Express or DaVinci Resolve, or disable their Blackmagic source.
-2. **Choose a source.** Under **Source**, pick your device. Real devices are selected by default when they are found. Click **↻** to rescan after plugging a device in.
-3. **Choose the input.** Under **Input**, pick **SDI** or **HDMI**, or keep **As in Desktop Video Setup**. (Not used for the test signal.)
-4. Click **Start.** The scope runs live. Click **Stop** to release the device again.
+2. **Choose a source.** Under **Source**, pick your device (real devices are selected by default when found; **↻** rescans). Choose **SDI** or **HDMI** under **Input**. For the built-in test signal, pick a **Pattern** instead.
+3. Click **Start.** Click **Stop** to release the device again.
+4. **Arrange the scopes.** Click **✎ Edit layout**, then drag panels by their title bar, resize them from the bottom-right corner, change their type with the dropdown, add panels with **+ Add scope**, or remove them with **✕**. Click **✓ Done** when finished.
+5. **Adjust a scope** with its ⚙ button: channels, arrangement, scale, targets, brightness and so on.
+6. **Colour matrix:** leave on **Auto** unless your source uses a different matrix than its resolution suggests.
 
 ---
 
-## Reading the scope
+## Reading the scopes
 
-- **Vertical axis:** luma level in percent of the legal range (0% = code 64, 100% = code 940).
-- **Horizontal axis:** horizontal position in the picture, from left to right.
-- **Green trace:** luma within the legal range.
-- **Red trace in the tinted zones:** super-white (above 100%) or super-black (below 0%).
-- **Dashed red lines:** the highest and lowest values a 10-bit signal can carry (109% / −7%). A trace that sits on these lines is at the absolute limit of the signal.
-- **Brightness of the trace:** how many pixels share that level at that position.
+**Waveform**
+- **Vertical axis:** level in percent of the legal range (0 % = code 64, 100 % = code 940), or in mV / 8-bit / 10-bit codes.
+- **Horizontal axis:** horizontal position in the picture.
+- **Orange trace in the tinted zones:** super-white (above 100 %) or super-black (below 0 %).
+- **Amber dashed lines:** EBU R103 tolerance (−5 % / 105 %). **Red dashed lines:** the absolute limits of the signal (109 % / −7 %).
+- **Chroma (Cb/Cr) channels** are centred on code 512 (about 51 % on the percent scale).
 
-10-bit reference values:
+**Vectorscope**
+- Distance from the centre is saturation; angle is hue. Neutral greys sit in the centre.
+- **Solid boxes:** 75 % bar targets; **dashed boxes:** 100 % bar targets.
+- The **skin tone line** shows where skin tones of all ethnicities should fall.
 
-| Level | 10-bit code | 8-bit code |
-|---|---|---|
-| 109% (maximum) | 1019 | 254 |
-| 100% (white) | 940 | 235 |
-| 50% | 502 | 126 |
-| 0% (black) | 64 | 16 |
-| −7% (minimum) | 4 | 1 |
+**10-bit reference values**
+
+| Level | 10-bit code | 8-bit code | mV |
+|---|---|---|---|
+| 109% (maximum) | 1019 | 254 | 763 |
+| 105% (R103 upper) | 984 | 246 | 735 |
+| 100% (white) | 940 | 235 | 700 |
+| 50% | 502 | 126 | 350 |
+| 0% (black) | 64 | 16 | 0 |
+| −5% (R103 lower) | 20 | 5 | −35 |
+| −7% (minimum) | 4 | 1 | −48 |
 
 ---
 
@@ -187,19 +214,20 @@ UltraStudio / DeckLink
 C++ shim (DeckLink SDK)          format detection, SDI/HDMI, no-signal flag
         │  raw frame pointer (callback)
         ▼
-FrameSink ──► single-slot handoff ──► analysis thread (Rust)
-                                       v210 decode → waveform counts → 8-bit image
-                                       min / max / out-of-range statistics
-        │  raw bytes via Tauri IPC
+FrameSink ──► single-slot handoff ──► analysis (Rust, one band per CPU core)
+                                       decode v210 → Y, Cb, Cr, R, G, B per pixel
+                                       waveforms · vectorscope · histograms
+                                       preview · min/max · out-of-range counts
+        │  binary frame, only the parts the UI asked for
         ▼
-Web UI (HTML / Canvas)           graticule, colouring, side panel
+Web UI (HTML / Canvas)           layout, scope rendering, side panel
 ```
 
 1. **Capture.** The C++ shim opens the device with `EnableVideoInput(…, bmdFormat10BitYUV, bmdVideoInputEnableFormatDetection)`. When the SDK reports a new format, the shim restarts the stream in that mode, still in v210.
 2. **Handoff.** Every frame callback offers the frame to the analyser. It is copied only if the analyser is idle; otherwise it is dropped. The DeckLink thread is never held up.
-3. **Analysis.** v210 packs 6 pixels into 16 bytes. The analyser extracts the 10-bit Y values, adds them to a 720 × 512 histogram per column (the waveform), and tracks min, max and out-of-range counts.
-4. **Rendering.** The counts are turned into an 8-bit intensity image on a logarithmic curve, with a 16-byte header (columns, rows, sequence number).
-5. **Display.** The UI polls for new images, colours each row green or red depending on its level, and draws it over the graticule.
+3. **Analysis.** Each line is decoded once into Y, Cb and Cr; RGB is derived in the 10-bit code domain without clamping, so out-of-gamut values are measured too. Each CPU core handles a band of lines; the results are merged afterwards. Runs of identical values are counted locally first, which keeps flat areas fast.
+4. **Transfer.** The UI asks for a frame together with a bit mask of what its panels need (picture, waveform channels, vectorscope, histograms). The backend sends only those parts, as one binary message.
+5. **Display.** Each panel draws its own part of the data on a canvas, with its own graticule and settings.
 
 ---
 
@@ -207,24 +235,35 @@ Web UI (HTML / Canvas)           graticule, colouring, side panel
 
 ```
 video-analyser/
-├── src/                      Web UI (no bundler)
+├── src/                          Web UI (plain ES modules, no bundler)
 │   ├── index.html
-│   ├── main.js               scope drawing, polling, controls
-│   └── style.css
+│   ├── style.css
+│   └── js/
+│       ├── app.js                toolbar, frame loop, side panel
+│       ├── layout.js             free layout: panels, edit mode, persistence
+│       ├── frame.js              binary frame decoding
+│       └── scopes/
+│           ├── common.js         shared drawing helpers and colour maths
+│           ├── preview.js        picture
+│           ├── waveform.js       waveform
+│           ├── vectorscope.js    vectorscope
+│           ├── histogram.js      histogram
+│           └── index.js          scope registry
 ├── src-tauri/
 │   ├── cpp/
-│   │   ├── decklink_shim.h   C interface used from Rust
-│   │   └── decklink_shim.cpp DeckLink SDK capture (Windows / macOS / Linux)
+│   │   ├── decklink_shim.h       C interface used from Rust
+│   │   └── decklink_shim.cpp     DeckLink SDK capture (Windows / macOS / Linux)
 │   ├── src/
-│   │   ├── main.rs           Tauri commands and app state
-│   │   ├── decklink.rs       Rust bindings to the shim
-│   │   ├── pipeline.rs       capture → analysis handoff, shared status
-│   │   ├── analysis.rs       v210 decoding, waveform, statistics (+ tests)
-│   │   └── testsignal.rs     built-in test signal generator (+ tests)
-│   ├── build.rs              compiles the shim when DECKLINK_SDK_DIR is set (runs MIDL on Windows)
+│   │   ├── main.rs               Tauri commands and app state
+│   │   ├── decklink.rs           Rust bindings to the shim
+│   │   ├── pipeline.rs           capture → analysis handoff, shared state
+│   │   ├── analysis.rs           v210 decoding, all measurements, binary encoding (+ tests)
+│   │   └── testsignal.rs         test pattern generator (+ tests)
+│   ├── build.rs                  compiles the shim when DECKLINK_SDK_DIR is set (runs MIDL on Windows)
 │   ├── Cargo.toml
 │   └── tauri.conf.json
 ├── docs/screenshot.png
+├── ROADMAP.md
 └── .github/workflows/build.yml
 ```
 
@@ -239,7 +278,8 @@ video-analyser/
 | **The device doesn't appear under Source** | Check that Blackmagic Desktop Video Setup sees the device, and that the side panel says "DeckLink support: yes". If it says "no", `DECKLINK_SDK_DIR` was not set when the app was built. |
 | **"This device does not support automatic input format detection"** | The device can't report its input format. Fixed-mode capture is not implemented yet. |
 | **Status shows "no signal"** | Check the cable and the **Input** selection (SDI vs. HDMI). |
-| **"Frames analysed" is far below "frames received"** | The analysis can't keep up. Use an optimised build (`npm run build`, or `npm run dev -- --release`). |
+| **"Frames analysed" is far below "frames received"** | The analysis can't keep up. Use an optimised build (`npm run build`, or `npm run dev -- --release`), or close panels you don't need. |
+| **The layout looks wrong** | Click **✎ Edit layout** → **Reset layout**. |
 | **Compile errors about `GetBytes` or `IDeckLinkVideoBuffer`** | The build script couldn't detect the SDK version. Report the SDK version in an issue. |
 
 ---
@@ -247,10 +287,11 @@ video-analyser/
 ## Known limitations
 
 - **Not yet verified on real hardware.** The capture code follows the SDK documentation and was syntax-checked against a mock of the SDK headers, but it has not run against a device yet.
-- **Luma only.** There is no chroma scope (vectorscope or RGB parade) yet.
 - **Exclusive device access.** The app cannot share an input with OBS at the same time; this is a DeckLink limitation.
 - **Requires format detection.** Devices without automatic input format detection are refused.
-- **8-bit sources** are captured as v210 too. The values are correct, but the extra precision is just zero bits.
+- **8-bit sources** are captured as v210 too. The values are correct; the extra precision is just zero bits.
+- **The picture preview is downscaled** to 640 pixels wide and uses point sampling; the measurements always use every pixel.
+- **No audio yet** (planned for phase 4).
 - **CI builds have no DeckLink support,** because the SDK can't be downloaded automatically. Build locally for real capture.
 - **Unsigned builds.** macOS Gatekeeper and Windows SmartScreen will warn about them.
 
@@ -262,17 +303,18 @@ GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)) ru
 
 - Unit tests on Windows, macOS and Linux
 - Full app build: NSIS installer (Windows), `.app` (macOS), `.deb` (Linux)
-- The builds are uploaded as workflow artifacts (test signal only)
+- The builds are uploaded as workflow artifacts (test patterns only)
 
 ---
 
 ## Roadmap
 
-- [ ] Verify capture on the UltraStudio Recorder 3G
-- [ ] RGB parade and vectorscope (the chroma is already in the v210 data)
-- [ ] Luma histogram
-- [ ] Gamut warnings for YCbCr values that fall outside RGB
-- [ ] Selectable scale (percent, millivolts, code values)
-- [ ] WebGPU rendering and higher waveform resolution
-- [ ] Optional sources: USB capture devices and webcams via FFmpeg, NDI
-- [ ] Signed and notarised installers, release builds with DeckLink support
+The full plan is in [ROADMAP.md](ROADMAP.md). In short:
+
+1. ✅ **Foundation:** picture, free layout, waveform, vectorscope, histogram, test patterns
+2. **Picture overlays and selection:** zebra, focus peaking, false colour, regions of interest, qualifier, markers
+3. **Colour scopes:** CIE diagram, diamond, sat/lum, line and channel plots, skin tone, colour balance, quad balance, colour inspector
+4. **Audio:** meters with EBU R128, phase and goniometer, spectrum, A/V sync
+5. **Compare and record:** snapshots, reference compare, 3D LUTs, recording to H.264 / H.265
+6. **Advanced analysis:** 3D views, face detection, colour chart analysis, timecode
+7. **Finishing:** settings, PNG export, keyboard shortcuts, built-in help

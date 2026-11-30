@@ -6,7 +6,9 @@ mod decklink;
 mod pipeline;
 mod testsignal;
 
+use analysis::{code_to_percent, encode_empty, CH_B, CH_CB, CH_CR, CH_G, CH_R, CH_Y};
 use pipeline::{Analyzer, FrameSink, Shared, Status};
+use std::sync::atomic::Ordering;
 use serde::Serialize;
 use serde_json::json;
 use std::sync::{Arc, Mutex};
@@ -78,12 +80,14 @@ async fn start(state: State<'_, AppState>, source: String, connection: String) -
     let previous = state.session.lock().unwrap().take();
     drop(previous);
     *state.shared.status.lock().unwrap() = Status::default();
-    state.shared.waveform.lock().unwrap().clear();
+    *state.shared.products.lock().unwrap() = Default::default();
 
     let (analyzer, sink) = Analyzer::start(state.shared.clone());
     let (capture, label) = if source == "test" {
         let s = sink.clone();
-        let cap = testsignal::TestSignal::start(move |data, w, h, rb| s.push_v210(data, w, h, rb));
+        let cap = testsignal::TestSignal::start(state.shared.test_pattern.clone(), move |data, w, h, rb| {
+            s.push_v210(data, w, h, rb)
+        });
         sink.set_format("1080p25 (test)".into(), testsignal::FPS, Some(10), false);
         (Capture::Test(cap), "Test signal".to_string())
     } else if let Some(idx) = source.strip_prefix("decklink:") {
@@ -116,11 +120,61 @@ async fn stop(state: State<'_, AppState>) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Serialize)]
+struct PatternInfo {
+    id: &'static str,
+    name: &'static str,
+}
+
+#[tauri::command]
+fn list_test_patterns() -> Vec<PatternInfo> {
+    testsignal::Pattern::ALL.into_iter().map(|p| PatternInfo { id: p.id(), name: p.label() }).collect()
+}
+
+/// Switch the test pattern; takes effect on the next frame.
+#[tauri::command]
+fn set_test_pattern(state: State<'_, AppState>, pattern: String) -> Result<(), String> {
+    let p = testsignal::Pattern::from_id(&pattern).ok_or_else(|| format!("Unknown test pattern: {pattern}"))?;
+    state.shared.test_pattern.store(p as u8, Ordering::Relaxed);
+    Ok(())
+}
+
+/// Colour matrix used to derive RGB: "auto", "601", "709" or "2020".
+#[tauri::command]
+fn set_matrix(state: State<'_, AppState>, matrix: String) -> Result<(), String> {
+    let v = match matrix.as_str() {
+        "auto" => 0,
+        "601" => 1,
+        "709" => 2,
+        "2020" => 3,
+        _ => return Err(format!("Unknown matrix: {matrix}")),
+    };
+    state.shared.matrix.store(v, Ordering::Relaxed);
+    Ok(())
+}
+
+fn range_json(st: &Status, c: usize) -> serde_json::Value {
+    match st.stats.and_then(|s| s.ranges[c]) {
+        Some(r) => json!({
+            "min": r.min, "max": r.max,
+            "minPct": code_to_percent(r.min as f32), "maxPct": code_to_percent(r.max as f32),
+        }),
+        None => serde_json::Value::Null,
+    }
+}
+
 #[tauri::command]
 fn get_status(state: State<'_, AppState>) -> serde_json::Value {
     let st = state.shared.status.lock().unwrap().clone();
-    let stats = st.stats;
+    let stats = st.stats.map(|s| s.luma);
+    let frame = st.stats;
     json!({
+        "matrix": frame.and_then(|s| s.matrix).map(|m| m.name()),
+        "rgbOutsideR103Pct": frame.and_then(|s| s.rgb_outside_r103_pct()),
+        "ranges": {
+            "y": range_json(&st, CH_Y), "cb": range_json(&st, CH_CB), "cr": range_json(&st, CH_CR),
+            "r": range_json(&st, CH_R), "g": range_json(&st, CH_G), "b": range_json(&st, CH_B),
+        },
         "running": st.running,
         "source": st.source,
         "mode": st.mode,
@@ -142,16 +196,33 @@ fn get_status(state: State<'_, AppState>) -> serde_json::Value {
     })
 }
 
-/// Latest waveform as raw bytes (16-byte header + 8-bit intensity image).
+/// Latest analysis as raw bytes (see `Products::encode`). `want` tells the
+/// analyser which products the visible scopes need; `after` is the last
+/// sequence number the UI has, so an unchanged frame is not sent twice.
 #[tauri::command]
-fn get_waveform(state: State<'_, AppState>) -> Response {
-    Response::new(state.shared.waveform.lock().unwrap().clone())
+fn get_frame(state: State<'_, AppState>, want: u32, after: u32) -> Response {
+    state.shared.want.store(want, Ordering::Relaxed);
+    let products = state.shared.products.lock().unwrap().clone();
+    if products.seq == 0 || products.seq == after {
+        return Response::new(encode_empty(products.seq));
+    }
+    Response::new(products.encode(want))
 }
 
 fn main() {
     tauri::Builder::default()
         .manage(AppState { shared: Arc::new(Shared::default()), session: Mutex::new(None) })
-        .invoke_handler(tauri::generate_handler![build_info, list_sources, start, stop, get_status, get_waveform])
+        .invoke_handler(tauri::generate_handler![
+            build_info,
+            list_sources,
+            list_test_patterns,
+            set_test_pattern,
+            set_matrix,
+            start,
+            stop,
+            get_status,
+            get_frame
+        ])
         .run(tauri::generate_context!())
         .expect("error while running Video Analyser");
 }

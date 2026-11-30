@@ -1,0 +1,166 @@
+// Shared helpers for scope drawing.
+
+export const BLACK = 64; // 10-bit code for 0 %
+export const WHITE = 940; // 10-bit code for 100 %
+export const MIN_CODE = 4; // lowest code a 10-bit signal can carry (-6.8 %)
+export const MAX_CODE = 1019; // highest code (109 %)
+
+export const pctToCode = (p) => BLACK + (p / 100) * (WHITE - BLACK);
+export const codeToPct = (c) => ((c - BLACK) / (WHITE - BLACK)) * 100;
+
+export const COLORS = {
+  // Trace colours per channel (Y, Cb, Cr, R, G, B).
+  channel: [
+    [150, 255, 175],
+    [90, 160, 255],
+    [255, 105, 150],
+    [255, 80, 80],
+    [80, 245, 110],
+    [90, 140, 255],
+  ],
+  warnTrace: [255, 150, 60],
+  zone: "rgba(255, 90, 80, 0.08)",
+  grid: "rgba(255,255,255,0.07)",
+  gridMajor: "rgba(255,255,255,0.18)",
+  gridLimit: "rgba(255,255,255,0.45)",
+  limit: "rgba(255, 107, 94, 0.6)",
+  r103: "rgba(255, 190, 80, 0.55)",
+  label: "#8a949d",
+  warn: "#ff6b5e",
+};
+
+/** Level scales for waveform and histogram labels. */
+export const SCALES = {
+  pct: { name: "%", fmt: (p) => `${p}%` },
+  mv: { name: "mV", fmt: (p) => `${Math.round(p * 7)}` },
+  b8: { name: "8-bit", fmt: (p) => `${Math.round(pctToCode(p) / 4)}` },
+  b10: { name: "10-bit", fmt: (p) => `${Math.round(pctToCode(p))}` },
+};
+
+export const GRID_LEVELS = [0, 10, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90, 100];
+export const MAJOR_LEVELS = [0, 25, 50, 75, 100];
+
+/** Resize a canvas to its CSS size times devicePixelRatio. Returns drawing info. */
+export function fitCanvas(canvas) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.max(1, Math.round(canvas.clientWidth * dpr));
+  const h = Math.max(1, Math.round(canvas.clientHeight * dpr));
+  let resized = false;
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+    resized = true;
+  }
+  return { ctx: canvas.getContext("2d"), w, h, dpr, resized };
+}
+
+export function font(dpr, size = 11) {
+  return `${size * dpr}px ui-monospace, "SF Mono", Consolas, monospace`;
+}
+
+/** Map a 10-bit code to a y position inside `rect` (code 1023 at the top). */
+export const codeY = (rect, code) => rect.y + ((1024 - code - 0.5) / 1024) * rect.h;
+/** Map a 10-bit code to an x position inside `rect` (code 0 at the left). */
+export const codeX = (rect, code) => rect.x + ((code + 0.5) / 1024) * rect.w;
+
+export function hline(ctx, x0, x1, y, style, dash = null, width = 1) {
+  ctx.save();
+  ctx.strokeStyle = style;
+  ctx.lineWidth = width;
+  if (dash) ctx.setLineDash(dash);
+  ctx.beginPath();
+  const yy = Math.round(y) + 0.5;
+  ctx.moveTo(x0, yy);
+  ctx.lineTo(x1, yy);
+  ctx.stroke();
+  ctx.restore();
+}
+
+export function vline(ctx, x, y0, y1, style, dash = null, width = 1) {
+  ctx.save();
+  ctx.strokeStyle = style;
+  ctx.lineWidth = width;
+  if (dash) ctx.setLineDash(dash);
+  ctx.beginPath();
+  const xx = Math.round(x) + 0.5;
+  ctx.moveTo(xx, y0);
+  ctx.lineTo(xx, y1);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** Centered message, e.g. "No signal". */
+export function drawMessage(ctx, w, h, dpr, text) {
+  ctx.save();
+  ctx.fillStyle = "#5d666e";
+  ctx.font = font(dpr, 12);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, w / 2, h / 2);
+  ctx.restore();
+}
+
+/** Luma coefficients (Kr, Kb) per matrix id. */
+export const MATRICES = {
+  601: [0.299, 0.114],
+  709: [0.2126, 0.0722],
+  2020: [0.2627, 0.0593],
+};
+
+/** Normalised RGB (0..1) to YCbCr code values for a matrix id. */
+export function rgbToYcc(r, g, b, matrix) {
+  const [kr, kb] = MATRICES[matrix] || MATRICES[709];
+  const kg = 1 - kr - kb;
+  const y = kr * r + kg * g + kb * b;
+  return {
+    y: 64 + 876 * y,
+    cb: 512 + (896 * (b - y)) / (2 * (1 - kb)),
+    cr: 512 + (896 * (r - y)) / (2 * (1 - kr)),
+  };
+}
+
+/** YCbCr codes to 8-bit display RGB for a matrix id. */
+export function yccToRgb8(y, cb, cr, matrix) {
+  const [kr, kb] = MATRICES[matrix] || MATRICES[709];
+  const kg = 1 - kr - kb;
+  const yn = (y - 64) / 876;
+  const pb = (cb - 512) / 896;
+  const pr = (cr - 512) / 896;
+  const r = yn + 2 * (1 - kr) * pr;
+  const b = yn + 2 * (1 - kb) * pb;
+  const g = (yn - kr * r - kb * b) / kg;
+  const c = (v) => Math.max(0, Math.min(255, Math.round(v * 255)));
+  return [c(r), c(g), c(b)];
+}
+
+/** Matrix id ("601" / "709" / "2020") from the status text, e.g. "Rec. 709". */
+export function matrixIdFromName(name) {
+  if (!name) return "709";
+  if (name.includes("601")) return "601";
+  if (name.includes("2020")) return "2020";
+  return "709";
+}
+
+/** Draws an image (ImageData-backed canvas) into a rect with additive blending. */
+export function blitAdditive(ctx, img, x, y, w, h) {
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(img, x, y, w, h);
+  ctx.restore();
+}
+
+/** A reusable offscreen canvas + ImageData of a fixed size. */
+export class Offscreen {
+  constructor(w, h) {
+    this.canvas = document.createElement("canvas");
+    this.canvas.width = w;
+    this.canvas.height = h;
+    this.ctx = this.canvas.getContext("2d");
+    this.image = this.ctx.createImageData(w, h);
+  }
+  commit() {
+    this.ctx.putImageData(this.image, 0, 0);
+    return this.canvas;
+  }
+}

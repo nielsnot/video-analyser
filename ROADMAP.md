@@ -1,0 +1,71 @@
+# Roadmap
+
+Video Analyser is rebuilt step by step from the feature set of [obs-video-analyser](https://github.com/nielsnot/obs-video-analyser). Features are written from scratch, not ported, so this project is free to choose its own licence.
+
+Each phase is released and tested before the next one starts.
+
+## Phase 1: Foundation (v0.2.0) ✅
+
+- [x] Picture preview of the incoming signal
+- [x] Free layout: add, remove, move and resize scope panels; edit and live mode; layout is remembered
+- [x] Waveform: luma, RGB, chroma (Cb/Cr), YCbCr and YRGB; parade, overlay or stack; % / mV / 8-bit / 10-bit scales; EBU R103 lines; min/max lines per channel; histogram along the edge; persistence; out-of-range highlighting
+- [x] Vectorscope: Rec. 601/709/2020 targets at 75 % and 100 %; skin tone line; degree ring; saturation alert ring with share beyond it; colourised trace; zoom
+- [x] Histogram: RGB, luma, YCbCr, hue and saturation; horizontal or vertical; logarithmic counts
+- [x] Test patterns: ramp, EBU colour bars, steps, PLUGE, skin tones, A/V sync flash (audio follows in phase 4)
+- [x] Colour matrix selection (auto / Rec. 601 / 709 / 2020) and RGB measurements with EBU R103 check
+- [x] Analysis spread over all CPU cores
+
+## Phase 2: Picture overlays and selection
+
+- [ ] Zebra (adjustable over- and underexposure thresholds)
+- [ ] Focus peaking (adjustable colour and threshold)
+- [ ] False colour: presets (exposure, clipping only, skin and mid grey, spectrum) and custom bands; sub-black and super-white; gamut view against Rec. 709 / P3; opacity; band-share table; `.cube` export
+- [ ] Regions of interest: rectangles and ellipses that limit all scopes to that area
+- [ ] Qualifier: limit analysis to a hue, saturation and luma range (including drag-to-select on the histogram)
+- [ ] Markers on waveforms and vectorscopes
+
+## Phase 3: Colour scopes
+
+- [ ] CIE 1931 xy / 1976 u'v' diagram with gamut triangles, D65 and Planckian locus
+- [ ] Diamond (RGB gamut view)
+- [ ] Sat/Lum plot
+- [ ] Line plot (R, G, B and luma along a chosen line)
+- [ ] Channel plot (R/G, R/B, G/B, Y/Cb, Y/Cr, Cb/Cr with legal and R103 boxes)
+- [ ] Skin tone view with statistics
+- [ ] Colour balance (shadows, mids and highlights)
+- [ ] Quad balance (grid comparison)
+- [ ] Colour inspector (magnified vectorscope on skin and six colours)
+- [ ] Vectorscope extras: other projections (HSV, opponent) and layouts
+
+## Phase 4: Audio
+
+- [ ] Embedded audio capture from the DeckLink input
+- [ ] Audio meter with peak hold, EBU R128 loudness (momentary, short-term, integrated) and loudness timeline
+- [ ] Phase correlation, goniometer and room meter for 5.1 / 7.1
+- [ ] Audio spectrum (RTA, peak hold, waterfall)
+- [ ] A/V sync measurement (with an audio beep in the A/V sync test pattern)
+
+## Phase 5: Compare and record
+
+- [ ] Snapshot and compare (reference traces, wipe or blend)
+- [ ] Snapshot library with thumbnails and PNG export
+- [ ] Apply a 3D LUT (`.cube`) to the view or the measured data
+- [ ] Recording of the input (video and audio) to H.264 / H.265
+
+## Phase 6: Advanced analysis
+
+- [ ] 3D views: colour cube, HectorScope, 3D waveform, picture relief, histogram over time
+- [ ] Face detection with face levels and skin analysis
+- [ ] Colour chart analysis (ColorChecker 24, 140 patches, custom) with Delta E
+- [ ] Info and timecode display
+
+## Phase 7: Finishing
+
+- [ ] Settings screen (colour-blind-friendly status colours, graticule colour, update rate per scope)
+- [ ] PNG export of a scope or the whole layout, copy to clipboard
+- [ ] Configurable keyboard shortcuts
+- [ ] Help button per scope and a signal-path panel
+
+## Not planned for now
+
+QC/MinMax with error log, HDR (HLG/PQ), data analyser, colour picker pins, shot evaluator, layout library, full-screen mode, safe-area guides, settings backup/reset, and sources other than DeckLink.

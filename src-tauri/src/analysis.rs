@@ -1,23 +1,60 @@
-//! Luma analysis on raw v210 frames (10-bit 4:2:2 YCbCr, as delivered by
-//! DeckLink / UltraStudio hardware).
+//! Analysis of raw v210 frames (10-bit 4:2:2 YCbCr, as delivered by DeckLink /
+//! UltraStudio hardware).
 //!
 //! Everything here works on the *untouched* code values coming off the wire.
-//! Nothing is converted to RGB, so super-blacks (codes below 64) and
-//! super-whites (codes above 940) are kept and measured exactly.
+//! Super-blacks (codes below 64) and super-whites (codes above 940) are kept
+//! and measured exactly. RGB values are derived from YCbCr in the 10-bit code
+//! domain without clamping, so out-of-gamut RGB is measured too.
 
-/// Number of horizontal columns in the waveform image.
-pub const WF_COLS: usize = 720;
-/// Number of vertical bins: 10-bit has 1024 codes, two codes per row.
+use std::ops::Range;
+
+/// Waveform image size: 512 columns, 512 rows (two 10-bit codes per row).
+pub const WF_COLS: usize = 512;
 pub const WF_ROWS: usize = 512;
+/// Vectorscope histogram: 256 x 256 bins (4 codes of Cb / Cr per bin).
+pub const VEC_SIZE: usize = 256;
+/// Histogram bins per channel: one per 10-bit code.
+pub const HIST_BINS: usize = 1024;
+/// Maximum preview width in pixels.
+pub const PREVIEW_MAX_W: usize = 640;
 
 /// 10-bit "legal" black (0 %) and white (100 %) in limited range.
-pub const BLACK_10: u16 = 64;
-pub const WHITE_10: u16 = 940;
+pub const BLACK_10: i32 = 64;
+pub const WHITE_10: i32 = 940;
+/// EBU R103 tolerance for RGB components: -5 % and 105 %.
+pub const R103_LO: i32 = 20;
+pub const R103_HI: i32 = 984;
 
-/// Size of the binary header in front of the waveform pixels.
-pub const HEADER_LEN: usize = 16;
+/// Channel indices used for waveforms, histograms and ranges.
+pub const CH_Y: usize = 0;
+pub const CH_CB: usize = 1;
+pub const CH_CR: usize = 2;
+pub const CH_R: usize = 3;
+pub const CH_G: usize = 4;
+pub const CH_B: usize = 5;
+pub const CHANNELS: usize = 6;
 
-/// Convert a 10-bit luma code value to IRE-style percent (limited range).
+/// Bits selecting which products the UI wants. Also used as section tags.
+pub mod mask {
+    pub const PREVIEW: u32 = 1 << 0;
+    pub const WF_Y: u32 = 1 << 1;
+    pub const WF_CB: u32 = 1 << 2;
+    pub const WF_CR: u32 = 1 << 3;
+    pub const WF_R: u32 = 1 << 4;
+    pub const WF_G: u32 = 1 << 5;
+    pub const WF_B: u32 = 1 << 6;
+    pub const VECTOR: u32 = 1 << 7;
+    pub const HISTOGRAM: u32 = 1 << 8;
+    pub const STATS: u32 = 1 << 9;
+    /// Waveform bit per channel, indexed by `CH_*`.
+    pub const WF: [u32; super::CHANNELS] = [WF_Y, WF_CB, WF_CR, WF_R, WF_G, WF_B];
+    pub const DEFAULT: u32 = PREVIEW | WF_Y | STATS;
+}
+
+/// Magic number at the start of an encoded frame: "VAF1".
+pub const FRAME_MAGIC: u32 = u32::from_le_bytes(*b"VAF1");
+
+/// Convert a 10-bit code value to percent of the legal range.
 pub fn code_to_percent(code: f32) -> f32 {
     (code - BLACK_10 as f32) / (WHITE_10 - BLACK_10) as f32 * 100.0
 }
@@ -31,6 +68,113 @@ pub fn percent_to_code(pct: f32) -> u16 {
 /// Row bytes of a v210 line as DeckLink lays it out (48 pixels per 128 bytes).
 pub fn v210_row_bytes(width: usize) -> usize {
     width.div_ceil(48) * 128
+}
+
+/// YCbCr colour matrix.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Matrix {
+    Rec601,
+    Rec709,
+    Rec2020,
+}
+
+impl Matrix {
+    /// (Kr, Kb) luma coefficients.
+    pub fn kr_kb(self) -> (f64, f64) {
+        match self {
+            Matrix::Rec601 => (0.299, 0.114),
+            Matrix::Rec709 => (0.2126, 0.0722),
+            Matrix::Rec2020 => (0.2627, 0.0593),
+        }
+    }
+    /// The usual matrix for a picture height: SD uses 601, everything else 709.
+    pub fn auto_for(height: usize) -> Self {
+        if height > 0 && height <= 576 { Matrix::Rec601 } else { Matrix::Rec709 }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Matrix::Rec601 => "Rec. 601",
+            Matrix::Rec709 => "Rec. 709",
+            Matrix::Rec2020 => "Rec. 2020",
+        }
+    }
+}
+
+/// Matrix selection as stored in settings: 0 = auto, 1 = 601, 2 = 709, 3 = 2020.
+pub fn resolve_matrix(setting: u8, height: usize) -> Matrix {
+    match setting {
+        1 => Matrix::Rec601,
+        2 => Matrix::Rec709,
+        3 => Matrix::Rec2020,
+        _ => Matrix::auto_for(height),
+    }
+}
+
+/// Fixed-point (16.16) coefficients to go from YCbCr codes to RGB codes.
+#[derive(Clone, Copy, Debug)]
+struct RgbCoeffs {
+    r_cr: i32,
+    g_cb: i32,
+    g_cr: i32,
+    b_cb: i32,
+}
+
+impl RgbCoeffs {
+    fn new(m: Matrix) -> Self {
+        let (kr, kb) = m.kr_kb();
+        let kg = 1.0 - kr - kb;
+        // Chroma codes span 896 for +-0.5, luma 876 for 0..1.
+        let s = 876.0 / 896.0;
+        let fx = |v: f64| (v * s * 65536.0).round() as i32;
+        Self {
+            r_cr: fx(2.0 * (1.0 - kr)),
+            b_cb: fx(2.0 * (1.0 - kb)),
+            g_cb: fx(2.0 * kb * (1.0 - kb) / kg),
+            g_cr: fx(2.0 * kr * (1.0 - kr) / kg),
+        }
+    }
+    /// Convert a line of per-pixel Y, Cb, Cr into R, G, B (vectorisable).
+    fn rgb_line(&self, y: &[i32], cb: &[i32], cr: &[i32], r: &mut [i32], g: &mut [i32], b: &mut [i32]) {
+        let n = y.len();
+        let (cb, cr, r, g, b) = (&cb[..n], &cr[..n], &mut r[..n], &mut g[..n], &mut b[..n]);
+        for i in 0..n {
+            r[i] = y[i] + ((self.r_cr * (cr[i] - 512)) >> 16);
+        }
+        for i in 0..n {
+            g[i] = y[i] - ((self.g_cb * (cb[i] - 512) + self.g_cr * (cr[i] - 512)) >> 16);
+        }
+        for i in 0..n {
+            b[i] = y[i] + ((self.b_cb * (cb[i] - 512)) >> 16);
+        }
+    }
+
+    #[inline(always)]
+    fn rgb(&self, y: i32, cb: i32, cr: i32) -> (i32, i32, i32) {
+        let dcb = cb - 512;
+        let dcr = cr - 512;
+        (
+            y + ((self.r_cr * dcr) >> 16),
+            y - ((self.g_cb * dcb + self.g_cr * dcr) >> 16),
+            y + ((self.b_cb * dcb) >> 16),
+        )
+    }
+}
+
+/// RGB code values (10-bit scale, 64 = 0 %, 940 = 100 %, unclamped) for a YCbCr triplet.
+pub fn ycbcr_to_rgb_codes(y: i32, cb: i32, cr: i32, m: Matrix) -> (i32, i32, i32) {
+    RgbCoeffs::new(m).rgb(y, cb, cr)
+}
+
+/// YCbCr codes for normalised RGB (0.0 = 0 %, 1.0 = 100 %, values outside are allowed).
+/// Result is clamped to the valid v210 range 4..1019.
+pub fn rgb_to_ycbcr_codes(r: f64, g: f64, b: f64, m: Matrix) -> (u16, u16, u16) {
+    let (kr, kb) = m.kr_kb();
+    let kg = 1.0 - kr - kb;
+    let y = kr * r + kg * g + kb * b;
+    let cb = (b - y) / (2.0 * (1.0 - kb));
+    let cr = (r - y) / (2.0 * (1.0 - kr));
+    let q = |v: f64| v.round().clamp(4.0, 1019.0) as u16;
+    (q(64.0 + 876.0 * y), q(512.0 + 896.0 * cb), q(512.0 + 896.0 * cr))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -53,116 +197,606 @@ impl LumaStats {
     }
 }
 
-/// Reusable waveform accumulator.
-pub struct Waveform {
-    counts: Vec<u32>,
-    col_of_x: Vec<u16>,
-    width: usize,
+/// Min / max code value of one channel in a frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChannelRange {
+    pub min: i32,
+    pub max: i32,
 }
 
-impl Default for Waveform {
+/// Numbers measured on one frame.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FrameStats {
+    pub luma: LumaStats,
+    pub ranges: [Option<ChannelRange>; CHANNELS],
+    /// Pixels where R, G or B is outside the EBU R103 range (-5 % .. 105 %),
+    /// when RGB was computed for this frame.
+    pub rgb_outside_r103: Option<u64>,
+    pub matrix: Option<Matrix>,
+}
+
+impl FrameStats {
+    pub fn rgb_outside_r103_pct(&self) -> Option<f32> {
+        let total = self.luma.total.max(1) as f32;
+        self.rgb_outside_r103.map(|n| n as f32 / total * 100.0)
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Preview {
+    pub width: usize,
+    pub height: usize,
+    /// 8-bit RGB, row-major, no padding.
+    pub rgb: Vec<u8>,
+}
+
+/// Everything the UI can ask for, for one analysed frame.
+#[derive(Clone, Debug, Default)]
+pub struct Products {
+    pub seq: u32,
+    pub width: usize,
+    pub height: usize,
+    pub preview: Option<Preview>,
+    /// Waveform intensity images (WF_COLS x WF_ROWS, row 0 = code 1023), per channel.
+    pub waveforms: [Option<Vec<u8>>; CHANNELS],
+    /// Vectorscope counts, VEC_SIZE x VEC_SIZE, index = (cr >> 2) * VEC_SIZE + (cb >> 2).
+    pub vectorscope: Option<Vec<u32>>,
+    /// Histogram counts, CHANNELS x HIST_BINS (RGB clamped to 0..1023).
+    pub histogram: Option<Vec<u32>>,
+    pub ranges: [Option<ChannelRange>; CHANNELS],
+}
+
+#[inline(always)]
+fn wf_row(code: i32) -> usize {
+    ((1023 - code.clamp(0, 1023)) >> 1) as usize
+}
+
+/// Which products to compute for a frame.
+#[derive(Clone, Copy)]
+struct Wants {
+    wf: [bool; CHANNELS],
+    vec: bool,
+    hist: bool,
+    rgb: bool,
+    chroma: bool,
+}
+
+/// Accumulators for one horizontal band of a frame. Bands are analysed in
+/// parallel and merged afterwards.
+struct Band {
+    wf: Vec<Vec<u32>>,
+    vec: Vec<u32>,
+    hist: Vec<u32>,
+    lo: [i32; CHANNELS],
+    hi: [i32; CHANNELS],
+    below_black: u64,
+    above_white: u64,
+    rgb_out: u64,
+}
+
+impl Band {
+    fn new() -> Self {
+        Self {
+            wf: (0..CHANNELS).map(|_| vec![0; WF_COLS * WF_ROWS]).collect(),
+            vec: vec![0; VEC_SIZE * VEC_SIZE],
+            hist: vec![0; CHANNELS * HIST_BINS],
+            lo: [i32::MAX; CHANNELS],
+            hi: [i32::MIN; CHANNELS],
+            below_black: 0,
+            above_white: 0,
+            rgb_out: 0,
+        }
+    }
+
+    fn reset(&mut self, w: &Wants) {
+        for (c, buf) in self.wf.iter_mut().enumerate() {
+            if w.wf[c] {
+                buf.fill(0);
+            }
+        }
+        if w.vec {
+            self.vec.fill(0);
+        }
+        if w.hist {
+            self.hist.fill(0);
+        }
+        self.lo = [i32::MAX; CHANNELS];
+        self.hi = [i32::MIN; CHANNELS];
+        self.below_black = 0;
+        self.above_white = 0;
+        self.rgb_out = 0;
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn process(
+        &mut self,
+        data: &[u8],
+        row_bytes: usize,
+        width: usize,
+        rows: Range<usize>,
+        cols: &[usize],
+        w: &Wants,
+        coeffs: &RgbCoeffs,
+    ) {
+        let pairs = width.div_ceil(2);
+        let mut ly = vec![0i32; width];
+        let mut lcb = vec![0i32; pairs];
+        let mut lcr = vec![0i32; pairs];
+        // Chroma expanded to one value per pixel (simple, vectorisable loops).
+        let (mut pcb, mut pcr) = if w.chroma { (vec![0i32; width], vec![0i32; width]) } else { (vec![], vec![]) };
+        let (mut lr, mut lg, mut lb) =
+            if w.rgb { (vec![0i32; width], vec![0i32; width], vec![0i32; width]) } else { (vec![], vec![], vec![]) };
+        let (lo, hi) = (&mut self.lo, &mut self.hi);
+
+        for line in rows {
+            let row = &data[line * row_bytes..line * row_bytes + row_bytes];
+            decode_line(row, width, &mut ly, &mut lcb, &mut lcr);
+
+            // Luma statistics and waveform.
+            let (mut l_lo, mut l_hi, mut l_bb, mut l_aw) = (lo[CH_Y], hi[CH_Y], 0u32, 0u32);
+            for &y in &ly {
+                l_lo = l_lo.min(y);
+                l_hi = l_hi.max(y);
+                l_bb += (y < BLACK_10) as u32;
+                l_aw += (y > WHITE_10) as u32;
+            }
+            lo[CH_Y] = l_lo;
+            hi[CH_Y] = l_hi;
+            self.below_black += l_bb as u64;
+            self.above_white += l_aw as u64;
+            if w.wf[CH_Y] {
+                accumulate_wf(&mut self.wf[CH_Y], &ly, cols);
+            }
+            if w.hist {
+                accumulate_hist(&mut self.hist[CH_Y * HIST_BINS..(CH_Y + 1) * HIST_BINS], &ly);
+            }
+
+            // Chroma.
+            if w.chroma {
+                for x in 0..width {
+                    pcb[x] = lcb[x >> 1];
+                    pcr[x] = lcr[x >> 1];
+                }
+                for (c, line) in [(CH_CB, &lcb), (CH_CR, &lcr)] {
+                    let (mut c_lo, mut c_hi) = (lo[c], hi[c]);
+                    for &v in line.iter() {
+                        c_lo = c_lo.min(v);
+                        c_hi = c_hi.max(v);
+                    }
+                    lo[c] = c_lo;
+                    hi[c] = c_hi;
+                }
+                if w.vec {
+                    for (&cb, &cr) in lcb.iter().zip(&lcr) {
+                        self.vec[(cr as usize >> 2) * VEC_SIZE + (cb as usize >> 2)] += 1;
+                    }
+                }
+                for (c, line) in [(CH_CB, &pcb), (CH_CR, &pcr)] {
+                    if w.wf[c] {
+                        accumulate_wf(&mut self.wf[c], line, cols);
+                    }
+                    if w.hist {
+                        accumulate_hist(&mut self.hist[c * HIST_BINS..(c + 1) * HIST_BINS], line);
+                    }
+                }
+            }
+
+            // RGB.
+            if w.rgb {
+                coeffs.rgb_line(&ly, &pcb, &pcr, &mut lr, &mut lg, &mut lb);
+                let mut out = 0u32;
+                for x in 0..width {
+                    let (r, g, b) = (lr[x], lg[x], lb[x]);
+                    out += ((r < R103_LO) | (r > R103_HI) | (g < R103_LO) | (g > R103_HI) | (b < R103_LO) | (b > R103_HI))
+                        as u32;
+                }
+                self.rgb_out += out as u64;
+                for (c, line) in [(CH_R, &lr), (CH_G, &lg), (CH_B, &lb)] {
+                    let (mut c_lo, mut c_hi) = (lo[c], hi[c]);
+                    for &v in line.iter() {
+                        c_lo = c_lo.min(v);
+                        c_hi = c_hi.max(v);
+                    }
+                    lo[c] = c_lo;
+                    hi[c] = c_hi;
+                    if w.wf[c] {
+                        accumulate_wf(&mut self.wf[c], line, cols);
+                    }
+                    if w.hist {
+                        accumulate_hist(&mut self.hist[c * HIST_BINS..(c + 1) * HIST_BINS], line);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Add another band's results into this one.
+    fn merge(&mut self, other: &Band, w: &Wants) {
+        for c in 0..CHANNELS {
+            if w.wf[c] {
+                for (a, b) in self.wf[c].iter_mut().zip(&other.wf[c]) {
+                    *a += b;
+                }
+            }
+            self.lo[c] = self.lo[c].min(other.lo[c]);
+            self.hi[c] = self.hi[c].max(other.hi[c]);
+        }
+        if w.vec {
+            for (a, b) in self.vec.iter_mut().zip(&other.vec) {
+                *a += b;
+            }
+        }
+        if w.hist {
+            for (a, b) in self.hist.iter_mut().zip(&other.hist) {
+                *a += b;
+            }
+        }
+        self.below_black += other.below_black;
+        self.above_white += other.above_white;
+        self.rgb_out += other.rgb_out;
+    }
+}
+
+/// Reusable per-frame analyser. Keeps its buffers between frames and spreads
+/// the work over the available CPU cores.
+pub struct FrameAnalyzer {
+    bands: Vec<Band>,
+    threads: usize,
+    cols: Vec<usize>,
+    width: usize,
+    lut: Vec<u8>,
+    lut_ref: usize,
+}
+
+impl Default for FrameAnalyzer {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl Waveform {
+impl FrameAnalyzer {
     pub fn new() -> Self {
-        Self { counts: vec![0; WF_COLS * WF_ROWS], col_of_x: Vec::new(), width: 0 }
+        let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).clamp(1, 8);
+        Self::with_threads(threads)
     }
 
-    fn prepare(&mut self, width: usize) {
+    pub fn with_threads(threads: usize) -> Self {
+        let threads = threads.max(1);
+        Self {
+            bands: (0..threads).map(|_| Band::new()).collect(),
+            threads,
+            cols: Vec::new(),
+            width: 0,
+            lut: Vec::new(),
+            lut_ref: 0,
+        }
+    }
+
+    /// Analyse one v210 frame. `want` is a combination of `mask` bits.
+    #[allow(clippy::too_many_arguments)]
+    pub fn analyze(
+        &mut self,
+        data: &[u8],
+        width: usize,
+        height: usize,
+        row_bytes: usize,
+        want: u32,
+        matrix: Matrix,
+        seq: u32,
+    ) -> (FrameStats, Products) {
+        let mut stats = FrameStats { matrix: Some(matrix), ..Default::default() };
+        let mut products = Products { seq, width, height, ..Default::default() };
+        if width == 0 || height == 0 || row_bytes < width.div_ceil(6) * 16 || data.len() < row_bytes * height {
+            return (stats, products);
+        }
+
         if self.width != width {
-            self.col_of_x = (0..width).map(|x| (x * WF_COLS / width) as u16).collect();
+            self.cols = (0..width).map(|x| x * WF_COLS / width).collect();
             self.width = width;
         }
-        self.counts.iter_mut().for_each(|c| *c = 0);
-    }
 
-    /// Accumulate one v210 frame. Returns the luma statistics.
-    pub fn accumulate_v210(&mut self, data: &[u8], width: usize, height: usize, row_bytes: usize) -> LumaStats {
-        let mut stats = LumaStats { min_code: u16::MAX, max_code: 0, ..Default::default() };
-        if width == 0 || height == 0 || row_bytes < width.div_ceil(6) * 16 {
-            return LumaStats::default();
+        let wf: [bool; CHANNELS] = std::array::from_fn(|c| want & mask::WF[c] != 0);
+        let hist = want & mask::HISTOGRAM != 0;
+        let vec = want & mask::VECTOR != 0;
+        let rgb = wf[CH_R] || wf[CH_G] || wf[CH_B] || hist;
+        let wants = Wants { wf, vec, hist, rgb, chroma: rgb || wf[CH_CB] || wf[CH_CR] || vec };
+        let coeffs = RgbCoeffs::new(matrix);
+
+        // Split the frame into bands of whole lines, one per thread.
+        let n = self.threads.min(height.div_ceil(64)).max(1);
+        let per = height.div_ceil(n);
+        let cols = &self.cols;
+        let bands = &mut self.bands[..n];
+        for b in bands.iter_mut() {
+            b.reset(&wants);
         }
-        self.prepare(width);
-        let counts = &mut self.counts;
-        let col_of_x = &self.col_of_x;
-
-        let mut push = |x: usize, y: u16, stats: &mut LumaStats| {
-            let row = ((1023 - y as usize) >> 1).min(WF_ROWS - 1);
-            counts[row * WF_COLS + col_of_x[x] as usize] += 1;
-            if y < stats.min_code { stats.min_code = y; }
-            if y > stats.max_code { stats.max_code = y; }
-            if y < BLACK_10 { stats.below_black += 1; }
-            if y > WHITE_10 { stats.above_white += 1; }
-        };
-
-        for line in 0..height {
-            let start = line * row_bytes;
-            let Some(row) = data.get(start..start + row_bytes) else { break };
-            let mut x = 0usize;
-            for group in row.chunks_exact(16) {
-                if x >= width { break; }
-                let w = |i: usize| u32::from_le_bytes([group[i * 4], group[i * 4 + 1], group[i * 4 + 2], group[i * 4 + 3]]);
-                let (w0, w1, w2, w3) = (w(0), w(1), w(2), w(3));
-                // Luma positions inside a 6-pixel v210 group.
-                let ys = [
-                    (w0 >> 10) & 0x3ff,
-                    w1 & 0x3ff,
-                    (w1 >> 20) & 0x3ff,
-                    (w2 >> 10) & 0x3ff,
-                    w3 & 0x3ff,
-                    (w3 >> 20) & 0x3ff,
-                ];
-                for y in ys {
-                    if x >= width { break; }
-                    push(x, y as u16, &mut stats);
-                    x += 1;
+        if n == 1 {
+            bands[0].process(data, row_bytes, width, 0..height, cols, &wants, &coeffs);
+        } else {
+            std::thread::scope(|s| {
+                for (i, band) in bands.iter_mut().enumerate() {
+                    let rows = (i * per).min(height)..((i + 1) * per).min(height);
+                    let (wants, coeffs) = (&wants, &coeffs);
+                    s.spawn(move || band.process(data, row_bytes, width, rows, cols, wants, coeffs));
                 }
+            });
+            let (first, rest) = bands.split_at_mut(1);
+            for b in rest.iter() {
+                first[0].merge(b, &wants);
             }
         }
-        stats.total = (width * height) as u64;
-        if stats.min_code == u16::MAX { stats.min_code = 0; }
-        stats
+        let acc = &self.bands[0];
+
+        stats.luma = LumaStats {
+            min_code: acc.lo[CH_Y].clamp(0, 1023) as u16,
+            max_code: acc.hi[CH_Y].clamp(0, 1023) as u16,
+            below_black: acc.below_black,
+            above_white: acc.above_white,
+            total: (width * height) as u64,
+        };
+        for c in 0..CHANNELS {
+            if acc.lo[c] <= acc.hi[c] {
+                stats.ranges[c] = Some(ChannelRange { min: acc.lo[c], max: acc.hi[c] });
+            }
+        }
+        if wants.rgb {
+            stats.rgb_outside_r103 = Some(acc.rgb_out);
+        }
+        products.ranges = stats.ranges;
+
+        // Waveform images.
+        let per_col = (height * width / WF_COLS).max(1);
+        self.ensure_lut(per_col);
+        let acc = &self.bands[0];
+        for c in 0..CHANNELS {
+            if wants.wf[c] {
+                let lut = &self.lut;
+                products.waveforms[c] = Some(acc.wf[c].iter().map(|&v| lut[(v as usize).min(lut.len() - 1)]).collect());
+            }
+        }
+        if wants.vec {
+            products.vectorscope = Some(acc.vec.clone());
+        }
+        if wants.hist {
+            products.histogram = Some(acc.hist.clone());
+        }
+        if want & mask::PREVIEW != 0 {
+            products.preview = Some(make_preview(data, width, height, row_bytes, &coeffs));
+        }
+        (stats, products)
     }
 
-    /// Render the accumulated counts to an 8-bit intensity image, prefixed by
-    /// a 16-byte header: cols, rows, seq, reserved (all u32 little-endian).
-    /// Row 0 is the top of the scope (code 1023).
-    pub fn render(&self, height: usize, seq: u32) -> Vec<u8> {
-        let mut out = Vec::with_capacity(HEADER_LEN + WF_COLS * WF_ROWS);
-        out.extend_from_slice(&(WF_COLS as u32).to_le_bytes());
-        out.extend_from_slice(&(WF_ROWS as u32).to_le_bytes());
-        out.extend_from_slice(&seq.to_le_bytes());
-        out.extend_from_slice(&0u32.to_le_bytes());
-
-        // Pixels that land in one column; a cell holding ~1/16 of a column is full brightness.
-        let per_col = (height * self.width.max(1) / WF_COLS).max(1) as f32;
-        let reference = (per_col / 16.0).max(2.0);
+    /// Logarithmic count -> intensity table. A cell holding ~1/16 of a column is full brightness.
+    fn ensure_lut(&mut self, per_col: usize) {
+        if self.lut_ref == per_col && !self.lut.is_empty() {
+            return;
+        }
+        let reference = (per_col as f32 / 16.0).max(2.0);
         let scale = 255.0 / (1.0 + reference).ln();
-        out.extend(self.counts.iter().map(|&c| {
-            if c == 0 { 0u8 } else { ((1.0 + c as f32).ln() * scale).clamp(24.0, 255.0) as u8 }
-        }));
-        out
-    }
-
-    /// Raw count at (row, col); used by tests.
-    #[cfg(test)]
-    pub fn count(&self, row: usize, col: usize) -> u32 {
-        self.counts[row * WF_COLS + col]
+        self.lut = (0..4096u32)
+            .map(|c| if c == 0 { 0 } else { ((1.0 + c as f32).ln() * scale).clamp(24.0, 255.0) as u8 })
+            .collect();
+        self.lut_ref = per_col;
     }
 }
 
-/// Pack six luma values (with neutral chroma) into one v210 group.
-pub fn pack_v210_group(y: [u16; 6]) -> [u8; 16] {
-    let c = 512u32;
+/// Decode one v210 line into per-pixel Y and per-pair Cb / Cr.
+fn decode_line(row: &[u8], width: usize, ly: &mut [i32], lcb: &mut [i32], lcr: &mut [i32]) {
+    let groups = width.div_ceil(6);
+    for (gi, g) in row.chunks_exact(16).take(groups).enumerate() {
+        let w0 = u32::from_le_bytes([g[0], g[1], g[2], g[3]]);
+        let w1 = u32::from_le_bytes([g[4], g[5], g[6], g[7]]);
+        let w2 = u32::from_le_bytes([g[8], g[9], g[10], g[11]]);
+        let w3 = u32::from_le_bytes([g[12], g[13], g[14], g[15]]);
+        let ys = [w0 >> 10, w1, w1 >> 20, w2 >> 10, w3, w3 >> 20];
+        let cbs = [w0, w1 >> 10, w2 >> 20];
+        let crs = [w0 >> 20, w2, w3 >> 10];
+        let x0 = gi * 6;
+        if x0 + 6 <= width {
+            for i in 0..6 {
+                ly[x0 + i] = (ys[i] & 0x3ff) as i32;
+            }
+            for i in 0..3 {
+                lcb[x0 / 2 + i] = (cbs[i] & 0x3ff) as i32;
+                lcr[x0 / 2 + i] = (crs[i] & 0x3ff) as i32;
+            }
+        } else {
+            for i in 0..(width - x0) {
+                ly[x0 + i] = (ys[i] & 0x3ff) as i32;
+                if i % 2 == 0 {
+                    lcb[(x0 + i) / 2] = (cbs[i / 2] & 0x3ff) as i32;
+                    lcr[(x0 + i) / 2] = (crs[i / 2] & 0x3ff) as i32;
+                }
+            }
+        }
+    }
+}
+
+/// Add one line to a waveform. Runs of pixels landing in the same cell are
+/// counted locally first: incrementing the same counter back to back is slow,
+/// and flat areas of a picture do exactly that.
+#[inline]
+fn accumulate_wf(wf: &mut [u32], line: &[i32], cols: &[usize]) {
+    let mut cell = usize::MAX;
+    let mut run = 0u32;
+    for (&v, &col) in line.iter().zip(cols) {
+        let c = wf_row(v) * WF_COLS + col;
+        if c == cell {
+            run += 1;
+        } else {
+            if run > 0 {
+                wf[cell] += run;
+            }
+            cell = c;
+            run = 1;
+        }
+    }
+    if run > 0 {
+        wf[cell] += run;
+    }
+}
+
+/// Add one line to a histogram (values clamped to 0..1023), run-length counted like `accumulate_wf`.
+#[inline]
+fn accumulate_hist(hist: &mut [u32], line: &[i32]) {
+    let mut bin = usize::MAX;
+    let mut run = 0u32;
+    for &v in line {
+        let b = v.clamp(0, 1023) as usize;
+        if b == bin {
+            run += 1;
+        } else {
+            if run > 0 {
+                hist[bin] += run;
+            }
+            bin = b;
+            run = 1;
+        }
+    }
+    if run > 0 {
+        hist[bin] += run;
+    }
+}
+
+/// Read Y, Cb, Cr of pixel `x` from one v210 line.
+#[inline]
+pub fn sample_v210(row: &[u8], x: usize) -> (i32, i32, i32) {
+    let g = &row[(x / 6) * 16..(x / 6) * 16 + 16];
+    let w = |i: usize| u32::from_le_bytes([g[i * 4], g[i * 4 + 1], g[i * 4 + 2], g[i * 4 + 3]]);
+    let (w0, w1, w2, w3) = (w(0), w(1), w(2), w(3));
+    let i = x % 6;
+    let y = match i {
+        0 => (w0 >> 10) & 0x3ff,
+        1 => w1 & 0x3ff,
+        2 => (w1 >> 20) & 0x3ff,
+        3 => (w2 >> 10) & 0x3ff,
+        4 => w3 & 0x3ff,
+        _ => (w3 >> 20) & 0x3ff,
+    };
+    let (cb, cr) = match i / 2 {
+        0 => (w0 & 0x3ff, (w0 >> 20) & 0x3ff),
+        1 => ((w1 >> 10) & 0x3ff, w2 & 0x3ff),
+        _ => ((w2 >> 20) & 0x3ff, (w3 >> 10) & 0x3ff),
+    };
+    (y as i32, cb as i32, cr as i32)
+}
+
+fn make_preview(data: &[u8], width: usize, height: usize, row_bytes: usize, coeffs: &RgbCoeffs) -> Preview {
+    let pw = width.min(PREVIEW_MAX_W);
+    let ph = ((height * pw + width / 2) / width).max(1);
+    let mut rgb = Vec::with_capacity(pw * ph * 3);
+    let to8 = |v: i32| (((v - BLACK_10) * 255 + 438) / (WHITE_10 - BLACK_10)).clamp(0, 255) as u8;
+    for oy in 0..ph {
+        let sy = ((oy * 2 + 1) * height / (ph * 2)).min(height - 1);
+        let row = &data[sy * row_bytes..sy * row_bytes + row_bytes];
+        for ox in 0..pw {
+            let sx = ((ox * 2 + 1) * width / (pw * 2)).min(width - 1);
+            let (y, cb, cr) = sample_v210(row, sx);
+            let (r, g, b) = coeffs.rgb(y, cb, cr);
+            rgb.extend_from_slice(&[to8(r), to8(g), to8(b)]);
+        }
+    }
+    Preview { width: pw, height: ph, rgb }
+}
+
+fn push_section(out: &mut Vec<u8>, tag: u32, a: u32, b: u32, payload: &[u8]) {
+    for v in [tag, a, b, payload.len() as u32] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out.extend_from_slice(payload);
+    while out.len() % 4 != 0 {
+        out.push(0);
+    }
+}
+
+fn u32s_to_bytes(v: &[u32]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(v.len() * 4);
+    for x in v {
+        out.extend_from_slice(&x.to_le_bytes());
+    }
+    out
+}
+
+impl Products {
+    /// Binary encoding sent to the UI.
+    ///
+    /// Header (u32 LE): magic "VAF1", seq, width, height, section count.
+    /// Each section: tag (a `mask` bit), a, b, byte length, payload (padded to 4 bytes).
+    /// - PREVIEW: a = width, b = height, RGB bytes
+    /// - WF_*: a = WF_COLS, b = WF_ROWS, u8 intensities
+    /// - VECTOR: a = b = VEC_SIZE, u32 counts
+    /// - HISTOGRAM: a = HIST_BINS, b = CHANNELS, u32 counts
+    /// - STATS: a = CHANNELS, per channel i32 present, min, max
+    pub fn encode(&self, want: u32) -> Vec<u8> {
+        let mut out = Vec::new();
+        for v in [FRAME_MAGIC, self.seq, self.width as u32, self.height as u32, 0] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        let mut count = 0u32;
+        if want & mask::PREVIEW != 0 {
+            if let Some(p) = &self.preview {
+                push_section(&mut out, mask::PREVIEW, p.width as u32, p.height as u32, &p.rgb);
+                count += 1;
+            }
+        }
+        for c in 0..CHANNELS {
+            if want & mask::WF[c] != 0 {
+                if let Some(img) = &self.waveforms[c] {
+                    push_section(&mut out, mask::WF[c], WF_COLS as u32, WF_ROWS as u32, img);
+                    count += 1;
+                }
+            }
+        }
+        if want & mask::VECTOR != 0 {
+            if let Some(v) = &self.vectorscope {
+                push_section(&mut out, mask::VECTOR, VEC_SIZE as u32, VEC_SIZE as u32, &u32s_to_bytes(v));
+                count += 1;
+            }
+        }
+        if want & mask::HISTOGRAM != 0 {
+            if let Some(h) = &self.histogram {
+                push_section(&mut out, mask::HISTOGRAM, HIST_BINS as u32, CHANNELS as u32, &u32s_to_bytes(h));
+                count += 1;
+            }
+        }
+        if want & mask::STATS != 0 {
+            let mut payload = Vec::with_capacity(CHANNELS * 12);
+            for r in &self.ranges {
+                let (present, min, max) = match r {
+                    Some(r) => (1i32, r.min, r.max),
+                    None => (0, 0, 0),
+                };
+                for v in [present, min, max] {
+                    payload.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+            push_section(&mut out, mask::STATS, CHANNELS as u32, 0, &payload);
+            count += 1;
+        }
+        out[16..20].copy_from_slice(&count.to_le_bytes());
+        out
+    }
+}
+
+/// An encoded frame with no sections, meaning "nothing new".
+pub fn encode_empty(seq: u32) -> Vec<u8> {
+    let mut out = Vec::with_capacity(20);
+    for v in [FRAME_MAGIC, seq, 0, 0, 0] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    out
+}
+
+/// Pack six pixels (Y per pixel, Cb/Cr per pixel pair) into one v210 group.
+pub fn pack_v210_group_yuv(y: [u16; 6], cb: [u16; 3], cr: [u16; 3]) -> [u8; 16] {
     let y: [u32; 6] = y.map(|v| v.min(1023) as u32);
+    let cb: [u32; 3] = cb.map(|v| v.min(1023) as u32);
+    let cr: [u32; 3] = cr.map(|v| v.min(1023) as u32);
     let words = [
-        c | (y[0] << 10) | (c << 20),
-        y[1] | (c << 10) | (y[2] << 20),
-        c | (y[3] << 10) | (c << 20),
-        y[4] | (c << 10) | (y[5] << 20),
+        cb[0] | (y[0] << 10) | (cr[0] << 20),
+        y[1] | (cb[1] << 10) | (y[2] << 20),
+        cr[1] | (y[3] << 10) | (cb[2] << 20),
+        y[4] | (cr[2] << 10) | (y[5] << 20),
     ];
     let mut out = [0u8; 16];
     for (i, w) in words.iter().enumerate() {
@@ -171,26 +805,52 @@ pub fn pack_v210_group(y: [u16; 6]) -> [u8; 16] {
     out
 }
 
+/// Pack six luma values with neutral chroma.
+pub fn pack_v210_group(y: [u16; 6]) -> [u8; 16] {
+    pack_v210_group_yuv(y, [512; 3], [512; 3])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn frame_from_luma(width: usize, height: usize, f: impl Fn(usize, usize) -> u16) -> (Vec<u8>, usize) {
+    /// Build a v210 frame from a per-pixel (Y, Cb, Cr) function (chroma taken from the even pixel).
+    pub fn frame_from_fn(width: usize, height: usize, f: impl Fn(usize, usize) -> (u16, u16, u16)) -> (Vec<u8>, usize) {
         let rb = v210_row_bytes(width);
         let mut data = vec![0u8; rb * height];
         for line in 0..height {
             for g in 0..width.div_ceil(6) {
                 let mut ys = [64u16; 6];
-                for (i, y) in ys.iter_mut().enumerate() {
+                let mut cbs = [512u16; 3];
+                let mut crs = [512u16; 3];
+                for i in 0..6 {
                     let x = g * 6 + i;
-                    if x < width { *y = f(x, line); }
+                    if x < width {
+                        let (y, cb, cr) = f(x, line);
+                        ys[i] = y;
+                        if i % 2 == 0 {
+                            cbs[i / 2] = cb;
+                            crs[i / 2] = cr;
+                        }
+                    }
                 }
                 let off = line * rb + g * 16;
-                data[off..off + 16].copy_from_slice(&pack_v210_group(ys));
+                data[off..off + 16].copy_from_slice(&pack_v210_group_yuv(ys, cbs, crs));
             }
         }
         (data, rb)
     }
+
+    const ALL: u32 = mask::PREVIEW
+        | mask::WF_Y
+        | mask::WF_CB
+        | mask::WF_CR
+        | mask::WF_R
+        | mask::WF_G
+        | mask::WF_B
+        | mask::VECTOR
+        | mask::HISTOGRAM
+        | mask::STATS;
 
     #[test]
     fn percent_mapping() {
@@ -209,49 +869,142 @@ mod tests {
 
     #[test]
     fn keeps_superwhite_and_superblack() {
-        // Left half super-black (code 20 = -5 %), right half super-white (code 1000 = 107 %).
         let (w, h) = (1920, 4);
-        let (data, rb) = frame_from_luma(w, h, |x, _| if x < w / 2 { 20 } else { 1000 });
-        let mut wf = Waveform::new();
-        let s = wf.accumulate_v210(&data, w, h, rb);
-        assert_eq!(s.min_code, 20);
-        assert_eq!(s.max_code, 1000);
-        assert_eq!(s.below_black, (w / 2 * h) as u64);
-        assert_eq!(s.above_white, (w / 2 * h) as u64);
-        assert_eq!(s.total, (w * h) as u64);
-        // Super-white lands in the right half of the scope, at row (1023-1000)/2.
-        let row_white = (1023 - 1000) / 2;
-        let row_black = (1023 - 20) / 2;
-        assert!(wf.count(row_white, WF_COLS - 1) > 0);
-        assert!(wf.count(row_black, 0) > 0);
-        assert_eq!(wf.count(row_white, 0), 0);
+        let (data, rb) = frame_from_fn(w, h, |x, _| (if x < w / 2 { 20 } else { 1000 }, 512, 512));
+        let mut a = FrameAnalyzer::new();
+        let (s, p) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, 1);
+        assert_eq!(s.luma.min_code, 20);
+        assert_eq!(s.luma.max_code, 1000);
+        assert_eq!(s.luma.below_black, (w / 2 * h) as u64);
+        assert_eq!(s.luma.above_white, (w / 2 * h) as u64);
+        let wf = p.waveforms[CH_Y].as_ref().unwrap();
+        assert!(wf[wf_row(1000) * WF_COLS + WF_COLS - 1] > 0);
+        assert!(wf[wf_row(20) * WF_COLS] > 0);
+        assert_eq!(wf[wf_row(1000) * WF_COLS], 0);
+        // Neutral grey: R = G = B = Y.
+        assert_eq!(s.ranges[CH_R], Some(ChannelRange { min: 20, max: 1000 }));
+        assert_eq!(s.ranges[CH_B], Some(ChannelRange { min: 20, max: 1000 }));
     }
 
     #[test]
     fn odd_width_partial_group() {
-        // 1280 is not a multiple of 6: the last group is partial.
         let (w, h) = (1280, 2);
-        let (data, rb) = frame_from_luma(w, h, |x, _| if x == w - 1 { 1019 } else { 502 });
-        let mut wf = Waveform::new();
-        let s = wf.accumulate_v210(&data, w, h, rb);
-        assert_eq!(s.total, (w * h) as u64);
-        assert_eq!(s.max_code, 1019);
-        assert_eq!(s.above_white, 2);
-        assert_eq!(s.below_black, 0);
+        let (data, rb) = frame_from_fn(w, h, |x, _| (if x == w - 1 { 1019 } else { 502 }, 512, 512));
+        let mut a = FrameAnalyzer::new();
+        let (s, _) = a.analyze(&data, w, h, rb, mask::STATS, Matrix::Rec709, 1);
+        assert_eq!(s.luma.total, (w * h) as u64);
+        assert_eq!(s.luma.max_code, 1019);
+        assert_eq!(s.luma.above_white, 2);
     }
 
     #[test]
-    fn render_header_and_size() {
-        let (w, h) = (720, 2);
-        let (data, rb) = frame_from_luma(w, h, |_, _| 502);
-        let mut wf = Waveform::new();
-        wf.accumulate_v210(&data, w, h, rb);
-        let img = wf.render(h, 7);
-        assert_eq!(img.len(), HEADER_LEN + WF_COLS * WF_ROWS);
-        assert_eq!(u32::from_le_bytes(img[0..4].try_into().unwrap()), WF_COLS as u32);
-        assert_eq!(u32::from_le_bytes(img[8..12].try_into().unwrap()), 7);
-        let row = (1023 - 502) / 2;
-        assert!(img[HEADER_LEN + row * WF_COLS] > 0);
-        assert_eq!(img[HEADER_LEN], 0);
+    fn rgb_round_trip_for_bars() {
+        for m in [Matrix::Rec601, Matrix::Rec709, Matrix::Rec2020] {
+            for (r, g, b) in [(0.75, 0.0, 0.0), (0.0, 0.75, 0.75), (1.0, 1.0, 0.0), (0.5, 0.5, 0.5)] {
+                let (y, cb, cr) = rgb_to_ycbcr_codes(r, g, b, m);
+                let (rr, gg, bb) = ycbcr_to_rgb_codes(y as i32, cb as i32, cr as i32, m);
+                for (got, want) in [(rr, r), (gg, g), (bb, b)] {
+                    let want = 64.0 + 876.0 * want;
+                    assert!((got as f64 - want).abs() <= 3.0, "{m:?} {r},{g},{b}: {got} vs {want}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rgb_out_of_gamut_is_measured() {
+        // Fully saturated red pushed to 110 %: R exceeds 105 %.
+        let (y, cb, cr) = rgb_to_ycbcr_codes(1.1, 0.0, 0.0, Matrix::Rec709);
+        let (w, h) = (12, 2);
+        let (data, rb) = frame_from_fn(w, h, |_, _| (y, cb, cr));
+        let mut a = FrameAnalyzer::new();
+        let (s, _) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, 1);
+        assert_eq!(s.rgb_outside_r103, Some((w * h) as u64));
+        assert!(s.ranges[CH_R].unwrap().max > R103_HI);
+    }
+
+    #[test]
+    fn vectorscope_and_histogram_bins() {
+        let (y, cb, cr) = rgb_to_ycbcr_codes(0.75, 0.0, 0.0, Matrix::Rec709);
+        let (w, h) = (6, 1);
+        let (data, rb) = frame_from_fn(w, h, |_, _| (y, cb, cr));
+        let mut a = FrameAnalyzer::new();
+        let (_, p) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, 1);
+        let v = p.vectorscope.unwrap();
+        assert_eq!(v[(cr as usize >> 2) * VEC_SIZE + (cb as usize >> 2)], 3); // one per pixel pair
+        assert_eq!(v.iter().sum::<u32>(), 3);
+        let hist = p.histogram.unwrap();
+        assert_eq!(hist[CH_Y * HIST_BINS + y as usize], 6);
+        assert_eq!(hist[CH_Y * HIST_BINS..(CH_Y + 1) * HIST_BINS].iter().sum::<u32>(), 6);
+        assert_eq!(hist[CH_R * HIST_BINS..(CH_R + 1) * HIST_BINS].iter().sum::<u32>(), 6);
+    }
+
+    #[test]
+    fn preview_size_and_colour() {
+        let (y, cb, cr) = rgb_to_ycbcr_codes(1.0, 0.0, 0.0, Matrix::Rec709);
+        let (w, h) = (1920, 1080);
+        let (data, rb) = frame_from_fn(w, h, |_, _| (y, cb, cr));
+        let mut a = FrameAnalyzer::new();
+        let (_, p) = a.analyze(&data, w, h, rb, mask::PREVIEW, Matrix::Rec709, 1);
+        let pv = p.preview.unwrap();
+        assert_eq!((pv.width, pv.height), (640, 360));
+        assert_eq!(pv.rgb.len(), 640 * 360 * 3);
+        assert!(pv.rgb[0] > 250 && pv.rgb[1] < 5 && pv.rgb[2] < 5);
+    }
+
+    #[test]
+    fn sample_matches_packing() {
+        let (w, h) = (12, 1);
+        let (data, rb) = frame_from_fn(w, h, |x, _| (100 + x as u16 * 10, 300 + x as u16, 700 - x as u16));
+        let row = &data[..rb];
+        for x in 0..w {
+            let (y, cb, cr) = sample_v210(row, x);
+            let even = x - x % 2;
+            assert_eq!(y, 100 + x as i32 * 10);
+            assert_eq!(cb, 300 + even as i32);
+            assert_eq!(cr, 700 - even as i32);
+        }
+    }
+
+    #[test]
+    fn parallel_matches_single_thread() {
+        let (w, h) = (1280, 720);
+        let (data, rb) = frame_from_fn(w, h, |x, y| {
+            ((4 + (x * 7 + y * 3) % 1016) as u16, (100 + (x + y) % 800) as u16, (900 - (x * 2 + y) % 800) as u16)
+        });
+        let mut one = FrameAnalyzer::with_threads(1);
+        let mut four = FrameAnalyzer::with_threads(4);
+        let (s1, p1) = one.analyze(&data, w, h, rb, ALL, Matrix::Rec709, 1);
+        let (s4, p4) = four.analyze(&data, w, h, rb, ALL, Matrix::Rec709, 1);
+        assert_eq!(s1.luma, s4.luma);
+        assert_eq!(s1.ranges, s4.ranges);
+        assert_eq!(s1.rgb_outside_r103, s4.rgb_outside_r103);
+        assert_eq!(p1.encode(ALL), p4.encode(ALL));
+    }
+
+    #[test]
+    fn encode_layout() {
+        let (w, h) = (64, 8);
+        let (data, rb) = frame_from_fn(w, h, |_, _| (502, 512, 512));
+        let mut a = FrameAnalyzer::new();
+        let (_, p) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, 9);
+        let bytes = p.encode(ALL);
+        let rd = |o: usize| u32::from_le_bytes(bytes[o..o + 4].try_into().unwrap());
+        assert_eq!(rd(0), FRAME_MAGIC);
+        assert_eq!(rd(4), 9);
+        assert_eq!((rd(8), rd(12)), (64, 8));
+        let n = rd(16);
+        assert_eq!(n, 10);
+        let mut off = 20;
+        let mut tags = 0;
+        for _ in 0..n {
+            let (tag, len) = (rd(off), rd(off + 12) as usize);
+            tags |= tag;
+            off += 16 + len.div_ceil(4) * 4;
+            assert_eq!(off % 4, 0);
+        }
+        assert_eq!(tags, ALL);
+        assert_eq!(off, bytes.len());
+        assert_eq!(encode_empty(3).len(), 20);
     }
 }

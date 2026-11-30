@@ -1,11 +1,12 @@
-//! Built-in v210 test signal, so the app can be tried without a capture card.
+//! Built-in v210 test signals, so the app can be tried without a capture card.
 //!
-//! Top half: a luma ramp from code 4 (-6.8 %) to code 1019 (109 %).
-//! Bottom half: fixed bars at -4 %, 0 %, 50 %, 100 %, 105 % and 109 %,
-//! plus a moving super-white bar so you can see the scope is live.
+//! All patterns are 1920x1080 at 25 fps, Rec. 709, generated directly as
+//! 10-bit YCbCr. Levels outside 0-100 % are real code values (down to code 4
+//! = -6.8 %, up to code 1019 = 109 %), exactly as a camera could send them.
 
-use crate::analysis::{pack_v210_group, percent_to_code, v210_row_bytes};
-use std::sync::atomic::{AtomicBool, Ordering};
+use crate::analysis::{pack_v210_group_yuv, rgb_to_ycbcr_codes, v210_row_bytes, Matrix};
+use std::ops::Range;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -14,39 +15,221 @@ pub const WIDTH: usize = 1920;
 pub const HEIGHT: usize = 1080;
 pub const FPS: f64 = 25.0;
 
-/// Render one test frame at time `t` (seconds) into `buf`. Returns row bytes.
-pub fn render_frame(t: f64, buf: &mut Vec<u8>) -> usize {
-    let rb = v210_row_bytes(WIDTH);
-    buf.clear();
-    buf.resize(rb * HEIGHT, 0);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pattern {
+    /// Full-range luma ramp plus bars at the limits and a moving super-white bar.
+    RampLimits = 0,
+    /// EBU 100/0/75/0 colour bars with a strip of limit levels underneath.
+    Bars = 1,
+    /// Luma steps from -7 % to 109 %.
+    Steps = 2,
+    /// PLUGE: -2 %, 0 %, +2 % and +4 % bars on black, plus white.
+    Pluge = 3,
+    /// Skin tone patches on mid grey.
+    Skin = 4,
+    /// White flash once per second for A/V sync checks (audio comes later).
+    AvSync = 5,
+}
 
-    let bars = [-4.0f32, 0.0, 50.0, 100.0, 105.0, 109.0].map(percent_to_code);
-    let moving_x = ((t * 0.25).fract() * WIDTH as f64) as usize;
+impl Pattern {
+    pub const ALL: [Pattern; 6] =
+        [Pattern::RampLimits, Pattern::Bars, Pattern::Steps, Pattern::Pluge, Pattern::Skin, Pattern::AvSync];
 
-    let luma = |x: usize, line: usize| -> u16 {
-        if line < HEIGHT / 2 {
-            (4 + x * (1019 - 4) / (WIDTH - 1)) as u16
-        } else if line > HEIGHT * 7 / 8 && x.abs_diff(moving_x) < 24 {
-            percent_to_code(104.0)
-        } else {
-            bars[(x * bars.len() / WIDTH).min(bars.len() - 1)]
-        }
-    };
-
-    for line in 0..HEIGHT {
-        for g in 0..WIDTH.div_ceil(6) {
-            let mut ys = [64u16; 6];
-            for (i, y) in ys.iter_mut().enumerate() {
-                let x = g * 6 + i;
-                if x < WIDTH {
-                    *y = luma(x, line);
-                }
-            }
-            let off = line * rb + g * 16;
-            buf[off..off + 16].copy_from_slice(&pack_v210_group(ys));
+    pub fn id(self) -> &'static str {
+        match self {
+            Pattern::RampLimits => "ramp",
+            Pattern::Bars => "bars",
+            Pattern::Steps => "steps",
+            Pattern::Pluge => "pluge",
+            Pattern::Skin => "skin",
+            Pattern::AvSync => "avsync",
         }
     }
-    rb
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Pattern::RampLimits => "Ramp + limits",
+            Pattern::Bars => "Colour bars (EBU 100/0/75/0)",
+            Pattern::Steps => "Steps (-7 % to 109 %)",
+            Pattern::Pluge => "PLUGE",
+            Pattern::Skin => "Skin tones",
+            Pattern::AvSync => "A/V sync flash",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|p| p.id() == id)
+    }
+
+    pub fn from_u8(v: u8) -> Self {
+        Self::ALL.into_iter().find(|p| *p as u8 == v).unwrap_or(Pattern::RampLimits)
+    }
+
+    /// Rows that change over time and are re-rendered every frame.
+    fn dynamic_rows(self) -> Range<usize> {
+        match self {
+            Pattern::RampLimits => HEIGHT * 7 / 8 + 1..HEIGHT,
+            Pattern::AvSync => 0..HEIGHT,
+            _ => 0..0,
+        }
+    }
+}
+
+type Ycc = (u16, u16, u16);
+
+fn rgb(r: f64, g: f64, b: f64) -> Ycc {
+    rgb_to_ycbcr_codes(r, g, b, Matrix::Rec709)
+}
+
+fn grey(pct: f64) -> Ycc {
+    let v = pct / 100.0;
+    rgb(v, v, v)
+}
+
+/// Pick one of `n` equal-width vertical segments.
+fn segment(x: usize, n: usize) -> usize {
+    (x * n / WIDTH).min(n - 1)
+}
+
+fn pixel(p: Pattern, x: usize, y: usize, t: f64) -> Ycc {
+    match p {
+        Pattern::RampLimits => {
+            if y < HEIGHT / 2 {
+                ((4 + x * (1019 - 4) / (WIDTH - 1)) as u16, 512, 512)
+            } else {
+                let moving_x = ((t * 0.25).fract() * WIDTH as f64) as usize;
+                if y > HEIGHT * 7 / 8 && x.abs_diff(moving_x) < 24 {
+                    grey(104.0)
+                } else {
+                    grey([-4.0, 0.0, 50.0, 100.0, 105.0, 109.0][segment(x, 6)])
+                }
+            }
+        }
+        Pattern::Bars => {
+            if y < HEIGHT * 2 / 3 {
+                // EBU 100/0/75/0: white at 100 %, colours at 75 %.
+                let l = 0.75;
+                [
+                    (1.0, 1.0, 1.0),
+                    (l, l, 0.0),
+                    (0.0, l, l),
+                    (0.0, l, 0.0),
+                    (l, 0.0, l),
+                    (l, 0.0, 0.0),
+                    (0.0, 0.0, l),
+                    (0.0, 0.0, 0.0),
+                ]
+                .map(|(r, g, b)| rgb(r, g, b))[segment(x, 8)]
+            } else if y < HEIGHT * 5 / 6 {
+                // 100 % saturated primaries and secondaries.
+                [(1.0, 1.0, 0.0), (0.0, 1.0, 1.0), (0.0, 1.0, 0.0), (1.0, 0.0, 1.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0)]
+                    .map(|(r, g, b)| rgb(r, g, b))[segment(x, 6)]
+            } else {
+                grey([-7.0, -2.0, 0.0, 50.0, 100.0, 103.0, 105.0, 109.0][segment(x, 8)])
+            }
+        }
+        Pattern::Steps => {
+            let levels = [-7.0, 0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 90.0, 100.0, 109.0];
+            grey(levels[segment(x, levels.len())])
+        }
+        Pattern::Pluge => {
+            let in_band = y > HEIGHT / 6 && y < HEIGHT * 5 / 6;
+            if !in_band {
+                return grey(0.0);
+            }
+            match segment(x, 12) {
+                3 => grey(-2.0),
+                5 => grey(2.0),
+                7 => grey(4.0),
+                10 => grey(100.0),
+                _ => grey(0.0),
+            }
+        }
+        Pattern::Skin => {
+            const PATCHES: [(f64, f64, f64); 6] = [
+                (0.87, 0.72, 0.63),
+                (0.80, 0.60, 0.50),
+                (0.70, 0.50, 0.38),
+                (0.60, 0.42, 0.32),
+                (0.45, 0.30, 0.22),
+                (0.33, 0.22, 0.16),
+            ];
+            let (cw, ch) = (WIDTH / 5, HEIGHT / 4);
+            let (col, row) = (x / cw, y / ch);
+            // 3 x 2 grid of patches centred in a 5 x 4 layout, with a grey surround.
+            let (lx, ly) = (x % cw, y % ch);
+            let inside = (1..=3).contains(&col) && (1..=2).contains(&row) && lx > cw / 8 && ly > ch / 8;
+            if inside {
+                let i = (row - 1) * 3 + (col - 1);
+                let (r, g, b) = PATCHES[i];
+                rgb(r, g, b)
+            } else {
+                grey(40.0)
+            }
+        }
+        Pattern::AvSync => {
+            let frame = (t * FPS).round() as u64;
+            let in_second = frame % FPS as u64;
+            if in_second < 2 {
+                grey(100.0)
+            } else if y > HEIGHT * 9 / 10 && x < (in_second as usize * WIDTH) / FPS as usize {
+                grey(50.0)
+            } else {
+                grey(0.0)
+            }
+        }
+    }
+}
+
+fn render_rows(p: Pattern, t: f64, buf: &mut [u8], rows: Range<usize>) {
+    let rb = v210_row_bytes(WIDTH);
+    for line in rows {
+        for g in 0..WIDTH.div_ceil(6) {
+            let mut ys = [64u16; 6];
+            let mut cbs = [512u16; 3];
+            let mut crs = [512u16; 3];
+            for pair in 0..3 {
+                let x = g * 6 + pair * 2;
+                if x >= WIDTH {
+                    break;
+                }
+                let a = pixel(p, x, line, t);
+                let b = if x + 1 < WIDTH { pixel(p, x + 1, line, t) } else { a };
+                ys[pair * 2] = a.0;
+                ys[pair * 2 + 1] = b.0;
+                cbs[pair] = ((a.1 as u32 + b.1 as u32) / 2) as u16;
+                crs[pair] = ((a.2 as u32 + b.2 as u32) / 2) as u16;
+            }
+            let off = line * rb + g * 16;
+            buf[off..off + 16].copy_from_slice(&pack_v210_group_yuv(ys, cbs, crs));
+        }
+    }
+}
+
+/// Renders frames, caching the static part of each pattern.
+#[derive(Default)]
+pub struct Generator {
+    cached: Option<Pattern>,
+    base: Vec<u8>,
+}
+
+impl Generator {
+    /// Render `pattern` at time `t` (seconds) into `buf`. Returns row bytes.
+    pub fn render(&mut self, pattern: Pattern, t: f64, buf: &mut Vec<u8>) -> usize {
+        let rb = v210_row_bytes(WIDTH);
+        if self.cached != Some(pattern) {
+            self.base = vec![0u8; rb * HEIGHT];
+            render_rows(pattern, 0.0, &mut self.base, 0..HEIGHT);
+            self.cached = Some(pattern);
+        }
+        buf.clear();
+        buf.extend_from_slice(&self.base);
+        let dynamic = pattern.dynamic_rows();
+        if !dynamic.is_empty() {
+            render_rows(pattern, t, buf, dynamic);
+        }
+        rb
+    }
 }
 
 /// A running test-signal generator thread.
@@ -56,8 +239,9 @@ pub struct TestSignal {
 }
 
 impl TestSignal {
-    /// Start generating frames; `on_frame(data, width, height, row_bytes)` is called per frame.
-    pub fn start(mut on_frame: impl FnMut(&[u8], usize, usize, usize) + Send + 'static) -> Self {
+    /// Start generating frames. `pattern` can be changed while running.
+    /// `on_frame(data, width, height, row_bytes)` is called per frame.
+    pub fn start(pattern: Arc<AtomicU8>, mut on_frame: impl FnMut(&[u8], usize, usize, usize) + Send + 'static) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let stop2 = stop.clone();
         let handle = std::thread::Builder::new()
@@ -67,8 +251,10 @@ impl TestSignal {
                 let period = Duration::from_secs_f64(1.0 / FPS);
                 let mut next = Instant::now();
                 let mut buf = Vec::new();
+                let mut generator = Generator::default();
                 while !stop2.load(Ordering::Relaxed) {
-                    let rb = render_frame(start.elapsed().as_secs_f64(), &mut buf);
+                    let p = Pattern::from_u8(pattern.load(Ordering::Relaxed));
+                    let rb = generator.render(p, start.elapsed().as_secs_f64(), &mut buf);
                     on_frame(&buf, WIDTH, HEIGHT, rb);
                     next += period;
                     let now = Instant::now();
@@ -96,17 +282,64 @@ impl Drop for TestSignal {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::analysis::Waveform;
+    use crate::analysis::{mask, FrameAnalyzer, CH_R};
+
+    fn analyse(p: Pattern, t: f64) -> crate::analysis::FrameStats {
+        let mut g = Generator::default();
+        let mut buf = Vec::new();
+        let rb = g.render(p, t, &mut buf);
+        let mut a = FrameAnalyzer::new();
+        a.analyze(&buf, WIDTH, HEIGHT, rb, mask::STATS | mask::HISTOGRAM, Matrix::Rec709, 1).0
+    }
 
     #[test]
-    fn test_frame_contains_out_of_range_values() {
-        let mut buf = Vec::new();
-        let rb = render_frame(0.0, &mut buf);
-        let mut wf = Waveform::new();
-        let s = wf.accumulate_v210(&buf, WIDTH, HEIGHT, rb);
-        assert_eq!(s.min_code, 4);
-        assert_eq!(s.max_code, 1019);
-        assert!(s.below_black > 0);
-        assert!(s.above_white > 0);
+    fn ids_round_trip() {
+        for p in Pattern::ALL {
+            assert_eq!(Pattern::from_id(p.id()), Some(p));
+            assert_eq!(Pattern::from_u8(p as u8), p);
+        }
+    }
+
+    #[test]
+    fn ramp_and_bars_reach_the_limits() {
+        for p in [Pattern::RampLimits, Pattern::Bars, Pattern::Steps] {
+            let s = analyse(p, 0.0);
+            assert_eq!(s.luma.min_code, 4, "{p:?}");
+            assert_eq!(s.luma.max_code, 1019, "{p:?}");
+            assert!(s.luma.below_black > 0 && s.luma.above_white > 0, "{p:?}");
+        }
+    }
+
+    #[test]
+    fn bars_contain_saturated_red() {
+        let s = analyse(Pattern::Bars, 0.0);
+        let r = s.ranges[CH_R].unwrap();
+        assert!(r.max >= 935, "max R {}", r.max);
+    }
+
+    #[test]
+    fn pluge_has_minus_two_percent() {
+        let s = analyse(Pattern::Pluge, 0.0);
+        assert_eq!(s.luma.min_code, crate::analysis::percent_to_code(-2.0));
+        assert!(s.luma.below_black > 0);
+    }
+
+    #[test]
+    fn avsync_flashes() {
+        let flash = analyse(Pattern::AvSync, 0.0);
+        let dark = analyse(Pattern::AvSync, 0.5);
+        assert_eq!(flash.luma.min_code, 940);
+        assert_eq!(dark.luma.min_code, 64);
+    }
+
+    #[test]
+    fn dynamic_rows_update_from_cache() {
+        let mut g = Generator::default();
+        let (mut a, mut b) = (Vec::new(), Vec::new());
+        g.render(Pattern::RampLimits, 0.0, &mut a);
+        g.render(Pattern::RampLimits, 2.0, &mut b);
+        assert_ne!(a, b);
+        let rb = v210_row_bytes(WIDTH);
+        assert_eq!(a[..rb * HEIGHT / 2], b[..rb * HEIGHT / 2]);
     }
 }
