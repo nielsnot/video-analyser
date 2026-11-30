@@ -1,6 +1,7 @@
 name: probe macOS runners
 on:
-  workflow_dispatch:
+  push:
+    branches: [fix-macos-ci]
 jobs:
   probe:
     strategy:
