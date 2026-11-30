@@ -75,6 +75,7 @@ export function rgbToXyzMatrix(prim) {
 export default {
   id: "cie",
   name: "CIE diagram",
+  help: "The colours of the picture on a CIE chromaticity diagram: the horseshoe is every visible colour, the triangles are what each standard can show, and the curve through the middle is the colour of light sources from 2000 K (warm) to 10000 K (cool). Very dark pixels are left out.",
   defaults: { diagram: "xy", g709: true, gp3: true, g2020: true, gap0: false, gap1: false, gprophoto: false, gadobe: false, planck: true, colorize: true, gain: 1 },
   options: [
     { key: "diagram", label: "Diagram", type: "select", choices: [["xy", "CIE 1931 xy"], ["uv", "CIE 1976 u'v'"]] },

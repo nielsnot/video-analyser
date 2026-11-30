@@ -17,6 +17,7 @@ const CHANNEL_SETS = {
 export default {
   id: "waveform",
   name: "Waveform",
+  help: "Signal level (vertical) against horizontal position in the picture. 0 % is black (code 64), 100 % is white (code 940); the tinted zones above and below are super-whites and super-blacks, drawn in the warning colour. Dashed lines: EBU R103 tolerance (−5 % / 105 %) and the absolute limits (−7 % / 109 %). Double-click to add a level marker, right-click it to remove it.",
   defaults: {
     channels: "luma",
     arrangement: "parade",

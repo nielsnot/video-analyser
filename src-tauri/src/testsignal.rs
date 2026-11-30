@@ -29,11 +29,13 @@ pub enum Pattern {
     Skin = 4,
     /// White flash once per second for A/V sync checks (audio comes later).
     AvSync = 5,
+    /// ColorChecker Classic (24 patches, published sRGB values) on dark grey.
+    Chart = 6,
 }
 
 impl Pattern {
-    pub const ALL: [Pattern; 6] =
-        [Pattern::RampLimits, Pattern::Bars, Pattern::Steps, Pattern::Pluge, Pattern::Skin, Pattern::AvSync];
+    pub const ALL: [Pattern; 7] =
+        [Pattern::RampLimits, Pattern::Bars, Pattern::Steps, Pattern::Pluge, Pattern::Skin, Pattern::AvSync, Pattern::Chart];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -43,6 +45,7 @@ impl Pattern {
             Pattern::Pluge => "pluge",
             Pattern::Skin => "skin",
             Pattern::AvSync => "avsync",
+            Pattern::Chart => "chart",
         }
     }
 
@@ -54,6 +57,7 @@ impl Pattern {
             Pattern::Pluge => "PLUGE",
             Pattern::Skin => "Skin tones",
             Pattern::AvSync => "A/V sync flash",
+            Pattern::Chart => "Colour chart (ColorChecker 24)",
         }
     }
 
@@ -167,6 +171,22 @@ fn pixel(p: Pattern, x: usize, y: usize, t: f64) -> Ycc {
                 grey(40.0)
             }
         }
+        Pattern::Chart => {
+            // Patch area from 20 % to 80 % of the width and 25 % to 75 % of the height.
+            let (x0, x1, y0, y1) = (WIDTH / 5, WIDTH * 4 / 5, HEIGHT / 4, HEIGHT * 3 / 4);
+            if x < x0 || x >= x1 || y < y0 || y >= y1 {
+                return grey(20.0);
+            }
+            let (cw, ch) = ((x1 - x0) as f64 / 6.0, (y1 - y0) as f64 / 4.0);
+            let (fx, fy) = ((x - x0) as f64 / cw, (y - y0) as f64 / ch);
+            let (col, row) = (fx as usize, fy as usize);
+            // Dark gaps between the patches.
+            if fx.fract() < 0.08 || fx.fract() > 0.92 || fy.fract() < 0.08 || fy.fract() > 0.92 {
+                return grey(8.0);
+            }
+            let [r, g, b] = CHECKER[row.min(3) * 6 + col.min(5)];
+            rgb(r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)
+        }
         Pattern::AvSync => {
             let frame = (t * FPS).round() as u64;
             let in_second = frame % FPS as u64;
@@ -180,6 +200,14 @@ fn pixel(p: Pattern, x: usize, y: usize, t: f64) -> Ycc {
         }
     }
 }
+
+/// ColorChecker Classic, published sRGB values (row by row).
+const CHECKER: [[u8; 3]; 24] = [
+    [115, 82, 68], [194, 150, 130], [98, 122, 157], [87, 108, 67], [133, 128, 177], [103, 189, 170],
+    [214, 126, 44], [80, 91, 166], [193, 90, 99], [94, 60, 108], [157, 188, 64], [224, 163, 46],
+    [56, 61, 150], [70, 148, 73], [175, 54, 60], [231, 199, 31], [187, 86, 149], [8, 133, 161],
+    [243, 243, 242], [200, 200, 200], [160, 160, 160], [122, 122, 121], [85, 85, 85], [52, 52, 52],
+];
 
 fn render_rows(p: Pattern, t: f64, buf: &mut [u8], rows: Range<usize>) {
     let rb = v210_row_bytes(WIDTH);

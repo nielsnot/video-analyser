@@ -13,10 +13,16 @@ import skintone from "./skintone.js";
 import colorbalance from "./colorbalance.js";
 import quadbalance from "./quadbalance.js";
 import colorinspector from "./colorinspector.js";
+import faces from "./faces.js";
+import colorchart from "./colorchart.js";
+import view3d from "./view3d.js";
+import terrain from "./terrain.js";
+import info from "./info.js";
 
 export const SCOPES = [
   preview, waveform, vectorscope, histogram,
   cie, diamond, satlum, channelplot, lineplot,
   skintone, colorbalance, quadbalance, colorinspector,
+  faces, colorchart, view3d, terrain, info,
 ];
 export const SCOPE_BY_ID = Object.fromEntries(SCOPES.map((s) => [s.id, s]));

@@ -5,6 +5,8 @@ import { Layout } from "./layout.js";
 import { SCOPES } from "./scopes/index.js";
 import { Selection, bindSelectionControls } from "./selection.js";
 import { Tools } from "./tools.js";
+import { Exporter } from "./exporter.js";
+import { SettingsUI, renderSignalPath } from "./settings.js";
 
 const { invoke } = window.__TAURI__.core;
 
@@ -41,7 +43,25 @@ const layout = new Layout(el("workspace"), {
 });
 app.layout = layout;
 bindSelectionControls(app.selection, el);
+app.exporter = new Exporter(app);
 const tools = new Tools(app, el);
+
+// Keyboard shortcuts: each action is the same as clicking its control.
+const click = (id) => () => el(id).click();
+new SettingsUI(app, el, {
+  toggleCapture: click("toggle"),
+  snapshot: click("snapshot"),
+  record: click("record"),
+  editLayout: click("edit"),
+  rectTool: click("tool-rect"),
+  ellipseTool: click("tool-ellipse"),
+  clearRegions: click("clear-regions"),
+  toggleQualifier: () => app.selection.setQualifier({ enabled: !app.selection.qualifier.enabled }),
+  library: click("library-toggle"),
+  saveLayout: () => app.exporter.saveLayout(layout),
+  help: click("help-toggle"),
+});
+el("help-toggle").addEventListener("click", () => renderSignalPath(el("signal-path"), app));
 
 // ---------- toolbar ----------
 
@@ -152,11 +172,17 @@ async function fetchFrame() {
   }
 }
 
-function loop() {
+let lastAnimated = 0;
+
+function loop(t) {
   fetchFrame();
   if (app.dirty) {
     app.dirty = false;
     layout.drawAll(app.running ? app.frame : null, false, app);
+  } else if (t - lastAnimated > 33) {
+    // Clocks and rotating 3D views keep moving between frames.
+    lastAnimated = t;
+    layout.drawAnimated(app.running ? app.frame : null, app);
   }
   requestAnimationFrame(loop);
 }

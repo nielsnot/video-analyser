@@ -9,6 +9,7 @@ import { fullSaturation } from "./vectorscope.js";
 export default {
   id: "quadbalance",
   name: "Quad balance",
+  help: "The picture split into a grid. Each cell shows its average colour, how much brighter or darker it is than the whole picture, and the colour cast compared with the whole picture (arrow). Good for uneven lighting and vignetting.",
   defaults: { grid: 2, lumaTolerance: 5, castTolerance: 3 },
   options: [
     { key: "grid", label: "Grid", type: "select", choices: [[2, "2 × 2"], [3, "3 × 3"], [4, "4 × 4"]] },

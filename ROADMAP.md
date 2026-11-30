@@ -54,19 +54,19 @@ Each phase is released and tested before the next one starts.
 - [x] Apply a 3D LUT (`.cube`) to the picture and/or the measured data
 - [x] Recording of the input to H.264 (8-bit) / H.265 (10-bit) with FFmpeg (video only until phase 4)
 
-## Phase 6: Advanced analysis
+## Phase 6: Advanced analysis (v0.6.0) ✅
 
-- [ ] 3D views: colour cube, HectorScope, 3D waveform, picture relief, histogram over time
-- [ ] Face detection with face levels and skin analysis
-- [ ] Colour chart analysis (ColorChecker 24, 140 patches, custom) with Delta E
-- [ ] Info and timecode display
+- [x] 3D views: RGB cube, HectorScope (Y'CbCr), HSV and Lab; 3D waveform, picture relief, histogram over time
+- [x] Face levels and skin analysis, based on the largest skin-coloured area or a drawn region (no face recognition model)
+- [x] Colour chart analysis (ColorChecker 24, or a custom grid against the reference snapshot) with Delta E 2000, exposure and white balance
+- [x] Info and timecode display (time of day; embedded SDI timecode is not read yet)
 
-## Phase 7: Finishing
+## Phase 7: Finishing (v0.6.0) ✅
 
-- [ ] Settings screen (colour-blind-friendly status colours, graticule colour, update rate per scope)
-- [ ] PNG export of a scope or the whole layout, copy to clipboard
-- [ ] Configurable keyboard shortcuts
-- [ ] Help button per scope and a signal-path panel
+- [x] Settings screen (colour-blind-friendly status colours, graticule colour and brightness, larger buttons; update rate per scope)
+- [x] PNG export of a scope or the whole layout, copy to clipboard
+- [x] Configurable keyboard shortcuts
+- [x] Help button per scope and a signal-path panel
 
 ## Not planned for now
 
