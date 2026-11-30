@@ -35,11 +35,21 @@ pub enum Pattern {
     AvSync = 5,
     /// ColorChecker Classic (24 patches, published sRGB values) on dark grey.
     Chart = 6,
+    /// SMPTE RP 219 HD colour bars: 75 % bars, a ramp and a PLUGE row.
+    SmpteBars = 7,
 }
 
 impl Pattern {
-    pub const ALL: [Pattern; 7] =
-        [Pattern::RampLimits, Pattern::Bars, Pattern::Steps, Pattern::Pluge, Pattern::Skin, Pattern::AvSync, Pattern::Chart];
+    pub const ALL: [Pattern; 8] = [
+        Pattern::RampLimits,
+        Pattern::Bars,
+        Pattern::SmpteBars,
+        Pattern::Steps,
+        Pattern::Pluge,
+        Pattern::Skin,
+        Pattern::AvSync,
+        Pattern::Chart,
+    ];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -50,6 +60,7 @@ impl Pattern {
             Pattern::Skin => "skin",
             Pattern::AvSync => "avsync",
             Pattern::Chart => "chart",
+            Pattern::SmpteBars => "smpte",
         }
     }
 
@@ -62,6 +73,7 @@ impl Pattern {
             Pattern::Skin => "Skin tones",
             Pattern::AvSync => "A/V sync flash",
             Pattern::Chart => "Colour chart (ColorChecker 24)",
+            Pattern::SmpteBars => "SMPTE colour bars (RP 219)",
         }
     }
 
@@ -99,8 +111,66 @@ fn segment(x: usize, n: usize) -> usize {
     (x * n / WIDTH).min(n - 1)
 }
 
+/// SMPTE RP 219 HD colour bars (16:9), with the 75 % white option in row 2.
+///
+/// Side panels are 1/8 of the width (`d`); the seven bars share the rest
+/// (`c` each). Rows: 7/12 bars on 40 % grey, 1/12 cyan / 75 % white / blue,
+/// 1/12 yellow / luma ramp / red, 3/12 the PLUGE row: 15 % grey, black,
+/// 100 % white, black, then -2 %, 0 %, +2 %, 0 % and +4 % in steps of c/3.
+fn smpte_bars(x: usize, y: usize) -> Ycc {
+    let d = WIDTH / 8;
+    let c = (WIDTH - 2 * d) as f64 / 7.0;
+    let side = if x < d { -1 } else if x >= WIDTH - d { 1 } else { 0 };
+    // Position in bar widths across the middle part, 0..7.
+    let u = (x as f64 - d as f64) / c;
+    let l = 0.75;
+    if y < HEIGHT * 7 / 12 {
+        if side != 0 {
+            return grey(40.0);
+        }
+        let bars = [(l, l, l), (l, l, 0.0), (0.0, l, l), (0.0, l, 0.0), (l, 0.0, l), (l, 0.0, 0.0), (0.0, 0.0, l)];
+        let (r, g, b) = bars[(u as usize).min(6)];
+        rgb(r, g, b)
+    } else if y < HEIGHT * 8 / 12 {
+        match side {
+            -1 => rgb(0.0, 1.0, 1.0),
+            1 => rgb(0.0, 0.0, 1.0),
+            _ => grey(75.0),
+        }
+    } else if y < HEIGHT * 9 / 12 {
+        match side {
+            -1 => rgb(1.0, 1.0, 0.0),
+            1 => rgb(1.0, 0.0, 0.0),
+            _ => {
+                // Luma ramp from 0 % to 100 % across the seven bars.
+                let first = d as f64;
+                let last = (WIDTH - d - 1) as f64;
+                grey(100.0 * (x as f64 - first) / (last - first))
+            }
+        }
+    } else {
+        if side != 0 {
+            return grey(15.0);
+        }
+        const STEPS: [(f64, f64); 9] = [
+            (1.5, 0.0),
+            (3.5, 100.0),
+            (3.5 + 5.0 / 6.0, 0.0),
+            (4.0 + 2.0 / 3.0, -2.0),
+            (5.0, 0.0),
+            (5.0 + 1.0 / 3.0, 2.0),
+            (5.0 + 2.0 / 3.0, 0.0),
+            (6.0, 4.0),
+            (7.0, 0.0),
+        ];
+        let level = STEPS.iter().find(|(end, _)| u < *end).map(|s| s.1).unwrap_or(0.0);
+        grey(level)
+    }
+}
+
 fn pixel(p: Pattern, x: usize, y: usize, t: f64) -> Ycc {
     match p {
+        Pattern::SmpteBars => smpte_bars(x, y),
         Pattern::RampLimits => {
             if y < HEIGHT / 2 {
                 ((4 + x * (1019 - 4) / (WIDTH - 1)) as u16, 512, 512)
@@ -269,8 +339,11 @@ pub fn render_audio(pattern: Pattern, frame: u64, out: &mut Vec<i32>) {
                 v = [tone(1000.0, -18.0, n); AUDIO_CHANNELS];
             }
         } else {
-            let ident = n % (3 * 48_000) < 12_000;
-            let lineup = tone(1000.0, -18.0, n);
+            // EBU line-up: -18 dBFS with the left channel interrupted every 3 s.
+            // SMPTE (RP 155): -20 dBFS, continuous.
+            let smpte = pattern == Pattern::SmpteBars;
+            let ident = !smpte && n % (3 * 48_000) < 12_000;
+            let lineup = tone(1000.0, if smpte { -20.0 } else { -18.0 }, n);
             v[0] = if ident { 0.0 } else { lineup };
             v[1] = lineup;
             v[2] = tone(500.0, -24.0, n);
@@ -402,6 +475,43 @@ mod tests {
         let s = analyse(Pattern::Bars, 0.0);
         let r = s.ranges[CH_R].unwrap();
         assert!(r.max >= 935, "max R {}", r.max);
+    }
+
+    #[test]
+    fn smpte_bars_follow_rp219() {
+        use crate::analysis::percent_to_code;
+        let d = WIDTH / 8;
+        // Top row: 40 % grey sides, 75 % yellow as the second bar.
+        assert_eq!(smpte_bars(10, 10), grey(40.0));
+        assert_eq!(smpte_bars(d + 206 + 100, 10), rgb(0.75, 0.75, 0.0));
+        // RP 219 lists 75 % yellow as Y 674, Cb 176, Cr 543 (10-bit).
+        let (y, cb, cr) = rgb(0.75, 0.75, 0.0);
+        assert!(y.abs_diff(674) <= 1 && cb.abs_diff(176) <= 1 && cr.abs_diff(543) <= 1, "{y} {cb} {cr}");
+        // Row 2: 100 % cyan on the left, 75 % white in the middle, 100 % blue on the right.
+        let r2 = HEIGHT * 7 / 12 + 5;
+        assert_eq!(smpte_bars(10, r2), rgb(0.0, 1.0, 1.0));
+        assert_eq!(smpte_bars(WIDTH / 2, r2), grey(75.0));
+        assert_eq!(smpte_bars(WIDTH - 10, r2), rgb(0.0, 0.0, 1.0));
+        // Row 3: the ramp runs from black to white.
+        let r3 = HEIGHT * 8 / 12 + 5;
+        assert_eq!(smpte_bars(d, r3).0 as usize, percent_to_code(0.0) as usize);
+        assert_eq!(smpte_bars(WIDTH - d - 1, r3).0 as usize, percent_to_code(100.0) as usize);
+        // Row 4: 15 % sides, white at 2.5 c, and the -2 / +2 / +4 % PLUGE bars.
+        let r4 = HEIGHT - 10;
+        let c = (WIDTH - 2 * d) as f64 / 7.0;
+        let at = |u: f64| smpte_bars(d + (u * c) as usize, r4).0 as usize;
+        assert_eq!(smpte_bars(10, r4), grey(15.0));
+        assert_eq!(at(2.5), percent_to_code(100.0) as usize);
+        assert_eq!(at(4.5), percent_to_code(-2.0) as usize);
+        assert_eq!(at(5.17), percent_to_code(2.0) as usize);
+        assert_eq!(at(5.5), percent_to_code(0.0) as usize);
+        assert_eq!(at(5.8), percent_to_code(4.0) as usize);
+        assert_eq!(at(6.5), percent_to_code(0.0) as usize);
+        // SMPTE line-up tone at -20 dBFS.
+        let mut a = Vec::new();
+        render_audio(Pattern::SmpteBars, 3, &mut a);
+        let peak = a.chunks_exact(AUDIO_CHANNELS).map(|f| f[0].unsigned_abs()).max().unwrap() as f64 / 2_147_483_648.0;
+        assert!((20.0 * peak.log10() + 20.0).abs() < 0.05);
     }
 
     #[test]
