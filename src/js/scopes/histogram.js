@@ -1,7 +1,7 @@
 // Histogram: RGB, luma, YCbCr, hue or saturation; horizontal or vertical.
 
 import { CH, MASK, CHANNEL_NAMES, histChannel } from "../frame.js";
-import { BLACK, WHITE, COLORS, SCALES, MAJOR_LEVELS, pctToCode, fitCanvas, font, drawMessage, matrixIdFromName } from "./common.js";
+import { BLACK, WHITE, COLORS, SCALES, MAJOR_LEVELS, pctToCode, fitCanvas, font, drawMessage, idleText, matrixIdFromName } from "./common.js";
 import { fullSaturation } from "./vectorscope.js";
 
 const CHANNEL_SETS = {
@@ -59,7 +59,7 @@ export default {
       for (const ser of series) drawSeries(ctx, r, vertical, ser, s.log, axis);
     }
     axis.labels(ctx, r, vertical, dpr);
-    if (!series) drawMessage(ctx, w, h, dpr, frame ? "Waiting for data…" : "No signal");
+    if (!series) drawMessage(ctx, w, h, dpr, idleText(frame));
   },
 };
 

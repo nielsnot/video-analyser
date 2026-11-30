@@ -9,30 +9,31 @@ export const pctToCode = (p) => BLACK + (p / 100) * (WHITE - BLACK);
 export const codeToPct = (c) => ((c - BLACK) / (WHITE - BLACK)) * 100;
 
 export const COLORS = {
-  // Trace colours per channel (Y, Cb, Cr, R, G, B).
+  // Trace colours per channel (Y, Cb, Cr, R, G, B). Luma is neutral: in this
+  // app colour always means a colour channel or an alarm.
   channel: [
-    [150, 255, 175],
-    [90, 160, 255],
-    [255, 105, 150],
-    [255, 80, 80],
-    [80, 245, 110],
-    [90, 140, 255],
+    [232, 232, 226],
+    [100, 150, 255],
+    [255, 95, 135],
+    [255, 82, 72],
+    [70, 232, 110],
+    [82, 140, 255],
   ],
-  warnTrace: [255, 150, 60],
-  zone: "rgba(255, 90, 80, 0.08)",
+  warnTrace: [245, 165, 36],
+  zone: "rgba(245, 165, 36, 0.07)",
   grid: "rgba(255,255,255,0.07)",
-  gridMajor: "rgba(255,255,255,0.18)",
-  gridLimit: "rgba(255,255,255,0.45)",
-  limit: "rgba(255, 107, 94, 0.6)",
-  r103: "rgba(255, 190, 80, 0.55)",
-  label: "#8a949d",
-  warn: "#ff6b5e",
+  gridMajor: "rgba(255,255,255,0.17)",
+  gridLimit: "rgba(255,255,255,0.42)",
+  limit: "rgba(245, 165, 36, 0.75)",
+  r103: "rgba(255, 255, 255, 0.32)",
+  label: "#8f8f8f",
+  warn: "#f5a524",
 };
 
 /** Level scales for waveform and histogram labels. */
 export const SCALES = {
-  pct: { name: "%", fmt: (p) => `${p}%` },
-  mv: { name: "mV", fmt: (p) => `${Math.round(p * 7)}` },
+  pct: { name: "%", fmt: (p) => `${signed(p)}%` },
+  mv: { name: "mV", fmt: (p) => signed(Math.round(p * 7)) },
   b8: { name: "8-bit", fmt: (p) => `${Math.round(pctToCode(p) / 4)}` },
   b10: { name: "10-bit", fmt: (p) => `${Math.round(pctToCode(p))}` },
 };
@@ -55,7 +56,7 @@ export function fitCanvas(canvas) {
 }
 
 export function font(dpr, size = 11) {
-  return `${size * dpr}px ui-monospace, "SF Mono", Consolas, monospace`;
+  return `${size * dpr}px "Bahnschrift", "Avenir Next", "Segoe UI", system-ui, sans-serif`;
 }
 
 /** Map a 10-bit code to a y position inside `rect` (code 1023 at the top). */
@@ -92,13 +93,22 @@ export function vline(ctx, x, y0, y1, style, dash = null, width = 1) {
 /** Centered message, e.g. "No signal". */
 export function drawMessage(ctx, w, h, dpr, text) {
   ctx.save();
-  ctx.fillStyle = "#5d666e";
   ctx.font = font(dpr, 12);
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
+  const tw = ctx.measureText(text).width;
+  ctx.fillStyle = "rgba(0, 0, 0, 0.85)";
+  ctx.fillRect(w / 2 - tw / 2 - 10 * dpr, h / 2 - 11 * dpr, tw + 20 * dpr, 22 * dpr);
+  ctx.fillStyle = "#8f8f8f";
   ctx.fillText(text, w / 2, h / 2);
   ctx.restore();
 }
+
+/** Message for a panel without data: not started yet, or waiting for the first frame. */
+export const idleText = (frame) => (frame ? "Waiting for the first frame" : "Press Start to measure");
+
+/** Number with a real minus sign. */
+export const signed = (v) => (v < 0 ? `\u2212${Math.abs(v)}` : `${v}`);
 
 /** Luma coefficients (Kr, Kb) per matrix id. */
 export const MATRICES = {

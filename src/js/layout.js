@@ -133,8 +133,8 @@ export class Layout {
         <span class="panel-title"></span>
         <select class="panel-type edit-only" title="Scope type"></select>
         <span class="spacer"></span>
-        <button class="icon panel-gear" title="Settings">⚙</button>
-        <button class="icon panel-close edit-only" title="Remove">✕</button>
+        <button class="icon panel-gear" title="Scope settings" aria-label="Scope settings">⚙</button>
+        <button class="icon panel-close edit-only" title="Remove scope" aria-label="Remove scope">✕</button>
       </div>
       <div class="panel-body">
         <canvas></canvas>

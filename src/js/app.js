@@ -83,7 +83,8 @@ async function toggle() {
   }
   if (!app.running) app.frame = null;
   toggleBtn.disabled = false;
-  toggleBtn.textContent = app.running ? "Stop" : "Start";
+  el("toggle-label").textContent = app.running ? "Stop" : "Start";
+  toggleBtn.title = app.running ? "Live: click to stop and release the device" : "Start measuring the selected source";
   toggleBtn.classList.toggle("running", app.running);
   sourceSel.disabled = app.running;
   app.dirty = true;
@@ -96,8 +97,7 @@ toggleBtn.addEventListener("click", toggle);
 el("refresh").addEventListener("click", loadSources);
 editBtn.addEventListener("click", () => {
   layout.setEditing(!layout.editing);
-  editBtn.textContent = layout.editing ? "✓ Done" : "✎ Edit layout";
-  editBtn.classList.toggle("active", layout.editing);
+  editBtn.textContent = layout.editing ? "Done" : "Edit layout";
 });
 for (const s of SCOPES) addSel.append(new Option(s.name, s.id));
 addSel.addEventListener("change", () => {
@@ -140,12 +140,37 @@ function loop() {
 
 // ---------- status panel ----------
 
-const fmtPct = (p) => (p == null ? "–" : `${p.toFixed(1)}%`);
+const fmtPct = (p) => (p == null ? "–" : `${p < 0 ? "\u2212" : ""}${Math.abs(p).toFixed(1)}%`);
 const fmtShare = (p) => (p == null ? "–" : p === 0 ? "0" : p < 0.01 ? "< 0.01%" : `${p.toFixed(2)}%`);
-const fmtRange = (r) => (r ? `${fmtPct(r.minPct)} … ${fmtPct(r.maxPct)}` : "–");
 
 function setWarn(id, on) {
   el(id).classList.toggle("warn", !!on);
+}
+
+// Range bars run from -7 % to 109 % (116 % in total).
+const barPos = (p) => `${((Math.max(-7, Math.min(109, p)) + 7) / 116) * 100}%`;
+
+/** Update a range row: text plus the measured span on the -7..109 % bar. */
+function setRange(id, minPct, maxPct, lo = 0, hi = 100) {
+  const row = el(id);
+  const value = row.querySelector(".range-value");
+  const span = row.querySelector(".span");
+  const overLo = row.querySelector(".over.lo");
+  const overHi = row.querySelector(".over.hi");
+  if (minPct == null || maxPct == null) {
+    value.textContent = "–";
+    value.classList.remove("warn");
+    for (const e of [span, overLo, overHi]) e.style.width = "0";
+    return;
+  }
+  value.textContent = `${fmtPct(minPct)} to ${fmtPct(maxPct)}`;
+  value.classList.toggle("warn", minPct < lo || maxPct > hi);
+  span.style.left = barPos(minPct);
+  span.style.width = `calc(${barPos(maxPct)} - ${barPos(minPct)} + 2px)`;
+  overLo.style.left = barPos(minPct);
+  overLo.style.width = minPct < lo ? `calc(${barPos(Math.min(maxPct, lo))} - ${barPos(minPct)})` : "0";
+  overHi.style.left = barPos(Math.max(minPct, hi));
+  overHi.style.width = maxPct > hi ? `calc(${barPos(maxPct)} - ${barPos(Math.max(minPct, hi))} + 2px)` : "0";
 }
 
 async function pollStatus() {
@@ -153,30 +178,29 @@ async function pollStatus() {
     const s = await invoke("get_status");
     app.status = s;
     el("st-source").textContent = s.source || "–";
-    el("st-mode").textContent = s.noSignal ? "no signal" : s.mode ? `${s.mode}${s.fps ? ` · ${s.fps.toFixed(2)} fps` : ""}` : "–";
+    el("st-mode").textContent = s.noSignal ? "No signal" : s.mode || "–";
+    el("st-fps").textContent = s.fps && !s.noSignal ? `${s.fps.toFixed(2)} fps` : "–";
+    setWarn("st-mode", s.noSignal);
     el("st-res").textContent = s.width ? `${s.width}×${s.height}` : "–";
     el("st-depth").textContent = s.sourceBitDepth ? `${s.sourceBitDepth}-bit ${s.sourceIsRgb ? "RGB" : "YUV"}` : "–";
     el("st-matrix").textContent = s.matrix || "–";
-    el("st-frames").textContent = s.framesReceived ? `${s.framesAnalyzed} / ${s.framesReceived}` : "–";
-    el("st-min").textContent = s.minPct == null ? "–" : `${fmtPct(s.minPct)} (${s.minCode})`;
-    el("st-max").textContent = s.maxPct == null ? "–" : `${fmtPct(s.maxPct)} (${s.maxCode})`;
+    el("st-frames").textContent = s.framesReceived ? `${s.framesAnalyzed} of ${s.framesReceived}` : "–";
+    setRange("range-y", s.minPct, s.maxPct);
     el("st-above").textContent = fmtShare(s.aboveWhitePct);
     el("st-below").textContent = fmtShare(s.belowBlackPct);
-    setWarn("st-min", s.minPct != null && s.minPct < 0);
-    setWarn("st-max", s.maxPct != null && s.maxPct > 100);
     setWarn("st-above", s.aboveWhitePct > 0);
     setWarn("st-below", s.belowBlackPct > 0);
 
     const ranges = s.ranges || {};
+    // RGB components are judged against the EBU R103 tolerance (-5 % .. 105 %).
     for (const c of ["r", "g", "b"]) {
       const r = ranges[c];
-      el(`st-${c}`).textContent = fmtRange(r);
-      setWarn(`st-${c}`, r && (r.minPct < -5 || r.maxPct > 105));
+      setRange(`range-${c}`, r ? r.minPct : null, r ? r.maxPct : null, -5, 105);
     }
     // Chroma is centred on code 512, so show code values rather than percent.
     for (const c of ["cb", "cr"]) {
       const r = ranges[c];
-      el(`st-${c}`).textContent = r ? `${r.min} … ${r.max}` : "–";
+      el(`st-${c}`).textContent = r ? `${r.min} to ${r.max}` : "–";
     }
     el("st-r103").textContent = fmtShare(s.rgbOutsideR103Pct);
     setWarn("st-r103", s.rgbOutsideR103Pct > 0);
@@ -192,7 +216,9 @@ async function pollStatus() {
 (async () => {
   try {
     const info = await invoke("build_info");
-    el("build").textContent = `v${info.version} · DeckLink support: ${info.decklink ? "yes" : "no (test signal only)"}`;
+    el("build").textContent = info.decklink
+      ? `Version ${info.version}, with DeckLink support`
+      : `Version ${info.version}, test patterns only (built without the DeckLink SDK)`;
   } catch (e) {
     // ignore
   }

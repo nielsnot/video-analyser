@@ -1,7 +1,7 @@
 // Picture preview of the incoming signal.
 
 import { MASK } from "../frame.js";
-import { fitCanvas, font, drawMessage, COLORS, Offscreen } from "./common.js";
+import { fitCanvas, font, drawMessage, idleText, COLORS, Offscreen } from "./common.js";
 
 export default {
   id: "preview",
@@ -26,7 +26,7 @@ export default {
     ctx.fillRect(0, 0, w, h);
     const p = frame && frame.preview;
     if (!p) {
-      drawMessage(ctx, w, h, dpr, frame ? "Waiting for data…" : "No signal");
+      drawMessage(ctx, w, h, dpr, idleText(frame));
       return;
     }
     if (!state.off || state.off.image.width !== p.width || state.off.image.height !== p.height) {

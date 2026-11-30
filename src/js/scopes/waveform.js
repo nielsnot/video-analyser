@@ -3,7 +3,7 @@
 import { CH, MASK, WF_MASK, CHANNEL_NAMES, histChannel } from "../frame.js";
 import {
   BLACK, WHITE, MIN_CODE, MAX_CODE, COLORS, SCALES, GRID_LEVELS, MAJOR_LEVELS,
-  pctToCode, codeY, fitCanvas, font, hline, drawMessage, Offscreen,
+  pctToCode, codeY, fitCanvas, font, hline, drawMessage, idleText, Offscreen,
 } from "./common.js";
 
 const CHANNEL_SETS = {
@@ -142,7 +142,7 @@ export default {
 
     if (edge && frame) drawEdgeHistogram(ctx, frame, { x: plot.x + plot.w + 4 * dpr, y: plot.y, w: edge - 6 * dpr, h: plot.h });
 
-    if (!frame || !any) drawMessage(ctx, w, h, dpr, frame ? "Waiting for data…" : "No signal");
+    if (!frame || !any) drawMessage(ctx, w, h, dpr, idleText(frame));
   },
 };
 
@@ -214,7 +214,7 @@ function drawGraticule(ctx, r, s, dpr, labels) {
     hline(ctx, r.x, r.x + r.w, codeY(r, code), COLORS.limit, [3 * dpr, 3 * dpr]);
   }
   if (labels && r.h > 160 * dpr) {
-    ctx.fillStyle = "#c46a62";
+    ctx.fillStyle = COLORS.warn;
     ctx.fillText(scale.fmt(109), r.x - 6 * dpr, codeY(r, MAX_CODE));
     ctx.fillText(scale.fmt(-7), r.x - 6 * dpr, codeY(r, MIN_CODE));
   }
@@ -234,7 +234,7 @@ function drawEdgeHistogram(ctx, frame, r) {
   if (!max) return;
   const lmax = Math.log1p(max);
   ctx.save();
-  ctx.fillStyle = "rgba(200, 220, 210, 0.55)";
+  ctx.fillStyle = "rgba(230, 230, 230, 0.5)";
   for (let i = 0; i < rows; i++) {
     if (!sums[i]) continue;
     const len = (Math.log1p(sums[i]) / lmax) * r.w;

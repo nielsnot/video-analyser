@@ -2,7 +2,7 @@
 // skin tone line, degree ring and a saturation alert ring.
 
 import { MASK } from "../frame.js";
-import { COLORS, fitCanvas, font, drawMessage, rgbToYcc, yccToRgb8, matrixIdFromName, Offscreen } from "./common.js";
+import { COLORS, fitCanvas, font, drawMessage, idleText, rgbToYcc, yccToRgb8, matrixIdFromName, Offscreen } from "./common.js";
 
 const BARS = [
   ["R", 1, 0, 0],
@@ -137,7 +137,7 @@ export default {
 
     if (s.skinLine) {
       const t = (SKIN_ANGLE * Math.PI) / 180;
-      ctx.strokeStyle = "rgba(255, 200, 150, 0.6)";
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.45)";
       ctx.setLineDash([4 * dpr, 3 * dpr]);
       ctx.beginPath();
       ctx.moveTo(cx, cy);
@@ -186,12 +186,17 @@ export default {
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
     ctx.fillStyle = COLORS.label;
-    ctx.fillText(`Rec. ${matrix}${zoom > 1 ? ` · ${zoom}×` : ""}`, 8 * dpr, 6 * dpr);
+    ctx.fillText(`Rec. ${matrix}`, 8 * dpr, 6 * dpr);
+    if (zoom > 1) {
+      ctx.textAlign = "right";
+      ctx.fillText(`Zoom ${zoom}×`, w - 8 * dpr, 6 * dpr);
+      ctx.textAlign = "left";
+    }
     if (beyond !== null) {
       ctx.fillStyle = beyond > 0 ? COLORS.warn : COLORS.label;
       ctx.fillText(`Beyond ring: ${fmtShare(beyond)}`, 8 * dpr, 20 * dpr);
     }
-    if (!vec) drawMessage(ctx, w, h, dpr, frame ? "Waiting for data…" : "No signal");
+    if (!vec) drawMessage(ctx, w, h, dpr, idleText(frame));
   },
 };
 
