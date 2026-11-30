@@ -35,6 +35,9 @@ export default {
     peakingColor: "red",
     peakingLevel: 40,
     gamut: "none",
+    compare: "off",
+    wipe: 50,
+    blend: 0.5,
   },
   options: [
     { key: "fit", label: "Fit", type: "select", choices: [["contain", "Whole picture"], ["cover", "Fill panel"]] },
@@ -57,6 +60,9 @@ export default {
     { key: "peakingColor", label: "Peaking colour", type: "select", when: (s) => s.peaking, choices: [["red", "Red"], ["green", "Green"], ["blue", "Blue"], ["yellow", "Yellow"], ["white", "White"]] },
     { key: "peakingLevel", label: "Peaking threshold (lower = more edges)", type: "range", min: 5, max: 150, step: 5, when: (s) => s.peaking },
     { key: "gamut", label: "Mark colours outside gamut", type: "select", choices: [["none", "Off"], ["709", "Rec. 709"], ["p3", "DCI-P3 (D65)"]] },
+    { key: "compare", label: "Compare with the reference snapshot", type: "select", choices: [["off", "Off"], ["wipe", "Wipe (reference on the left)"], ["blend", "Blend"]] },
+    { key: "wipe", label: "Wipe position (%) — or drag on the picture", type: "range", min: 0, max: 100, step: 1, when: (s) => s.compare === "wipe" },
+    { key: "blend", label: "Reference opacity", type: "range", min: 0, max: 1, step: 0.05, when: (s) => s.compare === "blend" },
   ],
 
   needs(s) {
@@ -124,6 +130,53 @@ export default {
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
     ctx.drawImage(state.off.commit(), rect.x, rect.y, rect.w, rect.h);
+
+    // Comparison with the reference snapshot.
+    const ref = s.compare !== "off" && app.reference && app.reference.preview;
+    if (ref) {
+      if (state.refFrame !== app.reference) {
+        state.refFrame = app.reference;
+        state.refOff = new Offscreen(ref.width, ref.height);
+        const d = state.refOff.image.data;
+        for (let i = 0, o = 0; i < ref.width * ref.height * 3; i += 3, o += 4) {
+          d[o] = ref.rgb[i]; d[o + 1] = ref.rgb[i + 1]; d[o + 2] = ref.rgb[i + 2]; d[o + 3] = 255;
+        }
+        state.refOff.commit();
+      }
+      ctx.save();
+      if (s.compare === "wipe") {
+        const x = rect.x + (rect.w * s.wipe) / 100;
+        ctx.beginPath();
+        ctx.rect(rect.x, rect.y, x - rect.x, rect.h);
+        ctx.clip();
+        ctx.drawImage(state.refOff.canvas, rect.x, rect.y, rect.w, rect.h);
+        ctx.restore();
+        ctx.save();
+        ctx.strokeStyle = "rgba(0,0,0,0.7)";
+        ctx.lineWidth = 3 * dpr;
+        ctx.beginPath(); ctx.moveTo(Math.round(x) + 0.5, rect.y); ctx.lineTo(Math.round(x) + 0.5, rect.y + rect.h); ctx.stroke();
+        ctx.strokeStyle = `rgb(${COLORS.reference.join(",")})`;
+        ctx.lineWidth = 1.5 * dpr;
+        ctx.stroke();
+        ctx.font = font(dpr, 11);
+        ctx.textBaseline = "bottom";
+        const label = (text, lx, align) => {
+          ctx.textAlign = align;
+          const tw = ctx.measureText(text).width;
+          const bx = align === "right" ? lx - tw - 8 * dpr : lx;
+          ctx.fillStyle = "rgba(0,0,0,0.6)";
+          ctx.fillRect(bx, rect.y + rect.h - 22 * dpr, tw + 8 * dpr, 18 * dpr);
+          ctx.fillStyle = "#e0e0e0";
+          ctx.fillText(text, align === "right" ? lx - 4 * dpr : lx + 4 * dpr, rect.y + rect.h - 7 * dpr);
+        };
+        if (s.wipe > 8) label("Reference", x - 6 * dpr, "right");
+        if (s.wipe < 92) label("Live", x + 6 * dpr, "left");
+      } else {
+        ctx.globalAlpha = s.blend;
+        ctx.drawImage(state.refOff.canvas, rect.x, rect.y, rect.w, rect.h);
+      }
+      ctx.restore();
+    }
 
     // Overlays.
     if (s.gamut !== "none" && Y && frame.previewC) {
@@ -207,7 +260,19 @@ export default {
     const nx = Math.max(0, Math.min(1, (e.x - r.x) / r.w));
     const ny = Math.max(0, Math.min(1, (e.y - r.y) / r.h));
     if (kind === "contextmenu") return sel.removeShapeAt(nx, ny);
-    if (sel.tool === "none") return false;
+    if (sel.tool === "none") {
+      // Drag the wipe divider.
+      const s = panel.settings;
+      if (s.compare !== "wipe" || !app.reference) return false;
+      if (kind === "down" && e.button === 0) panel.state.wiping = true;
+      if (!panel.state.wiping) return false;
+      s.wipe = Math.round(nx * 1000) / 10;
+      if (kind === "up") {
+        panel.state.wiping = false;
+        app.layout.settingsChanged(panel);
+      }
+      return true;
+    }
     if (kind === "down" && e.button === 0) {
       panel.state.drag = { x0: nx, y0: ny };
       sel.draft = { ellipse: sel.tool === "ellipse", x0: nx, y0: ny, x1: nx, y1: ny };

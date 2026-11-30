@@ -13,12 +13,13 @@ const CHANNEL_SETS = {
 export default {
   id: "histogram",
   name: "Histogram",
-  defaults: { channels: "rgb", orientation: "horizontal", log: true, scale: "pct" },
+  defaults: { channels: "rgb", orientation: "horizontal", log: true, scale: "pct", showReference: true },
   options: [
     { key: "channels", label: "Channels", type: "select", choices: [["rgb", "RGB"], ["luma", "Luma (Y)"], ["yuv", "YCbCr"], ["hue", "Hue"], ["sat", "Saturation"]] },
     { key: "orientation", label: "Orientation", type: "select", choices: [["horizontal", "Horizontal"], ["vertical", "Vertical"]] },
     { key: "scale", label: "Scale", type: "select", choices: [["pct", "Percent"], ["mv", "Millivolts"], ["b8", "8-bit codes"], ["b10", "10-bit codes"]] },
     { key: "log", label: "Logarithmic counts", type: "check" },
+    { key: "showReference", label: "Show the reference snapshot in pink", type: "check" },
     { label: "In hue or saturation mode, drag across the histogram to measure only that range (sets the qualifier).", type: "heading", when: (s) => s.channels === "hue" || s.channels === "sat" },
   ],
 
@@ -87,6 +88,17 @@ export default {
     if (series) {
       for (const ser of series) drawSeries(ctx, r, vertical, ser, s.log, axis);
     }
+    // Reference snapshot as a pink outline.
+    const ref = s.showReference && app.reference;
+    if (ref) {
+      let refSeries = null;
+      if (s.channels === "hue" || s.channels === "sat") {
+        if (ref.vector) refSeries = chromaSeries(ref.vector, s.channels, matrixIdFromName(app.status && app.status.matrix));
+      } else if (ref.histogram) {
+        refSeries = (CHANNEL_SETS[s.channels] || CHANNEL_SETS.rgb).map((c) => ({ counts: histChannel(ref, c) }));
+      }
+      for (const ser of refSeries || []) drawSeries(ctx, r, vertical, { counts: ser.counts, color: COLORS.reference, outline: true }, s.log, axis);
+    }
     axis.labels(ctx, r, vertical, dpr);
     if (!series) drawMessage(ctx, w, h, dpr, idleText(frame));
   },
@@ -150,7 +162,7 @@ function drawSeries(ctx, r, vertical, ser, log, axis) {
   const depth = vertical ? r.w : r.h;
 
   ctx.save();
-  if (ser.hueColors) {
+  if (ser.hueColors && !ser.outline) {
     for (let b = 0; b < px; b++) {
       if (!buckets[b]) continue;
       const len = f(buckets[b]) * depth;
@@ -174,8 +186,10 @@ function drawSeries(ctx, r, vertical, ser, log, axis) {
   }
   ctx.closePath();
   ctx.globalCompositeOperation = "lighter";
-  ctx.fillStyle = `rgba(${cr},${cg},${cb},0.28)`;
-  ctx.fill();
+  if (!ser.outline) {
+    ctx.fillStyle = `rgba(${cr},${cg},${cb},0.28)`;
+    ctx.fill();
+  }
   ctx.strokeStyle = `rgba(${cr},${cg},${cb},0.9)`;
   ctx.lineWidth = 1;
   ctx.stroke();

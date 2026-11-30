@@ -5,7 +5,9 @@
 //! with the previous frame, the new one is dropped. The scopes then simply
 //! update at whatever rate the analyser can keep up with.
 
-use crate::analysis::{code_to_percent, mask, resolve_matrix, FrameAnalyzer, FrameStats, Products};
+use crate::analysis::{code_to_percent, mask, resolve_matrix, FrameAnalyzer, FrameStats, LutUse, Matrix, Products};
+use crate::lut::{Cube, YccLut};
+use crate::recorder::Recorder;
 use crate::selection::Selection;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -22,6 +24,8 @@ pub struct Status {
     pub source_is_rgb: bool,
     pub width: usize,
     pub height: usize,
+    /// Bytes per line of the incoming v210 frames.
+    pub row_bytes: usize,
     pub no_signal: bool,
     pub frames_received: u64,
     pub frames_analyzed: u64,
@@ -53,6 +57,20 @@ pub struct Shared {
     pub selection: Mutex<Selection>,
     /// Line plot position, 0 (top) .. 1 (bottom), stored as f32 bits.
     pub probe_line: AtomicU32,
+    /// Loaded 3D LUT, if any.
+    pub lut: Mutex<Option<LutSetting>>,
+    /// Running recording, if any. Receives every captured frame.
+    pub recorder: Mutex<Option<Recorder>>,
+}
+
+#[derive(Clone)]
+pub struct LutSetting {
+    pub name: String,
+    pub cube: Arc<Cube>,
+    pub view: bool,
+    pub measure: bool,
+    /// Changes whenever a new LUT is loaded, so the analyser rebuilds its table.
+    pub generation: u64,
 }
 
 impl Default for Shared {
@@ -65,6 +83,8 @@ impl Default for Shared {
             test_pattern: Arc::new(AtomicU8::new(0)),
             selection: Mutex::default(),
             probe_line: AtomicU32::new(0.5f32.to_bits()),
+            lut: Mutex::new(None),
+            recorder: Mutex::new(None),
         }
     }
 }
@@ -98,10 +118,14 @@ impl FrameSink {
             st.no_signal = false;
             st.width = width;
             st.height = height;
+            st.row_bytes = row_bytes;
         }
         let needed = row_bytes * height;
         if data.len() < needed {
             return;
+        }
+        if let Some(rec) = self.shared.recorder.lock().unwrap().as_ref() {
+            rec.push(data, width, height, row_bytes);
         }
         let mut slot = self.slot.frame.lock().unwrap();
         if slot.is_none() {
@@ -159,6 +183,8 @@ impl Drop for Analyzer {
 fn run(slot: Arc<Slot>, shared: Arc<Shared>) {
     let mut analyzer = FrameAnalyzer::new();
     let mut seq: u32 = 0;
+    // YCbCr table for the loaded LUT, rebuilt when the LUT or matrix changes.
+    let mut lut_cache: Option<(u64, Matrix, YccLut)> = None;
     loop {
         let frame = {
             let mut guard = slot.frame.lock().unwrap();
@@ -177,8 +203,19 @@ fn run(slot: Arc<Slot>, shared: Arc<Shared>) {
         let matrix = resolve_matrix(shared.matrix.load(Ordering::Relaxed), frame.height);
         let selection = shared.selection.lock().unwrap().clone();
         let probe = f32::from_bits(shared.probe_line.load(Ordering::Relaxed));
+        let lut_setting = shared.lut.lock().unwrap().clone();
+        let lut = match lut_setting {
+            Some(ls) if ls.view || ls.measure => {
+                let fresh = !matches!(&lut_cache, Some((g, m, _)) if *g == ls.generation && *m == matrix);
+                if fresh {
+                    lut_cache = Some((ls.generation, matrix, YccLut::new(&ls.cube, matrix)));
+                }
+                lut_cache.as_ref().map(|(_, _, l)| LutUse { lut: l, view: ls.view, measure: ls.measure })
+            }
+            _ => None,
+        };
         let (stats, products) =
-            analyzer.analyze(&frame.data, frame.width, frame.height, frame.row_bytes, want, matrix, &selection, probe, seq);
+            analyzer.analyze(&frame.data, frame.width, frame.height, frame.row_bytes, want, matrix, &selection, probe, lut, seq);
         *shared.products.lock().unwrap() = Arc::new(products);
         let mut st = shared.status.lock().unwrap();
         st.frames_analyzed += 1;

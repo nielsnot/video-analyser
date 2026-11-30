@@ -156,10 +156,7 @@ export function bindSelectionControls(sel, el) {
   rectBtn.addEventListener("click", () => sel.setTool(sel.tool === "rect" ? "none" : "rect"));
   ellipseBtn.addEventListener("click", () => sel.setTool(sel.tool === "ellipse" ? "none" : "ellipse"));
   clearBtn.addEventListener("click", () => sel.clearShapes());
-  qualBtn.addEventListener("click", () => {
-    sheet.hidden = !sheet.hidden;
-  });
-  el("qualifier-close").addEventListener("click", () => (sheet.hidden = true));
+  // Opening and closing the sheet is handled with the other sheets (tools.js).
   el("qualifier-reset").addEventListener("click", () => sel.resetQualifier());
   for (const input of sheet.querySelectorAll("[data-q]")) {
     input.addEventListener("change", () => {

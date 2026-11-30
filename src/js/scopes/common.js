@@ -28,6 +28,8 @@ export const COLORS = {
   r103: "rgba(255, 255, 255, 0.32)",
   label: "#8f8f8f",
   warn: "#f5a524",
+  // Reference (snapshot) traces.
+  reference: [255, 95, 200],
 };
 
 /** Level scales for waveform and histogram labels. */

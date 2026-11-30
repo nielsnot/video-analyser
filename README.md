@@ -12,7 +12,7 @@ Video Analyser is the standalone successor to [obs-video-analyser](https://githu
 
 *Picture with zebra (black-and-white stripes above 100 %, blue below 2 %) and focus peaking; false colour with the share per band; a level marker on the waveform and a hue/saturation marker on the vectorscope.*
 
-> **Status: v0.4.0, phases 1 to 3 of the [roadmap](ROADMAP.md).** The analysis, test patterns and UI work and are covered by tests. Capture from a real DeckLink/UltraStudio device is implemented, but has not yet been verified on hardware.
+> **Status: v0.5.0, phases 1, 2, 3 and 5 of the [roadmap](ROADMAP.md)** (audio, phase 4, comes later). The analysis, test patterns and UI work and are covered by tests. Capture from a real DeckLink/UltraStudio device is implemented, but has not yet been verified on hardware.
 
 ---
 
@@ -116,6 +116,23 @@ Video Analyser is the standalone successor to [obs-video-analyser](https://githu
 
 All colour scopes use a 640 × 360 sample of the picture and respect the regions and the qualifier (except the skin tone view and quad balance, which always look at the whole picture).
 
+### Compare and record
+
+![Wipe between a reference snapshot and the live picture, pink reference traces, the snapshot library and a recording in progress](docs/compare-and-record.png)
+
+*A reference snapshot of the colour bars compared with the live skin tone pattern: wipe on the picture, pink reference traces on the waveform, vectorscope and histogram, the snapshot library, and a recording in progress.*
+
+- **Snapshot** keeps the current frame and uses it as the **reference**. Waveforms, vectorscopes and histograms draw the reference in pink on top of the live signal; picture panels compare with a **wipe** (drag the divider) or a **blend**.
+- **Library:** all snapshots of the session with thumbnails; pick another reference, save a snapshot's picture as **PNG** (to Pictures/Video Analyser) or delete it.
+- **3D LUT:** load a `.cube` LUT and apply it to the picture, to the scopes and measurements, or both. The LUT is resampled once into a table over the 10-bit YCbCr codes, so it costs one interpolation per pixel.
+- **Record** the incoming signal with FFmpeg to an MP4 file:
+  - **H.264, 8-bit** (plays everywhere) or **H.265, 10-bit** (keeps every 10-bit level);
+  - adjustable quality (CRF), output folder (default Videos/Video Analyser) and FFmpeg location;
+  - every captured frame is recorded, independent of the scopes; if the encoder can't keep up, frames are dropped and counted rather than stalling the capture;
+  - super-whites and super-blacks are kept in the file (verified by decoding a test recording);
+  - colour tags (Rec. 601 / 709 / 2020) and interlaced field order are written into the file;
+  - fragmented MP4, so the file stays playable if the app stops unexpectedly.
+
 ### Measurements (side panel)
 - **Measuring:** the whole picture, or the share selected by regions and qualifier.
 - **Signal:** source, detected video mode and frame rate, resolution, source bit depth (8/10/12-bit) and YUV/RGB, colour matrix, frames analysed vs. received.
@@ -167,6 +184,7 @@ The primary target device is the **UltraStudio Recorder 3G** (Thunderbolt, 3G-SD
 | WebView | WebView2 (included with Windows 10/11) | built in | `libwebkit2gtk-4.1-dev` and the other [Tauri prerequisites](https://tauri.app/start/prerequisites/) |
 | Blackmagic Desktop Video | driver installed | driver installed | driver installed |
 | DeckLink SDK | Desktop Video SDK (14.3 or newer recommended) | same | same |
+| FFmpeg (for recording only) | `winget install ffmpeg` | `brew install ffmpeg` | `sudo apt install ffmpeg` |
 
 Download the **Desktop Video SDK** from [blackmagicdesign.com/developer](https://www.blackmagicdesign.com/developer/products/capture-and-playback/sdk-and-software) and unpack it anywhere. Do **not** commit the SDK to this repository; `.gitignore` already excludes the usual folder names.
 
@@ -219,7 +237,10 @@ cargo test --manifest-path src-tauri/Cargo.toml
 5. **Adjust a scope** with its ⚙ button: channels, arrangement, scale, targets, brightness and so on. On a picture panel this is where zebra, focus peaking, false colour and the gamut warning are.
 6. **Measure part of the picture:** click **Rectangle** or **Ellipse** and drag on a picture panel. Draw several to combine them, right-click one to remove it, or click **Clear**. Click **Qualifier** to limit the analysis to a hue, saturation and luma range.
 7. **Add markers:** double-click a waveform or vectorscope.
-8. **Colour matrix:** leave on **Auto** unless your source uses a different matrix than its resolution suggests.
+8. **Compare:** click **Snapshot**; the frame becomes the pink reference. On a picture panel, set **Compare with the reference snapshot** to **Wipe** or **Blend**. **Library** lists the snapshots.
+9. **Apply a LUT:** click **LUT**, load a `.cube` file and choose whether it applies to the picture, the scopes, or both.
+10. **Record:** set the format and quality under ⚙ next to **Record**, then click **Record**. Click again to stop; the notification shows where the file was saved.
+11. **Colour matrix:** leave on **Auto** unless your source uses a different matrix than its resolution suggests.
 
 ---
 
@@ -292,6 +313,7 @@ video-analyser/
 │       ├── selection.js          regions of interest and qualifier
 │       ├── falsecolor.js         false colour bands, .cube export, gamut maths
 │       ├── samples.js            per-frame pixel samples and density plots for the colour scopes
+│       ├── tools.js              snapshots, reference, library, LUT and recording controls
 │       └── scopes/
 │           ├── common.js         shared drawing helpers and colour maths
 │           ├── preview.js        picture
@@ -312,6 +334,9 @@ video-analyser/
 │   │   ├── pipeline.rs           capture → analysis handoff, shared state
 │   │   ├── analysis.rs           v210 decoding, all measurements, binary encoding (+ tests)
 │   │   ├── selection.rs          regions and qualifier applied per pixel (+ tests)
+│   │   ├── lut.rs                .cube parsing and the YCbCr LUT table (+ tests)
+│   │   ├── recorder.rs           recording through FFmpeg (+ tests with a real FFmpeg)
+│   │   ├── files.rs              saving files from the UI (+ tests)
 │   │   └── testsignal.rs         test pattern generator (+ tests)
 │   ├── build.rs                  compiles the shim when DECKLINK_SDK_DIR is set (runs MIDL on Windows)
 │   ├── Cargo.toml
@@ -334,6 +359,9 @@ video-analyser/
 | **Status shows "no signal"** | Check the cable and the **Input** selection (SDI vs. HDMI). |
 | **"Frames analysed" is far below "frames received"** | The analysis can't keep up. Use an optimised build (`npm run build`, or `npm run dev -- --release`), or close panels you don't need. |
 | **The layout looks wrong** | Click **Edit layout** → **Reset layout**. |
+| **"FFmpeg was not found"** | Install FFmpeg (see Requirements) or enter its full path in the recording settings (⚙ next to **Record**). **Check FFmpeg** shows which one is used. On macOS, apps started from the Finder don't see your shell's PATH; the usual Homebrew locations are checked automatically. |
+| **"Frames dropped" while recording** | The encoder can't keep up. Use H.264, a higher quality number, or close other heavy apps. |
+| **The LUT makes super-whites disappear** | Expected: a `.cube` LUT only covers 0–100 %. Apply the LUT to the picture only if you want to keep measuring the original signal. |
 | **Where did the `.cube` file go?** | Into your Downloads folder; the notification at the bottom left shows the full path. |
 | **The scopes look empty after drawing a region** | The region or qualifier may exclude everything. Check "Measuring" in the side panel, click **Clear**, or switch the qualifier off. |
 | **Compile errors about `GetBytes` or `IDeckLinkVideoBuffer`** | The build script couldn't detect the SDK version. Report the SDK version in an issue. |
@@ -348,7 +376,9 @@ video-analyser/
 - **8-bit sources** are captured as v210 too. The values are correct; the extra precision is just zero bits.
 - **The picture preview is downscaled** to 640 pixels wide and uses point sampling; the measurements always use every pixel. Zebra, false colour and the gamut warning are drawn on the preview's samples; focus peaking is measured at full resolution.
 - **The `.cube` export covers 0–100 % only**, because a normalised LUT cannot hold super-blacks and super-whites.
-- **No audio yet** (planned for phase 4).
+- **No audio yet** (planned for phase 4), so recordings have no sound.
+- **Snapshots are kept in memory** until the app closes; a snapshot's PNG is the 640-pixel-wide preview.
+- **Recording needs FFmpeg** installed separately; hardware encoders are not used yet.
 - **CI builds have no DeckLink support,** because the SDK can't be downloaded automatically. Build locally for real capture.
 - **Unsigned builds.** macOS Gatekeeper and Windows SmartScreen will warn about them.
 
@@ -371,7 +401,7 @@ The full plan is in [ROADMAP.md](ROADMAP.md). In short:
 1. ✅ **Foundation:** picture, free layout, waveform, vectorscope, histogram, test patterns
 2. ✅ **Picture overlays and selection:** zebra, focus peaking, false colour, regions of interest, qualifier, markers
 3. ✅ **Colour scopes:** CIE diagram, diamond, sat/lum, line and channel plots, skin tone, colour balance, quad balance, colour inspector
-4. **Audio:** meters with EBU R128, phase and goniometer, spectrum, A/V sync
-5. **Compare and record:** snapshots, reference compare, 3D LUTs, recording to H.264 / H.265
+4. **Audio** (later): meters with EBU R128, phase and goniometer, spectrum, A/V sync
+5. ✅ **Compare and record:** snapshots, reference compare, 3D LUTs, recording to H.264 / H.265
 6. **Advanced analysis:** 3D views, face detection, colour chart analysis, timecode
 7. **Finishing:** settings, PNG export, keyboard shortcuts, built-in help

@@ -90,6 +90,7 @@ export default {
     markers: [],
     projection: "cbcr",
     layout: "circle",
+    showReference: true,
   },
   options: [
     { key: "projection", label: "Projection", type: "select", choices: [["cbcr", "Cb / Cr (standard)"], ["hsv", "HSV hue and saturation"], ["opponent", "Opponent colours (R−G, Y−B)"]] },
@@ -99,6 +100,7 @@ export default {
     { key: "zoom", label: "Zoom", type: "select", choices: [[1, "1×"], [2, "2×"], [4, "4×"]] },
     { key: "gain", label: "Trace brightness", type: "range", min: 0.3, max: 4, step: 0.1 },
     { key: "colorize", label: "Colourise trace", type: "check" },
+    { key: "showReference", label: "Show the reference snapshot in pink", type: "check", when: (s) => (s.projection || "cbcr") === "cbcr" },
     { key: "skinLine", label: "Skin tone line", type: "check" },
     { key: "degreeRing", label: "Degree ring", type: "check" },
     { key: "alertRing", label: "Saturation alert ring", type: "check", when: (s) => (s.projection || "cbcr") === "cbcr" },
@@ -188,6 +190,17 @@ export default {
       }
       ctx.restore();
       if (s.alertRing) beyond = shareBeyond(vec, (full * s.alertLevel) / 100);
+    }
+    const refVec = projection === "cbcr" && s.showReference && app.reference && app.reference.vector;
+    if (refVec) {
+      const img = referenceImage(state, refVec, s);
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      const d = 0.8 * dpr;
+      for (const [ox, oy] of [[0, 0], [d, 0], [-d, 0], [0, d], [0, -d]]) {
+        ctx.drawImage(img, cx - 512 * k + ox, cy - 512 * k + oy, 1024 * k, 1024 * k);
+      }
+      ctx.restore();
     }
 
     // Graticule.
@@ -355,6 +368,27 @@ function shareBeyond(vec, radius) {
     }
   }
   return total ? (out / total) * 100 : 0;
+}
+
+/** The reference snapshot's trace in pink. */
+function referenceImage(state, vec, s) {
+  const n = vec.size;
+  if (!state.refOff || state.refOff.image.width !== n) state.refOff = new Offscreen(n, n);
+  let total = 0;
+  for (let i = 0; i < vec.counts.length; i++) total += vec.counts[i];
+  const scale = (255 / Math.log1p(Math.max(2, total / 3000))) * s.gain * 0.7;
+  const px = state.refOff.image.data;
+  const [r, g, b] = COLORS.reference;
+  for (let j = 0; j < n; j++) {
+    const row = n - 1 - j;
+    for (let i = 0; i < n; i++) {
+      const c = vec.counts[j * n + i];
+      const o = (row * n + i) * 4;
+      px[o] = r; px[o + 1] = g; px[o + 2] = b;
+      px[o + 3] = c ? Math.min(255, Math.max(40, Math.log1p(c) * scale)) : 0;
+    }
+  }
+  return state.refOff.commit();
 }
 
 function traceImage(state, vec, s, matrix) {
