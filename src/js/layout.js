@@ -1,0 +1,281 @@
+// Free layout: scope panels placed on a 24 x 24 grid. In edit mode panels can
+// be moved, resized, added, removed and switched to another scope type.
+
+import { SCOPES, SCOPE_BY_ID } from "./scopes/index.js";
+import { MASK } from "./frame.js";
+
+const STORE_KEY = "videoAnalyser.layout.v1";
+export const GRID = { cols: 24, rows: 24 };
+
+const DEFAULT_LAYOUT = [
+  { type: "preview", x: 0, y: 0, w: 12, h: 12 },
+  { type: "waveform", x: 12, y: 0, w: 12, h: 12 },
+  { type: "vectorscope", x: 0, y: 12, w: 9, h: 12 },
+  { type: "histogram", x: 9, y: 12, w: 15, h: 12 },
+];
+
+let nextId = 1;
+
+function storageGet() {
+  try {
+    return JSON.parse(localStorage.getItem(STORE_KEY) || "null");
+  } catch {
+    return null;
+  }
+}
+
+function storageSet(value) {
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify(value));
+  } catch {
+    // Storage can be unavailable; the layout then simply isn't remembered.
+  }
+}
+
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+export class Layout {
+  constructor(root, { onChange, redraw }) {
+    this.root = root;
+    this.onChange = onChange; // layout or settings changed (mask may differ)
+    this.redraw = redraw; // ask the app to redraw everything
+    this.panels = [];
+    this.editing = false;
+    const saved = storageGet();
+    this.load(Array.isArray(saved) && saved.length ? saved : DEFAULT_LAYOUT);
+    new ResizeObserver(() => this.redraw()).observe(root);
+  }
+
+  load(items) {
+    for (const p of this.panels) p.el.remove();
+    this.panels = [];
+    for (const item of items) {
+      if (!SCOPE_BY_ID[item.type]) continue;
+      this.panels.push(this.makePanel(item));
+    }
+    this.changed();
+  }
+
+  reset() {
+    this.load(DEFAULT_LAYOUT);
+  }
+
+  serialize() {
+    return this.panels.map(({ type, x, y, w, h, settings }) => ({ type, x, y, w, h, settings }));
+  }
+
+  changed() {
+    storageSet(this.serialize());
+    this.onChange();
+  }
+
+  setEditing(on) {
+    this.editing = on;
+    document.body.classList.toggle("editing", on);
+    if (!on) for (const p of this.panels) p.settingsEl.hidden = true;
+  }
+
+  add(type) {
+    // Cascade new panels so they don't land exactly on top of each other.
+    const n = this.panels.length % 6;
+    const item = { type, x: n * 2, y: n * 2, w: 10, h: 10 };
+    const p = this.makePanel(item);
+    this.panels.push(p);
+    this.changed();
+    this.redraw();
+  }
+
+  remove(panel) {
+    panel.el.remove();
+    this.panels = this.panels.filter((p) => p !== panel);
+    this.changed();
+  }
+
+  /** Union of the data the visible panels need. */
+  neededMask() {
+    let m = MASK.STATS;
+    for (const p of this.panels) m |= p.scope.needs(p.settings);
+    return m;
+  }
+
+  drawAll(frame, isNew, app) {
+    for (const p of this.panels) this.drawPanel(p, frame, isNew, app);
+  }
+
+  drawPanel(p, frame, isNew, app) {
+    try {
+      p.scope.draw(p.canvas, frame, p.settings, p.state, isNew, app);
+    } catch (e) {
+      console.error(`Drawing ${p.type} failed`, e);
+    }
+  }
+
+  // ---------- panel DOM ----------
+
+  makePanel(item) {
+    const scope = SCOPE_BY_ID[item.type];
+    const p = {
+      id: nextId++,
+      type: item.type,
+      scope,
+      x: clamp(item.x | 0, 0, GRID.cols - 2),
+      y: clamp(item.y | 0, 0, GRID.rows - 2),
+      w: clamp(item.w | 0, 2, GRID.cols),
+      h: clamp(item.h | 0, 2, GRID.rows),
+      settings: { ...scope.defaults, ...(item.settings || {}) },
+      state: scope.create(),
+    };
+
+    const el = document.createElement("div");
+    el.className = "panel";
+    el.innerHTML = `
+      <div class="panel-head">
+        <span class="panel-title"></span>
+        <select class="panel-type edit-only" title="Scope type"></select>
+        <span class="spacer"></span>
+        <button class="icon panel-gear" title="Scope settings" aria-label="Scope settings">⚙</button>
+        <button class="icon panel-close edit-only" title="Remove scope" aria-label="Remove scope">✕</button>
+      </div>
+      <div class="panel-body">
+        <canvas></canvas>
+        <div class="panel-settings" hidden></div>
+      </div>
+      <div class="panel-resize edit-only" title="Resize"></div>`;
+    p.el = el;
+    p.canvas = el.querySelector("canvas");
+    p.settingsEl = el.querySelector(".panel-settings");
+    p.titleEl = el.querySelector(".panel-title");
+
+    const typeSel = el.querySelector(".panel-type");
+    for (const s of SCOPES) typeSel.append(new Option(s.name, s.id));
+    typeSel.value = p.type;
+    typeSel.addEventListener("change", () => this.setType(p, typeSel.value));
+
+    el.querySelector(".panel-gear").addEventListener("click", () => {
+      p.settingsEl.hidden = !p.settingsEl.hidden;
+    });
+    el.querySelector(".panel-close").addEventListener("click", () => this.remove(p));
+    this.enableDrag(p, el.querySelector(".panel-head"), "move");
+    this.enableDrag(p, el.querySelector(".panel-resize"), "resize");
+
+    this.root.append(el);
+    this.refreshPanel(p);
+    return p;
+  }
+
+  setType(p, type) {
+    p.type = type;
+    p.scope = SCOPE_BY_ID[type];
+    p.settings = { ...p.scope.defaults };
+    p.state = p.scope.create();
+    this.refreshPanel(p);
+    this.changed();
+    this.redraw();
+  }
+
+  refreshPanel(p) {
+    p.titleEl.textContent = p.scope.name;
+    this.place(p);
+    this.buildSettings(p);
+  }
+
+  place(p) {
+    const s = p.el.style;
+    s.left = `${(p.x / GRID.cols) * 100}%`;
+    s.top = `${(p.y / GRID.rows) * 100}%`;
+    s.width = `${(p.w / GRID.cols) * 100}%`;
+    s.height = `${(p.h / GRID.rows) * 100}%`;
+  }
+
+  buildSettings(p) {
+    const box = p.settingsEl;
+    box.innerHTML = "";
+    for (const opt of p.scope.options) {
+      const row = document.createElement("label");
+      row.className = `setting setting-${opt.type}`;
+      const name = document.createElement("span");
+      name.textContent = opt.label;
+      let input;
+      if (opt.type === "select") {
+        input = document.createElement("select");
+        for (const [v, label] of opt.choices) input.append(new Option(label, String(v)));
+        input.value = String(p.settings[opt.key]);
+        input.addEventListener("change", () => {
+          const choice = opt.choices.find(([v]) => String(v) === input.value);
+          this.updateSetting(p, opt.key, choice ? choice[0] : input.value);
+        });
+        row.append(name, input);
+      } else if (opt.type === "range") {
+        input = document.createElement("input");
+        input.type = "range";
+        input.min = opt.min;
+        input.max = opt.max;
+        input.step = opt.step;
+        input.value = p.settings[opt.key];
+        const val = document.createElement("output");
+        val.textContent = p.settings[opt.key];
+        input.addEventListener("input", () => {
+          val.textContent = input.value;
+          this.updateSetting(p, opt.key, Number(input.value));
+        });
+        row.append(name, input, val);
+      } else {
+        input = document.createElement("input");
+        input.type = "checkbox";
+        input.checked = !!p.settings[opt.key];
+        input.addEventListener("change", () => this.updateSetting(p, opt.key, input.checked));
+        row.append(input, name);
+      }
+      box.append(row);
+    }
+    const close = document.createElement("button");
+    close.textContent = "Close";
+    close.className = "settings-close";
+    close.addEventListener("click", () => (box.hidden = true));
+    box.append(close);
+  }
+
+  updateSetting(p, key, value) {
+    p.settings[key] = value;
+    this.changed();
+    this.redraw();
+  }
+
+  enableDrag(p, handle, mode) {
+    handle.addEventListener("pointerdown", (ev) => {
+      if (!this.editing || ev.button !== 0) return;
+      if (ev.target.closest("button, select, input")) return;
+      ev.preventDefault();
+      handle.setPointerCapture(ev.pointerId);
+      const rect = this.root.getBoundingClientRect();
+      const cw = rect.width / GRID.cols;
+      const ch = rect.height / GRID.rows;
+      const start = { mx: ev.clientX, my: ev.clientY, x: p.x, y: p.y, w: p.w, h: p.h };
+      p.el.classList.add("dragging");
+
+      const move = (e) => {
+        const dx = Math.round((e.clientX - start.mx) / cw);
+        const dy = Math.round((e.clientY - start.my) / ch);
+        if (mode === "move") {
+          p.x = clamp(start.x + dx, 0, GRID.cols - p.w);
+          p.y = clamp(start.y + dy, 0, GRID.rows - p.h);
+        } else {
+          p.w = clamp(start.w + dx, 2, GRID.cols - p.x);
+          p.h = clamp(start.h + dy, 2, GRID.rows - p.y);
+        }
+        this.place(p);
+      };
+      const up = () => {
+        handle.removeEventListener("pointermove", move);
+        handle.removeEventListener("pointerup", up);
+        handle.removeEventListener("pointercancel", up);
+        p.el.classList.remove("dragging");
+        this.changed();
+        this.redraw();
+      };
+      handle.addEventListener("pointermove", move);
+      handle.addEventListener("pointerup", up);
+      handle.addEventListener("pointercancel", up);
+    });
+  }
+}

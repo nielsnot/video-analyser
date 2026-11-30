@@ -1,0 +1,244 @@
+// Waveform scope: luma, RGB, chroma, YCbCr or YRGB; overlay, parade or stack.
+
+import { CH, MASK, WF_MASK, CHANNEL_NAMES, histChannel } from "../frame.js";
+import {
+  BLACK, WHITE, MIN_CODE, MAX_CODE, COLORS, SCALES, GRID_LEVELS, MAJOR_LEVELS,
+  pctToCode, codeY, fitCanvas, font, hline, drawMessage, idleText, Offscreen,
+} from "./common.js";
+
+const CHANNEL_SETS = {
+  luma: [CH.Y],
+  rgb: [CH.R, CH.G, CH.B],
+  chroma: [CH.CB, CH.CR],
+  yuv: [CH.Y, CH.CB, CH.CR],
+  yrgb: [CH.Y, CH.R, CH.G, CH.B],
+};
+
+export default {
+  id: "waveform",
+  name: "Waveform",
+  defaults: {
+    channels: "luma",
+    arrangement: "parade",
+    scale: "pct",
+    gain: 1,
+    persistence: 0,
+    highlight: true,
+    r103: true,
+    peaks: false,
+    edgeHistogram: false,
+  },
+  options: [
+    { key: "channels", label: "Channels", type: "select", choices: [["luma", "Luma (Y)"], ["rgb", "RGB"], ["chroma", "Chroma (Cb/Cr)"], ["yuv", "YCbCr"], ["yrgb", "YRGB"]] },
+    { key: "arrangement", label: "Arrangement", type: "select", choices: [["parade", "Parade"], ["overlay", "Overlay"], ["stack", "Stack"]] },
+    { key: "scale", label: "Scale", type: "select", choices: [["pct", "Percent"], ["mv", "Millivolts"], ["b8", "8-bit codes"], ["b10", "10-bit codes"]] },
+    { key: "gain", label: "Trace brightness", type: "range", min: 0.3, max: 4, step: 0.1 },
+    { key: "persistence", label: "Persistence", type: "range", min: 0, max: 0.95, step: 0.05 },
+    { key: "highlight", label: "Highlight out-of-range trace", type: "check" },
+    { key: "r103", label: "EBU R103 lines (-5 % / 105 %)", type: "check" },
+    { key: "peaks", label: "Min / max lines per channel", type: "check" },
+    { key: "edgeHistogram", label: "Histogram along the edge", type: "check" },
+  ],
+
+  needs(s) {
+    let m = 0;
+    for (const c of CHANNEL_SETS[s.channels] || CHANNEL_SETS.luma) m |= WF_MASK[c];
+    if (s.edgeHistogram) m |= MASK.HISTOGRAM;
+    return m;
+  },
+
+  create() {
+    return { images: {}, trace: null };
+  },
+
+  draw(canvas, frame, s, state, isNew) {
+    const { ctx, w, h, dpr, resized } = fitCanvas(canvas);
+    const channels = CHANNEL_SETS[s.channels] || CHANNEL_SETS.luma;
+    const arrangement = channels.length === 1 ? "overlay" : s.arrangement;
+    const edge = s.edgeHistogram ? 34 * dpr : 0;
+    const plot = { x: 46 * dpr, y: 8 * dpr, w: w - 46 * dpr - 8 * dpr - edge, h: h - 16 * dpr };
+    if (plot.w < 20 || plot.h < 20) return;
+
+    // Sub-areas, one per channel (or one shared for overlay).
+    const gap = 6 * dpr;
+    const n = channels.length;
+    const rects = channels.map((_, i) => {
+      if (arrangement === "parade") {
+        const cw = (plot.w - gap * (n - 1)) / n;
+        return { x: plot.x + i * (cw + gap), y: plot.y, w: cw, h: plot.h };
+      }
+      if (arrangement === "stack") {
+        const ch = (plot.h - gap * (n - 1)) / n;
+        return { x: plot.x, y: plot.y + i * (ch + gap), w: plot.w, h: ch };
+      }
+      return plot;
+    });
+
+    // Trace layer (keeps previous frames when persistence is on).
+    if (!state.trace || resized || state.trace.width !== w || state.trace.height !== h) {
+      state.trace = document.createElement("canvas");
+      state.trace.width = w;
+      state.trace.height = h;
+    }
+    const tctx = state.trace.getContext("2d");
+    const keep = isNew ? s.persistence : 0;
+    tctx.globalCompositeOperation = "source-over";
+    tctx.fillStyle = `rgba(0,0,0,${1 - keep})`;
+    tctx.fillRect(0, 0, w, h);
+    let any = false;
+    if (frame) {
+      channels.forEach((c, i) => {
+        const wf = frame.wf[c];
+        if (!wf) return;
+        any = true;
+        const img = channelImage(state, c, wf, s);
+        tctx.save();
+        tctx.globalCompositeOperation = "lighter";
+        tctx.imageSmoothingEnabled = true;
+        tctx.drawImage(img, rects[i].x, rects[i].y, rects[i].w, rects[i].h);
+        tctx.restore();
+      });
+    }
+
+    // Compose.
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, w, h);
+    const seen = new Set();
+    rects.forEach((r) => {
+      const key = `${r.x},${r.y}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      drawZones(ctx, r);
+    });
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    ctx.drawImage(state.trace, 0, 0);
+    ctx.restore();
+    seen.clear();
+    rects.forEach((r, i) => {
+      const key = `${r.x},${r.y}`;
+      const first = !seen.has(key);
+      seen.add(key);
+      if (first) drawGraticule(ctx, r, s, dpr, i === 0 || arrangement === "stack");
+      if (arrangement !== "overlay" && n > 1) {
+        ctx.fillStyle = `rgb(${COLORS.channel[channels[i]].join(",")})`;
+        ctx.font = font(dpr, 10);
+        ctx.textAlign = "right";
+        ctx.textBaseline = "top";
+        ctx.fillText(CHANNEL_NAMES[channels[i]], r.x + r.w - 4 * dpr, r.y + 3 * dpr);
+      }
+    });
+
+    if (s.peaks && frame) {
+      channels.forEach((c, i) => {
+        const range = frame.ranges[c];
+        if (!range) return;
+        const col = `rgba(${COLORS.channel[c].join(",")},0.8)`;
+        const r = rects[i];
+        hline(ctx, r.x, r.x + r.w, codeY(r, clampCode(range.max)), col, [2 * dpr, 3 * dpr]);
+        hline(ctx, r.x, r.x + r.w, codeY(r, clampCode(range.min)), col, [2 * dpr, 3 * dpr]);
+      });
+    }
+
+    if (edge && frame) drawEdgeHistogram(ctx, frame, { x: plot.x + plot.w + 4 * dpr, y: plot.y, w: edge - 6 * dpr, h: plot.h });
+
+    if (!frame || !any) drawMessage(ctx, w, h, dpr, idleText(frame));
+  },
+};
+
+const clampCode = (c) => Math.max(0, Math.min(1023, c));
+
+/** Builds (and caches) the coloured trace image of one channel. */
+function channelImage(state, c, wf, s) {
+  const key = `${c}`;
+  let off = state.images[key];
+  if (!off || off.image.width !== wf.cols || off.image.height !== wf.rows) {
+    off = state.images[key] = new Offscreen(wf.cols, wf.rows);
+  }
+  const px = off.image.data;
+  const [cr, cg, cb] = COLORS.channel[c];
+  const [wr, wg, wb] = COLORS.warnTrace;
+  const gain = s.gain;
+  const levelChannel = c === CH.Y || c >= CH.R;
+  const whiteRow = (1023 - WHITE) >> 1;
+  const blackRow = (1023 - BLACK) >> 1;
+  const rows = wf.rows;
+  const cols = wf.cols;
+  const data = wf.data;
+  for (let r = 0; r < rows; r++) {
+    const out = s.highlight && levelChannel && (r < whiteRow || r > blackRow);
+    const R = out ? wr : cr, G = out ? wg : cg, B = out ? wb : cb;
+    let i = r * cols;
+    let o = i * 4;
+    for (let x = 0; x < cols; x++, i++, o += 4) {
+      const v = data[i] * gain;
+      px[o] = R;
+      px[o + 1] = G;
+      px[o + 2] = B;
+      px[o + 3] = v > 255 ? 255 : v;
+    }
+  }
+  return off.commit();
+}
+
+function drawZones(ctx, r) {
+  ctx.fillStyle = COLORS.zone;
+  const top = codeY(r, WHITE);
+  const bottom = codeY(r, BLACK);
+  ctx.fillRect(r.x, r.y, r.w, top - r.y);
+  ctx.fillRect(r.x, bottom, r.w, r.y + r.h - bottom);
+}
+
+function drawGraticule(ctx, r, s, dpr, labels) {
+  const scale = SCALES[s.scale] || SCALES.pct;
+  ctx.font = font(dpr, 10);
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+  for (const p of GRID_LEVELS) {
+    const y = codeY(r, pctToCode(p));
+    const major = MAJOR_LEVELS.includes(p);
+    const style = p === 0 || p === 100 ? COLORS.gridLimit : major ? COLORS.gridMajor : COLORS.grid;
+    hline(ctx, r.x, r.x + r.w, y, style);
+    if (major && labels && r.h > 120 * dpr) {
+      ctx.fillStyle = COLORS.label;
+      ctx.fillText(scale.fmt(p), r.x - 6 * dpr, y);
+    } else if ((p === 0 || p === 100) && labels) {
+      ctx.fillStyle = COLORS.label;
+      ctx.fillText(scale.fmt(p), r.x - 6 * dpr, y);
+    }
+  }
+  if (s.r103) {
+    for (const p of [-5, 105]) hline(ctx, r.x, r.x + r.w, codeY(r, pctToCode(p)), COLORS.r103, [6 * dpr, 4 * dpr]);
+  }
+  for (const code of [MAX_CODE, MIN_CODE]) {
+    hline(ctx, r.x, r.x + r.w, codeY(r, code), COLORS.limit, [3 * dpr, 3 * dpr]);
+  }
+  if (labels && r.h > 160 * dpr) {
+    ctx.fillStyle = COLORS.warn;
+    ctx.fillText(scale.fmt(109), r.x - 6 * dpr, codeY(r, MAX_CODE));
+    ctx.fillText(scale.fmt(-7), r.x - 6 * dpr, codeY(r, MIN_CODE));
+  }
+}
+
+function drawEdgeHistogram(ctx, frame, r) {
+  const hist = histChannel(frame, CH.Y);
+  if (!hist) return;
+  const rows = Math.max(1, Math.round(r.h));
+  const sums = new Float64Array(rows);
+  for (let code = 0; code < hist.length; code++) {
+    const row = Math.min(rows - 1, Math.floor(((1023 - code) / 1024) * rows));
+    sums[row] += hist[code];
+  }
+  let max = 0;
+  for (const v of sums) max = Math.max(max, v);
+  if (!max) return;
+  const lmax = Math.log1p(max);
+  ctx.save();
+  ctx.fillStyle = "rgba(230, 230, 230, 0.5)";
+  for (let i = 0; i < rows; i++) {
+    if (!sums[i]) continue;
+    const len = (Math.log1p(sums[i]) / lmax) * r.w;
+    ctx.fillRect(r.x, r.y + i, len, 1);
+  }
+  ctx.restore();
+}

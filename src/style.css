@@ -1,13 +1,32 @@
+/*
+  Video Analyser
+  A measurement instrument used next to a calibrated monitor in a dim room.
+  The chrome is strictly neutral grey (no tint) so it never biases colour
+  judgement. Colour is reserved for signal data and for alarms:
+    amber  = outside the legal range
+    red    = tally: the app is live on a source
+*/
+
 :root {
-  --bg: #0e1012;
-  --panel: #16191c;
-  --line: #262b30;
-  --text: #d7dde2;
-  --muted: #7d8790;
-  --accent: #5fd38d;
-  --warn: #ff6b5e;
-  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+  /* Neutral greys (zero chroma). */
+  --surround: #262626;
+  --module: #303030;
+  --module-head: #2b2b2b;
+  --well: #000000;
+  --rule: #3d3d3d;
+  --rule-strong: #4d4d4d;
+  --text: #dedede;
+  --text-dim: #9a9a9a;
+  --text-faint: #6f6f6f;
+
+  /* Signal and alarm colours. */
+  --amber: #f5a524;
+  --tally: #ff3b30;
+  --legal: #5a5a5a;
+  --span: #e6e6e6;
+
+  --font: "Bahnschrift", "Avenir Next", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --radius: 3px;
 }
 
 * { box-sizing: border-box; }
@@ -15,68 +34,297 @@
 html, body {
   margin: 0;
   height: 100%;
-  background: var(--bg);
+  background: var(--surround);
   color: var(--text);
-  font: 13px/1.4 var(--font);
+  font: 400 13px/1.45 var(--font);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
 }
 
 body { display: flex; flex-direction: column; }
 
+[hidden] { display: none !important; }
+
+:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 1px;
+}
+
+/* ---------- controls ---------- */
+
+select, button, input {
+  font: inherit;
+  color: var(--text);
+}
+
+select, button {
+  background: #3a3a3a;
+  border: 1px solid #4a4a4a;
+  border-radius: var(--radius);
+  padding: 4px 9px;
+  min-height: 28px;
+}
+
+select:hover, button:hover { background: #424242; }
+button { cursor: pointer; }
+button:disabled { opacity: 0.5; cursor: default; }
+
+/* ---------- toolbar ---------- */
+
 .toolbar {
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--line);
-  background: var(--panel);
+  gap: 18px;
+  padding: 8px 14px;
+  background: var(--module-head);
+  border-bottom: 1px solid var(--rule);
+  flex-wrap: wrap;
 }
 
-.brand { font-weight: 600; letter-spacing: 0.02em; margin-right: 8px; }
-
-label { display: flex; align-items: center; gap: 6px; color: var(--muted); }
-
-select, button {
-  font: inherit;
-  color: var(--text);
-  background: #1e2226;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 5px 9px;
+.brand {
+  font-weight: 600;
+  font-size: 14px;
+  letter-spacing: 0.01em;
+  margin-right: 4px;
 }
 
-button { cursor: pointer; }
-button:hover { border-color: #3a4148; }
-button.primary { background: #1f3a2a; border-color: #2e5c40; min-width: 70px; }
-button.primary.running { background: #3a1f1f; border-color: #5c2e2e; }
+.group { display: flex; align-items: center; gap: 8px; }
+.group + .group { padding-left: 18px; border-left: 1px solid var(--rule); }
 
-.message { color: var(--warn); margin-left: 4px; }
+label { display: flex; align-items: center; gap: 7px; color: var(--text-dim); }
 
-main { flex: 1; display: flex; min-height: 0; }
+.spacer { flex: 1; }
 
-.scope { flex: 1; display: flex; flex-direction: column; padding: 12px; min-width: 0; }
-.scope-title { color: var(--muted); margin-bottom: 8px; }
-canvas { flex: 1; width: 100%; min-height: 0; display: block; border-radius: 6px; background: #000; }
+.icon-button { padding: 2px 8px; min-width: 30px; }
 
-.panel {
-  width: 250px;
-  padding: 12px 16px;
-  border-left: 1px solid var(--line);
-  background: var(--panel);
-  overflow-y: auto;
-}
-
-.panel h2 {
-  font-size: 11px;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--muted);
-  margin: 14px 0 6px;
+/* Start / stop: a tally lamp that lights when the app is live. */
+.capture {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 92px;
+  justify-content: center;
   font-weight: 600;
 }
 
-dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin: 0; }
-dt { color: var(--muted); }
-dd { margin: 0; text-align: right; font-family: var(--mono); }
-dd.warn { color: var(--warn); font-weight: 600; }
+.tally {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #555;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.4);
+}
 
-.hint { color: var(--muted); font-size: 11px; margin-top: 20px; }
+.capture.running {
+  background: #3a2422;
+  border-color: #6b302b;
+}
+
+.capture.running .tally {
+  background: var(--tally);
+  box-shadow: 0 0 6px 1px rgba(255, 59, 48, 0.7);
+}
+
+.message { color: var(--amber); }
+
+.edit-only { display: none; }
+body.editing .edit-only { display: initial; }
+body.editing #edit { background: #4a4a4a; border-color: #6a6a6a; }
+
+/* ---------- workspace and scope modules ---------- */
+
+main { flex: 1; display: flex; min-height: 0; }
+
+.workspace {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  margin: 8px;
+}
+
+body.editing .workspace {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+  background-size: calc(100% / 24) calc(100% / 24);
+}
+
+.panel {
+  position: absolute;
+  padding: 3px;
+  display: flex;
+  flex-direction: column;
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 4px 0 10px;
+  background: var(--module);
+  border: 1px solid var(--rule);
+  border-bottom: none;
+  border-radius: var(--radius) var(--radius) 0 0;
+  color: var(--text);
+  user-select: none;
+}
+
+.panel-title { font-weight: 500; }
+
+.panel-head select { min-height: 22px; padding: 1px 6px; font-size: 12px; }
+
+.panel-head button {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-dim);
+  min-height: 22px;
+  padding: 0 7px;
+}
+
+.panel-head button:hover { color: var(--text); background: #3a3a3a; }
+
+.panel-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: var(--well);
+  border: 1px solid var(--rule);
+  border-radius: 0 0 var(--radius) var(--radius);
+  overflow: hidden;
+}
+
+.panel-body canvas { width: 100%; height: 100%; display: block; }
+
+body.editing .panel-head { cursor: move; }
+body.editing .panel-title { display: none; }
+body.editing .panel-body { border-style: dashed; border-color: var(--rule-strong); }
+.panel.dragging { z-index: 10; opacity: 0.85; }
+
+.panel-resize {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 14px;
+  height: 14px;
+  cursor: nwse-resize;
+  background:
+    linear-gradient(135deg, transparent 45%, var(--text-faint) 45%, var(--text-faint) 52%, transparent 52%),
+    linear-gradient(135deg, transparent 68%, var(--text-faint) 68%, var(--text-faint) 75%, transparent 75%);
+}
+
+/* Settings sheet over a module. */
+.panel-settings {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  max-height: calc(100% - 12px);
+  width: min(270px, calc(100% - 12px));
+  overflow-y: auto;
+  padding: 12px 14px;
+  background: var(--module);
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  z-index: 5;
+}
+
+.setting { display: grid; gap: 4px; font-size: 12px; color: var(--text-dim); }
+.setting select { width: 100%; }
+.setting-range { grid-template-columns: 1fr auto; align-items: center; }
+.setting-range span { grid-column: 1 / -1; }
+.setting-range input { accent-color: #cfcfcf; }
+.setting-range output { color: var(--text); min-width: 34px; text-align: right; }
+.setting-check { grid-template-columns: auto 1fr; align-items: center; color: var(--text); }
+.setting-check input { accent-color: #cfcfcf; margin: 0; }
+.settings-close { align-self: flex-end; font-size: 12px; }
+
+/* ---------- measurement panel ---------- */
+
+.readout {
+  width: 268px;
+  padding: 6px 16px 16px;
+  background: var(--module-head);
+  border-left: 1px solid var(--rule);
+  overflow-y: auto;
+}
+
+.readout section { padding: 12px 0; border-bottom: 1px solid var(--rule); }
+.readout section:last-of-type { border-bottom: none; }
+
+.readout h2 {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.readout dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 5px 12px;
+  margin: 0;
+}
+
+.readout dt { color: var(--text-dim); }
+.readout dd { margin: 0; text-align: right; }
+.readout dd.warn { color: var(--amber); font-weight: 600; }
+
+/* Range bars: the measured span drawn on a -7 % .. 109 % scale,
+   with the legal 0-100 % zone marked. */
+.range { margin: 2px 0 10px; }
+
+.range-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.range-name { color: var(--text-dim); }
+.range-value.warn { color: var(--amber); font-weight: 600; }
+
+.range-bar {
+  position: relative;
+  height: 8px;
+  background: #1b1b1b;
+  border-radius: 1px;
+  overflow: hidden;
+}
+
+.range-bar .legal {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(7 / 116 * 100%);
+  width: calc(100 / 116 * 100%);
+  background: var(--legal);
+}
+
+.range-bar .span {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  background: var(--span);
+  border-radius: 1px;
+}
+
+.range-bar .over {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  background: var(--amber);
+}
+
+.hint { color: var(--text-faint); font-size: 12px; margin: 14px 0 0; }
+
+@media (max-width: 900px) {
+  .readout { display: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+}
