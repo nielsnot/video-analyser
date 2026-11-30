@@ -3,7 +3,17 @@
 use crate::pipeline::FrameSink;
 use std::ffi::{c_char, c_void, CStr};
 
-type FrameCb = extern "C" fn(user: *mut c_void, data: *const u8, width: i32, height: i32, row_bytes: i32, no_signal: i32);
+type FrameCb = extern "C" fn(
+    user: *mut c_void,
+    data: *const u8,
+    width: i32,
+    height: i32,
+    row_bytes: i32,
+    no_signal: i32,
+    audio: *const i32,
+    audio_frames: i32,
+    audio_channels: i32,
+);
 type FormatCb = extern "C" fn(user: *mut c_void, mode_name: *const c_char, fps: f64, bit_depth: i32, is_rgb: i32);
 
 extern "C" {
@@ -79,15 +89,34 @@ impl Drop for DeckLinkCapture {
     }
 }
 
-extern "C" fn on_frame(user: *mut c_void, data: *const u8, width: i32, height: i32, row_bytes: i32, no_signal: i32) {
+#[allow(clippy::too_many_arguments)]
+extern "C" fn on_frame(
+    user: *mut c_void,
+    data: *const u8,
+    width: i32,
+    height: i32,
+    row_bytes: i32,
+    no_signal: i32,
+    audio: *const i32,
+    audio_frames: i32,
+    audio_channels: i32,
+) {
     let sink = unsafe { &*(user as *const FrameSink) };
-    if no_signal != 0 || data.is_null() || width <= 0 || height <= 0 || row_bytes <= 0 {
+    if no_signal != 0 {
         sink.no_signal();
         return;
     }
-    let len = row_bytes as usize * height as usize;
-    let bytes = unsafe { std::slice::from_raw_parts(data, len) };
-    sink.push_v210(bytes, width as usize, height as usize, row_bytes as usize);
+    // Picture first, then its sound: the A/V sync measurement relies on this order.
+    if !data.is_null() && width > 0 && height > 0 && row_bytes > 0 {
+        let len = row_bytes as usize * height as usize;
+        let bytes = unsafe { std::slice::from_raw_parts(data, len) };
+        sink.push_v210(bytes, width as usize, height as usize, row_bytes as usize);
+    }
+    if !audio.is_null() && audio_frames > 0 && audio_channels > 0 {
+        let n = audio_frames as usize * audio_channels as usize;
+        let samples = unsafe { std::slice::from_raw_parts(audio, n) };
+        sink.push_audio(samples, audio_channels as usize);
+    }
 }
 
 extern "C" fn on_format(user: *mut c_void, mode_name: *const c_char, fps: f64, bit_depth: i32, is_rgb: i32) {

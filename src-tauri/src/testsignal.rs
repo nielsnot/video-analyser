@@ -14,6 +14,10 @@ use std::time::{Duration, Instant};
 pub const WIDTH: usize = 1920;
 pub const HEIGHT: usize = 1080;
 pub const FPS: f64 = 25.0;
+/// Audio channels of the test signal (8, enough for 7.1).
+pub const AUDIO_CHANNELS: usize = 8;
+/// Audio samples per channel in one test frame (48 kHz / 25 fps).
+pub const AUDIO_PER_FRAME: usize = 1920;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pattern {
@@ -27,7 +31,7 @@ pub enum Pattern {
     Pluge = 3,
     /// Skin tone patches on mid grey.
     Skin = 4,
-    /// White flash once per second for A/V sync checks (audio comes later).
+    /// White flash and a 1 kHz beep once per second, for A/V sync checks.
     AvSync = 5,
     /// ColorChecker Classic (24 patches, published sRGB values) on dark grey.
     Chart = 6,
@@ -234,6 +238,53 @@ fn render_rows(p: Pattern, t: f64, buf: &mut [u8], rows: Range<usize>) {
     }
 }
 
+fn tone(freq: f64, dbfs: f64, n: u64) -> f64 {
+    10f64.powf(dbfs / 20.0) * (2.0 * std::f64::consts::PI * freq * n as f64 / 48_000.0).sin()
+}
+
+/// Deterministic white noise in -1..1 for sample `n` of stream `seed`.
+fn noise(n: u64, seed: u64) -> f64 {
+    let mut x = n.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ seed.wrapping_mul(0xD1B5_4A32_D192_ED03);
+    x ^= x >> 31;
+    x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x ^= x >> 29;
+    (x >> 11) as f64 / (1u64 << 52) as f64 - 1.0
+}
+
+/// Audio for test frame `frame` (interleaved, `AUDIO_CHANNELS` channels, 32-bit).
+///
+/// A/V sync: a 1 kHz beep at -18 dBFS on all channels during the two flash frames.
+/// Other patterns: EBU line-up on 1-2 (1 kHz at -18 dBFS, left interrupted for
+/// 250 ms every 3 s), 500 Hz on 3, 60 Hz on 4 (LFE), uncorrelated noise on 5-6
+/// and a 400 Hz tone with the polarity of 8 inverted, to show phase problems.
+pub fn render_audio(pattern: Pattern, frame: u64, out: &mut Vec<i32>) {
+    out.clear();
+    out.reserve(AUDIO_PER_FRAME * AUDIO_CHANNELS);
+    let in_second = frame % FPS as u64;
+    for i in 0..AUDIO_PER_FRAME as u64 {
+        let n = frame * AUDIO_PER_FRAME as u64 + i;
+        let mut v = [0.0f64; AUDIO_CHANNELS];
+        if pattern == Pattern::AvSync {
+            if in_second < 2 {
+                v = [tone(1000.0, -18.0, n); AUDIO_CHANNELS];
+            }
+        } else {
+            let ident = n % (3 * 48_000) < 12_000;
+            let lineup = tone(1000.0, -18.0, n);
+            v[0] = if ident { 0.0 } else { lineup };
+            v[1] = lineup;
+            v[2] = tone(500.0, -24.0, n);
+            v[3] = tone(60.0, -24.0, n);
+            // Uniform noise has an RMS of 1/sqrt(3); scale to about -30 dBFS RMS.
+            v[4] = noise(n, 5) * 0.055;
+            v[5] = noise(n, 6) * 0.055;
+            v[6] = tone(400.0, -20.0, n);
+            v[7] = -v[6];
+        }
+        out.extend(v.iter().map(|&x| crate::audio::to_i32_full_scale(x)));
+    }
+}
+
 /// Renders frames, caching the static part of each pattern.
 #[derive(Default)]
 pub struct Generator {
@@ -268,22 +319,30 @@ pub struct TestSignal {
 
 impl TestSignal {
     /// Start generating frames. `pattern` can be changed while running.
-    /// `on_frame(data, width, height, row_bytes)` is called per frame.
-    pub fn start(pattern: Arc<AtomicU8>, mut on_frame: impl FnMut(&[u8], usize, usize, usize) + Send + 'static) -> Self {
+    /// `on_frame(data, width, height, row_bytes, audio)` is called per frame,
+    /// with `AUDIO_CHANNELS` interleaved channels of audio.
+    pub fn start(
+        pattern: Arc<AtomicU8>,
+        mut on_frame: impl FnMut(&[u8], usize, usize, usize, &[i32]) + Send + 'static,
+    ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let stop2 = stop.clone();
         let handle = std::thread::Builder::new()
             .name("test-signal".into())
             .spawn(move || {
-                let start = Instant::now();
                 let period = Duration::from_secs_f64(1.0 / FPS);
                 let mut next = Instant::now();
                 let mut buf = Vec::new();
+                let mut audio = Vec::new();
                 let mut generator = Generator::default();
+                // Time follows the frame count, so picture and sound always match.
+                let mut frame: u64 = 0;
                 while !stop2.load(Ordering::Relaxed) {
                     let p = Pattern::from_u8(pattern.load(Ordering::Relaxed));
-                    let rb = generator.render(p, start.elapsed().as_secs_f64(), &mut buf);
-                    on_frame(&buf, WIDTH, HEIGHT, rb);
+                    let rb = generator.render(p, frame as f64 / FPS, &mut buf);
+                    render_audio(p, frame, &mut audio);
+                    on_frame(&buf, WIDTH, HEIGHT, rb, &audio);
+                    frame += 1;
                     next += period;
                     let now = Instant::now();
                     if next > now {
@@ -358,6 +417,19 @@ mod tests {
         let dark = analyse(Pattern::AvSync, 0.5);
         assert_eq!(flash.luma.min_code, 940);
         assert_eq!(dark.luma.min_code, 64);
+    }
+
+    #[test]
+    fn avsync_beep_matches_flash() {
+        let mut a = Vec::new();
+        render_audio(Pattern::AvSync, 25, &mut a);
+        assert_eq!(a.len(), AUDIO_PER_FRAME * AUDIO_CHANNELS);
+        assert!(a.iter().any(|&s| s.unsigned_abs() > 200_000_000));
+        render_audio(Pattern::AvSync, 30, &mut a);
+        assert!(a.iter().all(|&s| s == 0));
+        render_audio(Pattern::Bars, 30, &mut a);
+        // Channel 8 is channel 7 inverted.
+        assert!(a.chunks_exact(8).all(|f| f[7] == -f[6] || f[6] == i32::MIN));
     }
 
     #[test]

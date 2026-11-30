@@ -18,11 +18,18 @@ import colorchart from "./colorchart.js";
 import view3d from "./view3d.js";
 import terrain from "./terrain.js";
 import info from "./info.js";
+import audiometer from "./audiometer.js";
+import loudness from "./loudness.js";
+import goniometer from "./goniometer.js";
+import surround from "./surround.js";
+import spectrum from "./spectrum.js";
+import avsync from "./avsync.js";
 
 export const SCOPES = [
   preview, waveform, vectorscope, histogram,
   cie, diamond, satlum, channelplot, lineplot,
   skintone, colorbalance, quadbalance, colorinspector,
   faces, colorchart, view3d, terrain, info,
+  audiometer, loudness, goniometer, surround, spectrum, avsync,
 ];
 export const SCOPE_BY_ID = Object.fromEntries(SCOPES.map((s) => [s.id, s]));

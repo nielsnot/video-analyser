@@ -123,12 +123,18 @@
         <strong>Recording</strong>
         <button id="record-close" class="icon-button" aria-label="Close">✕</button>
       </div>
-      <p class="sheet-help">Records the incoming signal (without the scopes or LUT) with FFmpeg. Audio is not recorded yet.</p>
+      <p class="sheet-help">Records the incoming signal (without the scopes or LUT) with FFmpeg, including the embedded audio as AAC.</p>
       <div class="form-grid">
         <span>Format</span>
         <select id="rec-codec">
           <option value="h264">H.264, 8-bit (plays everywhere)</option>
           <option value="h265">H.265, 10-bit (keeps all 10-bit levels)</option>
+        </select>
+        <span>Audio</span>
+        <select id="rec-audio">
+          <option value="first">Channels 1–2 (one stereo track)</option>
+          <option value="all">All channels (a stereo track per pair)</option>
+          <option value="off">No audio</option>
         </select>
         <span>Quality</span>
         <div class="range-row"><input id="rec-crf" type="range" min="10" max="30" step="1" value="18" /><output id="rec-crf-value">18</output></div>
@@ -162,6 +168,21 @@
         <div class="range-row"><input id="set-graticule-level" type="range" min="0.4" max="2" step="0.1" /></div>
         <span>Buttons</span>
         <label class="check"><input id="set-large" type="checkbox" /> Larger toolbar buttons</label>
+        <span>Loudness of</span>
+        <select id="set-loudness-layout"></select>
+        <span>Loudness target</span>
+        <select id="set-loudness-target">
+          <option value="-23">−23 LUFS (EBU R128)</option>
+          <option value="-24">−24 LKFS (ATSC A/85)</option>
+          <option value="-16">−16 LUFS (podcasts)</option>
+          <option value="-14">−14 LUFS (streaming)</option>
+        </select>
+        <span>True-peak limit</span>
+        <select id="set-tp-limit">
+          <option value="-1">−1 dBTP (EBU R128)</option>
+          <option value="-2">−2 dBTP (ATSC, streaming)</option>
+          <option value="0">0 dBTP</option>
+        </select>
       </div>
       <p class="sheet-help">How often each scope updates is set in the scope's own settings (⚙ on the panel), as is saving or copying a single scope as an image.</p>
       <div class="sheet-row"><strong>Keyboard shortcuts</strong><span class="hint-inline">Click a key to change it.</span></div>
@@ -231,12 +252,24 @@
           </dl>
         </section>
 
+        <section id="audio-section" hidden>
+          <h2>Audio</h2>
+          <dl>
+            <dt>Channels</dt><dd id="st-audio-ch">–</dd>
+            <dt>Short-term</dt><dd id="st-audio-s">–</dd>
+            <dt>Integrated</dt><dd id="st-audio-i">–</dd>
+            <dt>Max true peak</dt><dd id="st-audio-tp">–</dd>
+            <dt>A/V offset</dt><dd id="st-audio-av">–</dd>
+          </dl>
+        </section>
+
         <section id="rec-section" hidden>
           <h2>Recording</h2>
           <dl>
             <dt>Duration</dt><dd id="st-rec-time">–</dd>
             <dt>Frames</dt><dd id="st-rec-frames">–</dd>
             <dt>Dropped</dt><dd id="st-rec-dropped">–</dd>
+            <dt>Audio</dt><dd id="st-rec-audio">–</dd>
           </dl>
           <p id="st-rec-path" class="path"></p>
         </section>

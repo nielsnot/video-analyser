@@ -7,6 +7,7 @@ import { Selection, bindSelectionControls } from "./selection.js";
 import { Tools } from "./tools.js";
 import { Exporter } from "./exporter.js";
 import { SettingsUI, renderSignalPath } from "./settings.js";
+import { AudioState, fmtLu } from "./audio.js";
 
 const { invoke } = window.__TAURI__.core;
 
@@ -29,6 +30,8 @@ const app = {
   invoke,
   notify: (text, opts) => showMessage(text, opts),
 };
+
+app.audio = new AudioState(app);
 
 app.selection = new Selection(invoke, () => {
   app.dirty = true;
@@ -176,6 +179,7 @@ let lastAnimated = 0;
 
 function loop(t) {
   fetchFrame();
+  app.audio.tick(t);
   if (app.dirty) {
     app.dirty = false;
     layout.drawAll(app.running ? app.frame : null, false, app);
@@ -257,12 +261,30 @@ async function pollStatus() {
     area.textContent = s.selectedPct == null ? "Whole picture" : `${fmtShare(s.selectedPct)} of the picture`;
     setWarn("st-area", s.selectedPct != null && s.selectedPct === 0);
     setWarn("st-r103", s.rgbOutsideR103Pct > 0);
+    updateAudioReadout(s);
     if (s.error && s.error !== app.lastError) showError(s.error);
     app.lastError = s.error;
   } catch (e) {
     // ignore
   }
   setTimeout(pollStatus, 250);
+}
+
+function updateAudioReadout(s) {
+  const d = app.audio.data;
+  el("audio-section").hidden = !s.running || !s.audioChannels;
+  if (!d) return;
+  const { target, tpLimit } = app.audio.settings;
+  const layout = d.layout === "stereo" ? `ch ${d.layoutPair * 2 + 1}–${d.layoutPair * 2 + 2}` : d.layout;
+  el("st-audio-ch").textContent = `${d.channelCount}, loudness of ${layout}`;
+  el("st-audio-s").textContent = fmtLu(d.shortTerm);
+  el("st-audio-i").textContent = fmtLu(d.integrated);
+  setWarn("st-audio-i", d.integrated != null && Math.abs(d.integrated - target) > 1);
+  el("st-audio-tp").textContent = fmtLu(d.maxTruePeak, " dBTP");
+  setWarn("st-audio-tp", d.maxTruePeak != null && d.maxTruePeak > tpLimit);
+  const av = d.av;
+  el("st-audio-av").textContent = av ? `${av.average > 0 ? "+" : av.average < 0 ? "\u2212" : ""}${Math.abs(av.average).toFixed(0)} ms` : "–";
+  setWarn("st-audio-av", av && (av.average < -40 || av.average > 60));
 }
 
 // ---------- init ----------

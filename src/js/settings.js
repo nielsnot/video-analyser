@@ -35,6 +35,9 @@ const DEFAULTS = {
   graticule: "white",
   graticuleLevel: 1,
   largeButtons: false,
+  loudnessLayout: "stereo:0",
+  loudnessTarget: -23,
+  tpLimit: -1,
   keys: Object.fromEntries(ACTIONS.map(([id, , key]) => [id, key])),
 };
 
@@ -85,6 +88,9 @@ export class SettingsUI {
     this.s = loadSettings();
     applySettings(this.s);
     this.bind();
+    // The backend forgets the loudness layout when the app restarts; send it once.
+    if (app.audio) app.audio.settings.layout = null;
+    this.applyAudio();
     document.addEventListener("keydown", (ev) => this.onKey(ev));
   }
 
@@ -92,7 +98,21 @@ export class SettingsUI {
     Object.assign(this.s, patch);
     saveSettings(this.s);
     applySettings(this.s);
+    this.applyAudio();
     this.app.dirty = true;
+  }
+
+  /** Pass the audio settings to the meters and to the backend. */
+  applyAudio() {
+    const audio = this.app.audio;
+    if (!audio) return;
+    audio.settings.target = Number(this.s.loudnessTarget);
+    audio.settings.tpLimit = Number(this.s.tpLimit);
+    const [layout, pair] = String(this.s.loudnessLayout).split(":");
+    if (audio.settings.layout !== this.s.loudnessLayout) {
+      audio.settings.layout = this.s.loudnessLayout;
+      this.app.invoke("set_audio_options", { layout, pair: Number(pair) || 0 }).catch(() => {});
+    }
   }
 
   bind() {
@@ -106,6 +126,21 @@ export class SettingsUI {
     grat.addEventListener("change", () => this.update({ graticule: grat.value }));
     level.addEventListener("input", () => this.update({ graticuleLevel: Number(level.value) }));
     large.addEventListener("change", () => this.update({ largeButtons: large.checked }));
+    const lLayout = el("set-loudness-layout"), lTarget = el("set-loudness-target"), tp = el("set-tp-limit");
+    for (let i = 0; i < 8; i++) lLayout.append(new Option(`Channels ${i * 2 + 1}–${i * 2 + 2} (stereo)`, `stereo:${i}`));
+    lLayout.append(new Option("5.1 on channels 1–6 (L R C LFE Ls Rs)", "5.1"));
+    lLayout.append(new Option("7.1 on channels 1–8", "7.1"));
+    const syncAudio = () => {
+      lLayout.value = this.s.loudnessLayout;
+      lTarget.value = String(this.s.loudnessTarget);
+      tp.value = String(this.s.tpLimit);
+    };
+    syncAudio();
+    lLayout.addEventListener("change", () => this.update({ loudnessLayout: lLayout.value }));
+    lTarget.addEventListener("change", () => this.update({ loudnessTarget: Number(lTarget.value) }));
+    tp.addEventListener("change", () => this.update({ tpLimit: Number(tp.value) }));
+    // Applied once the app has its audio state (see the constructor).
+    this.syncAudio = syncAudio;
     el("save-layout-png").addEventListener("click", () => this.actions.saveLayout());
     el("settings-reset").addEventListener("click", () => {
       this.s = structuredClone(DEFAULTS);
@@ -115,6 +150,8 @@ export class SettingsUI {
       grat.value = this.s.graticule;
       level.value = this.s.graticuleLevel;
       large.checked = false;
+      this.syncAudio();
+      this.applyAudio();
       this.renderKeys();
       this.app.dirty = true;
     });
@@ -179,6 +216,15 @@ export class SettingsUI {
 }
 
 /** Fill the signal-path section of the help sheet from the current state. */
+function audioLayoutName(app) {
+  const l = app.audio && app.audio.settings.layout;
+  if (!l || l.startsWith("stereo")) {
+    const pair = Number(String(l || "stereo:0").split(":")[1]) || 0;
+    return `channels ${pair * 2 + 1}–${pair * 2 + 2}`;
+  }
+  return l;
+}
+
 export function renderSignalPath(container, app) {
   const s = app.status || {};
   const lut = s.lut;
@@ -193,6 +239,7 @@ export function renderSignalPath(container, app) {
     ["Colour matrix", s.matrix || "–"],
     ["Scopes", "Waveform, vectorscope and histograms at full resolution; colour scopes on a 640 × 360 sample"],
     ["Picture", lut && lut.view ? `Preview with LUT ${lut.name}` : "Preview without LUT"],
+    ["Audio", s.audioChannels ? `${s.audioChannels} channels at 48 kHz, every sample measured; loudness of ${audioLayoutName(app)}` : "No audio"],
   ];
   container.innerHTML = "";
   steps.forEach(([name, value]) => {

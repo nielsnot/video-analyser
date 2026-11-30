@@ -12,7 +12,7 @@ Video Analyser is the standalone successor to [obs-video-analyser](https://githu
 
 *Picture with zebra (black-and-white stripes above 100 %, blue below 2 %) and focus peaking; false colour with the share per band; a level marker on the waveform and a hue/saturation marker on the vectorscope.*
 
-> **Status: v0.6.0, phases 1, 2, 3, 5, 6 and 7 of the [roadmap](ROADMAP.md)** (audio, phase 4, comes later). The analysis, test patterns and UI work and are covered by tests. Capture from a real DeckLink/UltraStudio device is implemented, but has not yet been verified on hardware.
+> **Status: v0.7.0, all seven phases of the [roadmap](ROADMAP.md).** The analysis, test patterns and UI work and are covered by tests. Capture from a real DeckLink/UltraStudio device is implemented, but has not yet been verified on hardware.
 
 ---
 
@@ -41,6 +41,7 @@ Video Analyser is the standalone successor to [obs-video-analyser](https://githu
 - **Automatic format detection.** When the source changes resolution, frame rate or scan mode (for example from 1080i50 to 1080p25), the app reconfigures the input on the fly.
 - **Input selection.** SDI or HDMI, or whatever is configured in Blackmagic Desktop Video Setup.
 - **No-signal detection** instead of a frozen picture.
+- **Embedded audio:** up to 16 channels (SDI) or 8 (HDMI) at 48 kHz, 32-bit, captured together with each frame.
 - **Works with current and older SDKs.** The build script detects whether your SDK uses the newer `IDeckLinkVideoBuffer` API (SDK 14.3 and later) and picks the matching code path.
 
 ### Free layout
@@ -157,6 +158,23 @@ All colour scopes use a 640 × 360 sample of the picture and respect the regions
 - **Keyboard shortcuts** for start/stop, snapshot, record, edit layout, region tools, qualifier, library, PNG export, settings and help. Click a key in Settings to change it; **Esc** closes sheets and drawing tools.
 - **Help** (? icon) shows the **signal path**: which source, matrix, LUT, regions and qualifier are in use, in order. Every scope has an **i** button with a short explanation of what it shows and how to read it.
 
+### Audio
+
+![Audio meters with loudness bars, loudness timeline, goniometer, 7.1 surround meter and third-octave spectrum](docs/audio.png)
+
+*The test signal's audio: EBU line-up tone on channels 1–2, other tones and noise on 3–6 and an inverted pair on 7–8, which the surround meter flags with a correlation of −1.*
+
+Every audio sample is measured, even when the picture analysis skips frames.
+
+- **Audio meters:** a bar per channel with **true peak** (dBTP, 4× oversampled) or sample peak, two-second peak hold, alignment level (−18 dBFS), permitted maximum level (−9 dBFS) and the true-peak limit, with an over counter. Optional **M / S / I loudness bars** on the EBU +9 scale.
+- **Loudness (EBU R128 / ITU-R BS.1770-4):** momentary, short-term, **integrated** (with the −70 LUFS and −10 LU gates), **loudness range (LRA)** and maximum true peak, plus a **loudness timeline** of up to an hour with the target and its ±1 LU tolerance. Reset at any time.
+- **Loudness channels:** a stereo pair, **5.1** (L R C LFE Ls Rs, surrounds weighted +1.5 dB, LFE left out) or **7.1**. Target **−23 LUFS** (EBU R128), −24 LKFS (ATSC A/85), −16 or −14 LUFS; true-peak limit −1, −2 or 0 dBTP (all in Settings).
+- **Goniometer and phase:** left against right of any pair, with automatic or fixed zoom and afterglow, and a **phase correlation** meter.
+- **Surround (room):** every speaker of a 5.1 or 7.1 mix at its position around the listener, the LFE as its own bar, and the phase correlation of the front, surround and rear pairs.
+- **Audio spectrum:** third-octave RTA bars, a fine log-frequency line or a **waterfall**, with peak hold and fast/medium/slow response; source is the mono sum of a pair or a single channel.
+- **A/V sync:** finds a flash in the picture and a beep in the sound and shows the offset in milliseconds and frames against the **EBU R37** tolerance (sound at most 40 ms early or 60 ms late). Works with the A/V sync test pattern, also after it has gone through your own chain.
+- **Side panel:** channels, short-term and integrated loudness, maximum true peak and the A/V offset.
+
 ### Measurements (side panel)
 - **Measuring:** the whole picture, or the share selected by regions and qualifier.
 - **Signal:** source, detected video mode and frame rate, resolution, source bit depth (8/10/12-bit) and YUV/RGB, colour matrix, frames analysed vs. received.
@@ -175,7 +193,8 @@ All 1920 × 1080 at 25 fps, generated as real 10-bit YCbCr, so you can try every
 - **Steps** from −7 % to 109 %.
 - **PLUGE** (−2 %, +2 % and +4 % on black, plus white).
 - **Skin tones:** six skin patches on mid grey.
-- **A/V sync flash:** a white flash once per second with a progress bar (the matching audio beep comes with audio support).
+- **A/V sync flash:** a white flash and a 1 kHz beep once per second, on exactly the same frame.
+- **Audio (all other patterns, 8 channels):** EBU line-up tone on 1–2 (1 kHz at −18 dBFS, left interrupted for 250 ms every 3 s, so you can tell left from right), 500 Hz on 3, 60 Hz on 4 (LFE), uncorrelated noise on 5–6, and a 400 Hz tone on 7–8 with 8 inverted, to show what a phase problem looks like.
 - **Colour chart:** the 24 ColorChecker patches at their published sRGB values, for trying the colour chart scope.
 
 ### Performance
@@ -264,8 +283,9 @@ cargo test --manifest-path src-tauri/Cargo.toml
 7. **Add markers:** double-click a waveform or vectorscope.
 8. **Compare:** click **Snapshot**; the frame becomes the pink reference. On a picture panel, set **Compare with the reference snapshot** to **Wipe** or **Blend**. **Library** lists the snapshots.
 9. **Apply a LUT:** click **LUT**, load a `.cube` file and choose whether it applies to the picture, the scopes, or both.
-10. **Record:** set the format and quality under ⚙ next to **Record**, then click **Record**. Click again to stop; the notification shows where the file was saved.
+10. **Record:** set the format, quality and audio tracks under ⚙ next to **Record**, then click **Record**. Click again to stop; the notification shows where the file was saved.
 11. **Colour matrix:** leave on **Auto** unless your source uses a different matrix than its resolution suggests.
+12. **Audio:** add audio scopes with **+ Add scope**. Choose which channels count for loudness, the target and the true-peak limit in **Settings**.
 
 ---
 
@@ -303,10 +323,12 @@ cargo test --manifest-path src-tauri/Cargo.toml
 UltraStudio / DeckLink
         │  v210 (10-bit YCbCr 4:2:2)
         ▼
-C++ shim (DeckLink SDK)          format detection, SDI/HDMI, no-signal flag
-        │  raw frame pointer (callback)
+C++ shim (DeckLink SDK)          format detection, SDI/HDMI, no-signal flag, embedded audio
+        │  raw frame + audio pointers (callback)
         ▼
-FrameSink ──► single-slot handoff ──► analysis (Rust, one band per CPU core)
+FrameSink ──► audio meter (every sample: peaks, loudness, phase, A/V sync)
+          ──► recorder (every frame and all audio, through FFmpeg)
+          ──► single-slot handoff ──► analysis (Rust, one band per CPU core)
                                        decode v210 → Y, Cb, Cr, R, G, B per pixel
                                        waveforms · vectorscope · histograms
                                        preview · min/max · out-of-range counts
@@ -321,6 +343,7 @@ Web UI (HTML / Canvas)           layout, scope rendering, side panel
 4. **Selection.** When regions or a qualifier are active, each line is filtered first and only the selected pixels go into the measurements; the qualifier uses a precomputed table over Cb/Cr, so it costs one lookup per pixel.
 5. **Transfer.** The UI asks for a frame together with a bit mask of what its panels need (picture, waveform channels, vectorscope, histograms). The backend sends only those parts, as one binary message.
 6. **Display.** Each panel draws its own part of the data on a canvas, with its own graticule and settings.
+7. **Audio.** Each audio packet goes straight to the audio meter: K-weighting and 100 ms blocks for loudness, a 4× polyphase filter for true peak, and smoothed correlation sums per pair. The UI polls the results about 30 times a second while an audio scope is visible; the spectrum (8192-point FFT, Blackman–Harris window) is computed when asked for. For A/V sync, the mean luma of each frame is checked for a flash just before that frame's audio is processed, so both events share one clock: the audio sample count.
 
 ---
 
@@ -342,6 +365,7 @@ video-analyser/
 │       ├── settings.js           settings, keyboard shortcuts and the signal path
 │       ├── exporter.js           PNG export and copy of a scope or the whole layout
 │       ├── colormath.js          Lab and Delta E 2000
+│       ├── audio.js              audio polling, meter ballistics, peak hold, loudness timeline
 │       └── scopes/
 │           ├── common.js         shared drawing helpers and colour maths
 │           ├── preview.js        picture
@@ -355,6 +379,8 @@ video-analyser/
 │           ├── faces.js          skin area analysis
 │           ├── colorchart.js     colour chart analysis
 │           ├── info.js           timecode, clock and labels
+│           ├── audiometer.js, loudness.js, goniometer.js, surround.js, spectrum.js, avsync.js
+│           ├── audioplot.js      shared helpers for the audio scopes
 │           ├── plot.js           shared helpers for x/y plots
 │           └── index.js          scope registry
 ├── src-tauri/
@@ -368,6 +394,7 @@ video-analyser/
 │   │   ├── analysis.rs           v210 decoding, all measurements, binary encoding (+ tests)
 │   │   ├── selection.rs          regions and qualifier applied per pixel (+ tests)
 │   │   ├── lut.rs                .cube parsing and the YCbCr LUT table (+ tests)
+│   │   ├── audio.rs              peaks, true peak, EBU R128 loudness, correlation, spectrum, A/V sync (+ tests)
 │   │   ├── recorder.rs           recording through FFmpeg (+ tests with a real FFmpeg)
 │   │   ├── files.rs              saving files from the UI (+ tests)
 │   │   └── testsignal.rs         test pattern generator (+ tests)
@@ -393,7 +420,10 @@ video-analyser/
 | **"Frames analysed" is far below "frames received"** | The analysis can't keep up. Use an optimised build (`npm run build`, or `npm run dev -- --release`), or close panels you don't need. |
 | **The layout looks wrong** | Click **Edit layout** → **Reset layout**. |
 | **"FFmpeg was not found"** | Install FFmpeg (see Requirements) or enter its full path in the recording settings (⚙ next to **Record**). **Check FFmpeg** shows which one is used. On macOS, apps started from the Finder don't see your shell's PATH; the usual Homebrew locations are checked automatically. |
-| **"Frames dropped" while recording** | The encoder can't keep up. Use H.264, a higher quality number, or close other heavy apps. |
+| **"Frames dropped" while recording** | The encoder can't keep up. Use H.264, a higher quality number, or close other heavy apps. A dropped frame is replaced by a repeat of the next one, so the sound stays in sync. |
+| **The audio meters stay empty** | Check that the source carries embedded audio and that the side panel shows an **Audio** section. HDMI sources only offer 8 channels. |
+| **Loudness reads about 3 dB too high or low** | Check **Loudness of** in Settings: a mono signal on one channel of a pair reads 3 dB lower than the same signal on both channels, as BS.1770 prescribes. |
+| **A/V sync shows nothing** | The measurement needs a white flash and a beep at the same moment, at least 200 ms of silence before the beep, and the beep on the loudness channels. |
 | **The LUT makes super-whites disappear** | Expected: a `.cube` LUT only covers 0–100 %. Apply the LUT to the picture only if you want to keep measuring the original signal. |
 | **Where did the `.cube` file go?** | Into your Downloads folder; the notification at the bottom left shows the full path. |
 | **The scopes look empty after drawing a region** | The region or qualifier may exclude everything. Check "Measuring" in the side panel, click **Clear**, or switch the qualifier off. |
@@ -409,7 +439,9 @@ video-analyser/
 - **8-bit sources** are captured as v210 too. The values are correct; the extra precision is just zero bits.
 - **The picture preview is downscaled** to 640 pixels wide and uses point sampling; the measurements always use every pixel. Zebra, false colour and the gamut warning are drawn on the preview's samples; focus peaking is measured at full resolution.
 - **The `.cube` export covers 0–100 % only**, because a normalised LUT cannot hold super-blacks and super-whites.
-- **No audio yet** (planned for phase 4), so recordings have no sound.
+- **Audio is 48 kHz PCM only.** Dolby E or other data in the audio channels is measured as if it were sound.
+- **The A/V sync measurement needs a flash and a beep;** it doesn't estimate the offset of ordinary programme material.
+- **Recorded audio is AAC** (256 kbit/s per stereo pair), not PCM.
 - **Snapshots are kept in memory** until the app closes; a snapshot's PNG is the 640-pixel-wide preview.
 - **Recording needs FFmpeg** installed separately; hardware encoders are not used yet.
 - **Faces is colour-based:** it analyses the largest skin-coloured area, not a detected face.
@@ -438,7 +470,7 @@ The full plan is in [ROADMAP.md](ROADMAP.md). In short:
 1. ✅ **Foundation:** picture, free layout, waveform, vectorscope, histogram, test patterns
 2. ✅ **Picture overlays and selection:** zebra, focus peaking, false colour, regions of interest, qualifier, markers
 3. ✅ **Colour scopes:** CIE diagram, diamond, sat/lum, line and channel plots, skin tone, colour balance, quad balance, colour inspector
-4. **Audio** (later): meters with EBU R128, phase and goniometer, spectrum, A/V sync
+4. ✅ **Audio:** meters with EBU R128 loudness, goniometer, surround meter, spectrum, A/V sync, audio in recordings
 5. ✅ **Compare and record:** snapshots, reference compare, 3D LUTs, recording to H.264 / H.265
 6. ✅ **Advanced analysis:** 3D views, skin area analysis, colour chart analysis, timecode
 7. ✅ **Finishing:** settings, PNG export, keyboard shortcuts, built-in help
