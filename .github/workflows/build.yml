@@ -18,11 +18,15 @@ jobs:
         include:
           - os: windows-latest
             bundles: nsis
-          - os: macos-latest
+          # A pinned image instead of macos-latest, so a label migration can't
+          # change the build. One universal app runs on Apple Silicon and Intel.
+          - os: macos-15
             bundles: app
+            target: universal-apple-darwin
           - os: ubuntu-22.04
             bundles: deb
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -37,6 +41,8 @@ jobs:
           node-version: 22
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target == 'universal-apple-darwin' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -49,10 +55,12 @@ jobs:
         run: npm install
 
       - name: Build app
-        run: npx tauri build --bundles ${{ matrix.bundles }}
+        run: npx tauri build --bundles ${{ matrix.bundles }} ${{ matrix.target && format('--target {0}', matrix.target) || '' }}
 
       - uses: actions/upload-artifact@v4
         with:
           name: video-analyser-${{ runner.os }}-testsignal-only
-          path: src-tauri/target/release/bundle/
+          path: |
+            src-tauri/target/release/bundle/
+            src-tauri/target/universal-apple-darwin/release/bundle/
           if-no-files-found: warn
