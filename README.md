@@ -19,6 +19,7 @@ Video Analyser is the standalone successor to [obs-video-analyser](https://githu
 ## Contents
 
 - [Features](#features)
+- [Download](#download)
 - [Supported hardware](#supported-hardware)
 - [Requirements](#requirements)
 - [Building and running](#building-and-running)
@@ -28,7 +29,7 @@ Video Analyser is the standalone successor to [obs-video-analyser](https://githu
 - [Project structure](#project-structure)
 - [Troubleshooting](#troubleshooting)
 - [Known limitations](#known-limitations)
-- [Continuous integration](#continuous-integration)
+- [Continuous integration and releases](#continuous-integration-and-releases)
 - [Roadmap](#roadmap)
 
 ---
@@ -208,6 +209,18 @@ All 1920 × 1080 at 25 fps, generated as real 10-bit YCbCr, so you can try every
 - One codebase for **Windows, macOS and Linux**, built with [Tauri 2](https://tauri.app): a Rust backend with a web-based UI.
 - Native installers: `.exe` / `.msi` on Windows, `.app` / `.dmg` on macOS, `.deb` / AppImage on Linux.
 - Builds without the DeckLink SDK too (test patterns only), which is what CI uses.
+
+---
+
+## Download
+
+Ready-made installers are on the [Releases](../../releases) page: Windows (`.exe` or `.msi`), macOS (one `.dmg` for Apple Silicon and Intel) and Linux (`.deb`, `.rpm` or `.AppImage`).
+
+- Install **Blackmagic Desktop Video**, the driver for the capture card. The app talks to the card through it; you don't need the SDK.
+- For recording, install **FFmpeg** (see [Requirements](#requirements)).
+- The builds are not signed. **Windows:** click *More info* → *Run anyway*. **macOS:** right-click the app → *Open*, or run `xattr -cr "/Applications/Video Analyser.app"` once.
+
+To build it yourself, see [Building and running](#building-and-running).
 
 ---
 
@@ -454,13 +467,31 @@ video-analyser/
 
 ---
 
-## Continuous integration
+## Continuous integration and releases
 
 GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)) runs on every push to `main` and on every pull request:
 
 - Unit tests on Windows, macOS and Linux
-- Full app build: NSIS installer (Windows), `.app` (macOS), `.deb` (Linux)
-- The builds are uploaded as workflow artifacts (test patterns only)
+- Full app build: NSIS installer (Windows), universal `.app` (macOS), `.deb` (Linux), uploaded as workflow artifacts
+- With DeckLink support when the SDK repository is available (see below), so the capture code is compiled on every platform too
+
+GitHub's Mac runners are sometimes all busy; a job that gets no runner is re-run automatically ([`retry-macos.yml`](.github/workflows/retry-macos.yml)).
+
+### DeckLink SDK for the builds
+
+The SDK is needed to compile, not to run, and it may not be committed here. The workflows check it out from a **private repository**:
+
+1. Create a private repository named `decklink-sdk` under the same account.
+2. Upload the SDK's `Win`, `Mac` and `Linux` folders to it (only their `include` folders are needed).
+3. Create a fine-grained personal access token with **read-only access to the contents of that one repository**.
+4. In this repository, add it as the Actions secret `DECKLINK_SDK_TOKEN` (Settings → Secrets and variables → Actions). A different repository name can be set with the variable `DECKLINK_SDK_REPO`.
+
+### Making a release
+
+1. Raise the version in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json` (all three the same), and merge that to `main`.
+2. Tag it and push the tag, for example `git tag v0.8.0 && git push origin v0.8.0`.
+3. [`release.yml`](.github/workflows/release.yml) checks the version numbers, creates a **draft release** and builds the installers for all three platforms with DeckLink support into it.
+4. Check the draft on the Releases page and click **Publish release**.
 
 ---
 

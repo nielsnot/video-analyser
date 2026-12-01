@@ -1,0 +1,126 @@
+name: release
+
+# Builds the installers for Windows, macOS (universal) and Linux with DeckLink
+# support and attaches them to a draft release. Start it by pushing a tag that
+# matches the version in package.json, for example:
+#
+#   git tag v0.7.1 && git push origin v0.7.1
+#
+# Needs the secret DECKLINK_SDK_TOKEN (read access to the private SDK
+# repository, by default <owner>/decklink-sdk; override with the repository
+# variable DECKLINK_SDK_REPO). Check the draft on GitHub, then publish it.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  SDK_REPO: ${{ vars.DECKLINK_SDK_REPO || format('{0}/decklink-sdk', github.repository_owner) }}
+
+jobs:
+  create-release:
+    runs-on: ubuntu-latest
+    outputs:
+      id: ${{ steps.release.outputs.id }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the tag against the version
+        run: |
+          version=$(node -p "require('./package.json').version")
+          conf=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          cargo=$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -n 1)
+          echo "tag $GITHUB_REF_NAME, package.json $version, tauri.conf.json $conf, Cargo.toml $cargo"
+          if [ "$GITHUB_REF_NAME" != "v$version" ] || [ "$conf" != "$version" ] || [ "$cargo" != "$version" ]; then
+            echo "::error::The tag must be v$version and all three version numbers must match."
+            exit 1
+          fi
+
+      - name: Check that the DeckLink SDK is available
+        env:
+          SDK_TOKEN: ${{ secrets.DECKLINK_SDK_TOKEN }}
+        run: |
+          if [ -z "$SDK_TOKEN" ]; then
+            echo "::error::The secret DECKLINK_SDK_TOKEN is missing. Without the SDK the release would only have the test signal."
+            exit 1
+          fi
+
+      - name: Create the draft release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<'NOTES'
+          ## Downloads
+
+          | | File |
+          |---|---|
+          | **Windows** 10/11 | `Video.Analyser_…_x64-setup.exe` (or the `.msi`) |
+          | **macOS** 11 or newer, Apple Silicon and Intel | `Video.Analyser_…_universal.dmg` |
+          | **Linux** | `.deb` (Debian, Ubuntu), `.rpm` (Fedora) or `.AppImage` (others) |
+
+          ## Before you start
+
+          - Install **Blackmagic Desktop Video** (the driver for the capture card). The app uses it to talk to the card; nothing else from Blackmagic is needed.
+          - For recording, install **FFmpeg** (`winget install ffmpeg`, `brew install ffmpeg` or `sudo apt install ffmpeg`).
+          - The builds are not signed. **Windows:** click *More info* → *Run anyway*. **macOS:** right-click the app → *Open*, or run `xattr -cr "/Applications/Video Analyser.app"` once.
+
+          The side panel shows "DeckLink support: yes" at the bottom when capture support is included.
+          NOTES
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --title "Video Analyser $GITHUB_REF_NAME" --notes-file notes.md -R "$GITHUB_REPOSITORY"
+          id=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$GITHUB_REF_NAME\") | .id" | head -n 1)
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: create-release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            args: ""
+          - os: macos-15
+            args: --target universal-apple-darwin
+          - os: ubuntu-22.04
+            args: ""
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential libssl-dev libayatana-appindicator3-dev librsvg2-dev patchelf xdg-utils
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - uses: ./.github/actions/decklink-sdk
+        with:
+          token: ${{ secrets.DECKLINK_SDK_TOKEN }}
+          repository: ${{ env.SDK_REPO }}
+
+      - name: Install Tauri CLI
+        run: npm install
+
+      - uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          releaseId: ${{ needs.create-release.outputs.id }}
+          args: ${{ matrix.args }}

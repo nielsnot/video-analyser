@@ -1,0 +1,37 @@
+name: DeckLink SDK
+description: >
+  Checks out the Blackmagic DeckLink SDK from a private repository and points
+  DECKLINK_SDK_DIR at it, so the build includes capture support. The SDK is
+  only needed to compile; it is not shipped with the app.
+inputs:
+  token:
+    description: Token with read access to the SDK repository (secrets.DECKLINK_SDK_TOKEN).
+    required: true
+  repository:
+    description: The private repository that holds the SDK.
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v4
+      with:
+        repository: ${{ inputs.repository }}
+        token: ${{ inputs.token }}
+        path: .decklink-sdk
+    - name: Point the build at the SDK
+      shell: bash
+      run: |
+        case "$RUNNER_OS" in
+          Windows) want="Win/include/DeckLinkAPI.idl" ;;
+          macOS)   want="Mac/include/DeckLinkAPI.h" ;;
+          *)       want="Linux/include/DeckLinkAPI.h" ;;
+        esac
+        file=$(find "$GITHUB_WORKSPACE/.decklink-sdk" -path "*/$want" | head -n 1)
+        if [ -z "$file" ]; then
+          echo "::error::$want was not found in ${{ inputs.repository }}. Upload the SDK's Win, Mac and Linux folders (at least their include folders)."
+          exit 1
+        fi
+        root=$(dirname "$(dirname "$(dirname "$file")")")
+        if [ "$RUNNER_OS" = "Windows" ]; then root=$(cygpath -w "$root"); fi
+        echo "DeckLink SDK found in $root"
+        echo "DECKLINK_SDK_DIR=$root" >> "$GITHUB_ENV"
