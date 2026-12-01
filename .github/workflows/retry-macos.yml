@@ -1,0 +1,39 @@
+name: retry jobs without a runner
+
+# GitHub's hosted Mac runners are sometimes all busy. A job that doesn't get a
+# runner within about 15 minutes is cancelled with "The job was not acquired
+# by Runner of type hosted", which has nothing to do with the code. This
+# workflow re-runs such jobs, up to three extra attempts.
+# Note: workflow_run workflows only run from the default branch.
+
+on:
+  workflow_run:
+    workflows: [build]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 4
+    runs-on: ubuntu-latest
+    steps:
+      - name: Re-run jobs that never got a runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          # Only jobs that were cancelled before a runner picked them up; real
+          # failures (a broken build or test) are left alone.
+          stuck=$(gh api "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs" \
+            --jq '[.jobs[] | select(.conclusion == "cancelled" and ((.runner_name // "") == ""))] | length')
+          failed=$(gh api "repos/$REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs" \
+            --jq '[.jobs[] | select(.conclusion == "failure")] | length')
+          echo "Jobs without a runner: $stuck, real failures: $failed"
+          if [ "$stuck" -gt 0 ] && [ "$failed" -eq 0 ]; then
+            sleep 60
+            gh run rerun "$RUN" --failed -R "$REPO"
+          fi
