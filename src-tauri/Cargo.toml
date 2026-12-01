@@ -1,6 +1,6 @@
 [package]
 name = "video-analyser"
-version = "0.7.0"
+version = "0.7.1"
 description = "Video scopes for Blackmagic DeckLink / UltraStudio capture, including super-whites and super-blacks"
 authors = ["nielsnot"]
 edition = "2021"

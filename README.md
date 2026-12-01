@@ -12,7 +12,7 @@ Video Analyser is the standalone successor to [obs-video-analyser](https://githu
 
 *Picture with zebra (black-and-white stripes above 100 %, blue below 2 %) and focus peaking; false colour with the share per band; a level marker on the waveform and a hue/saturation marker on the vectorscope.*
 
-> **Status: v0.7.0, all seven phases of the [roadmap](ROADMAP.md).** The analysis, test patterns and UI work and are covered by tests. Capture from a real DeckLink/UltraStudio device is implemented, but has not yet been verified on hardware.
+> **Status: v0.7.1, all seven phases of the [roadmap](ROADMAP.md).** The analysis, test patterns and UI work and are covered by tests. Capture from a real DeckLink/UltraStudio device is implemented, but has not yet been verified on hardware.
 
 ---
 
@@ -190,6 +190,7 @@ Every audio sample is measured, even when the picture analysis skips frames.
 All 1920 × 1080 at 25 fps, generated as real 10-bit YCbCr, so you can try every scope without hardware:
 - **Ramp + limits:** luma ramp from −6.8 % to 109 %, bars at −4 / 0 / 50 / 100 / 105 / 109 %, and a moving 104 % bar.
 - **Colour bars (EBU 100/0/75/0)** with 100 % saturated primaries and a strip of limit levels (−7 % to 109 %).
+- **SMPTE colour bars (RP 219):** the HD bars as defined by SMPTE: 75 % bars on 40 % grey, 100 % cyan, blue, yellow and red side panels, 75 % white, a 0–100 % luma ramp, and a bottom row with 100 % white and the −2 %, +2 % and +4 % PLUGE bars. Its line-up tone is 1 kHz at −20 dBFS (SMPTE RP 155) on channels 1–2, without the EBU left ident.
 - **Steps** from −7 % to 109 %.
 - **PLUGE** (−2 %, +2 % and +4 % on black, plus white).
 - **Skin tones:** six skin patches on mid grey.
