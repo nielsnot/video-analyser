@@ -27,6 +27,8 @@ jobs:
             bundles: deb
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    env:
+      SDK_TOKEN: ${{ secrets.DECKLINK_SDK_TOKEN }}
     steps:
       - uses: actions/checkout@v4
 
@@ -47,6 +49,16 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+
+      # Compile with DeckLink support when the SDK repository is available
+      # (secret DECKLINK_SDK_TOKEN), so the capture code is checked as well.
+      # Pull requests from forks don't get the secret and build without it.
+      - name: DeckLink SDK (when available)
+        if: env.SDK_TOKEN != ''
+        uses: ./.github/actions/decklink-sdk
+        with:
+          token: ${{ env.SDK_TOKEN }}
+          repository: ${{ vars.DECKLINK_SDK_REPO || format('{0}/decklink-sdk', github.repository_owner) }}
 
       - name: Unit tests
         run: cargo test --manifest-path src-tauri/Cargo.toml

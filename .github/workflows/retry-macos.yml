@@ -8,7 +8,7 @@ name: retry jobs without a runner
 
 on:
   workflow_run:
-    workflows: [build]
+    workflows: [build, release]
     types: [completed]
 
 permissions:
