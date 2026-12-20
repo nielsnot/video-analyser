@@ -8,6 +8,13 @@ export const MAX_CODE = 1019; // highest code (109 %)
 export const pctToCode = (p) => BLACK + (p / 100) * (WHITE - BLACK);
 export const codeToPct = (c) => ((c - BLACK) / (WHITE - BLACK)) * 100;
 
+/**
+ * Graticule colour and brightness: `color` and `base` come from Settings,
+ * `level` from the panel being drawn (Grat in its quick bar; 1 = normal).
+ */
+export const GRAT = { color: [255, 255, 255], base: 1, level: 1 };
+const grat = (a) => `rgba(${GRAT.color.join(",")},${Math.min(1, a * GRAT.base * GRAT.level).toFixed(3)})`;
+
 export const COLORS = {
   // Trace colours per channel (Y, Cb, Cr, R, G, B). Luma is neutral: in this
   // app colour always means a colour channel or an alarm.
@@ -21,11 +28,19 @@ export const COLORS = {
   ],
   warnTrace: [245, 165, 36],
   zone: "rgba(245, 165, 36, 0.07)",
-  grid: "rgba(255,255,255,0.07)",
-  gridMajor: "rgba(255,255,255,0.17)",
-  gridLimit: "rgba(255,255,255,0.42)",
+  get grid() {
+    return grat(0.07);
+  },
+  get gridMajor() {
+    return grat(0.17);
+  },
+  get gridLimit() {
+    return grat(0.42);
+  },
   limit: "rgba(245, 165, 36, 0.75)",
-  r103: "rgba(255, 255, 255, 0.32)",
+  get r103() {
+    return grat(0.32);
+  },
   label: "#8f8f8f",
   warn: "#f5a524",
   // Reference (snapshot) traces.

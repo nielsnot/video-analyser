@@ -32,7 +32,7 @@ export function orbit(kind, e, state) {
     cam.zoom = Math.max(0.3, Math.min(6, cam.zoom * Math.exp(-e.ev.deltaY * 0.0015)));
     return true;
   }
-  if (kind === "dblclick") {
+  if (kind === "reset") {
     Object.assign(cam, { yaw: -35, pitch: 22, zoom: 1, panX: 0, panY: 0 });
     return true;
   }
@@ -122,4 +122,4 @@ export function label3(ctx, P, pos, text, dpr, color = COLORS.label) {
   ctx.fillText(text, x, y);
 }
 
-export const HINT = "Drag to rotate, Shift + drag to move, scroll to zoom, double-click to reset";
+export const HINT = "Drag to rotate, Shift + drag to move, scroll to zoom; Reset (in the bar at the bottom while hovering) goes back to the starting view";

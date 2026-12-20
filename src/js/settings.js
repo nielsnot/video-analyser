@@ -1,7 +1,7 @@
 // App settings (status colours, graticule, button size), keyboard shortcuts
 // and the help sheet with the signal path.
 
-import { COLORS, TEXT } from "./scopes/common.js";
+import { COLORS, TEXT, GRAT } from "./scopes/common.js";
 
 const KEY = "videoAnalyser.settings.v1";
 
@@ -94,10 +94,8 @@ export function applySettings(s) {
   COLORS.zone = rgb(pal.warn, 0.07);
   const g = GRATICULE[s.graticule] || GRATICULE.white;
   const k = Number(s.graticuleLevel) || 1;
-  COLORS.grid = rgb(g, 0.07 * k);
-  COLORS.gridMajor = rgb(g, 0.17 * k);
-  COLORS.gridLimit = rgb(g, Math.min(1, 0.42 * k));
-  COLORS.r103 = rgb(g, Math.min(1, 0.32 * k));
+  GRAT.color = [...g];
+  GRAT.base = k;
   document.documentElement.style.setProperty("--amber", rgb(pal.warn));
   document.body.classList.toggle("large-buttons", !!s.largeButtons);
   TEXT.scale = Number(s.textScale) || 1;
@@ -341,6 +339,7 @@ export class SettingsUI {
     if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
     if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
     if (ev.key === "Escape") {
+      if (this.app.layout && this.app.layout.escape()) return;
       for (const s of document.querySelectorAll(".sheet")) s.hidden = true;
       if (this.app.selection.tool !== "none") this.app.selection.setTool("none");
       return;

@@ -261,7 +261,8 @@ async fn check_ffmpeg(path: String) -> Result<serde_json::Value, String> {
         if path.trim().is_empty() { "FFmpeg was not found.".to_string() } else { format!("FFmpeg was not found at {path}.") }
     })?;
     let version = recorder::ffmpeg_version(&exe)?;
-    Ok(json!({ "path": exe.display().to_string(), "version": version }))
+    let bundled = recorder::bundled_ffmpeg().is_some_and(|b| b == exe);
+    Ok(json!({ "path": exe.display().to_string(), "version": version, "bundled": bundled }))
 }
 
 #[tauri::command]

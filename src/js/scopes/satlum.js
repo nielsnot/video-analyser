@@ -11,6 +11,7 @@ const SAT = [0, 150];
 
 export default {
   id: "satlum",
+  graticule: true,
   name: "Sat/Lum",
   help: "Saturation against luma for every sampled pixel. Shows whether very bright or very dark parts carry too much colour, which broadcast limits and some encoders don't like.",
   defaults: { colorize: true, gain: 1, limit: 100 },

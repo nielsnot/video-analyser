@@ -6,6 +6,7 @@ import { OVER, dbY, num, signedNum, bigValue, audioIdle } from "./audioplot.js";
 
 export default {
   id: "loudness",
+  graticule: true,
   name: "Loudness",
   help: "EBU R128 loudness of the channels chosen in Settings. M: momentary (400 ms), S: short-term (3 s), I: integrated over the whole programme since the start or the last reset (with the −70 LUFS and −10 LU gates), LRA: loudness range, the spread between quiet and loud parts. Max TP: highest true peak. The timeline shows short-term loudness (bright) and momentary loudness (grey) with the target and its ±1 LU tolerance.",
   defaults: { span: 300, momentary: true },

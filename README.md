@@ -65,10 +65,13 @@ Video Analyser is the standalone successor to [obs-video-analyser](https://githu
 - **Qualifier:** limit the analysis to a range of hue (vectorscope angle), saturation (relative to the 100 % bars) and luma. Set it in the **Qualifier** sheet, or drag across a hue or saturation histogram.
 - Regions and qualifier combine. The side panel shows how much of the picture is being measured.
 
-### Markers
-- **Waveform:** double-click to add a level marker (labelled in the current scale); right-click a marker to remove it.
-- **Vectorscope:** double-click to add a marker that shows its hue angle and saturation.
-- Markers are stored with the panel and remembered between sessions.
+### Quick controls, full screen and markers
+- **Quick controls:** hovering over a scope shows a bar along its bottom with the settings you change most, without opening ⚙. For example **Mark**, **Intensity** (trace brightness), **Grat** (graticule brightness of that scope), **Colors** (colour ring), trace style and zoom on the vectorscope; channels, arrangement and scale on the waveform; **Reset** view on the 3D scopes. Drag a slider up or down, scroll on it, or double-click it to reset it.
+- **Full screen:** double-click a scope, or click the arrows at the right of its quick bar. Double-click again or press **Esc** to go back to the layout.
+- **Markers:** click **Mark**, then click in the scope (hold Shift to place several).
+  - **Waveform:** a level marker, labelled in the current scale.
+  - **Vectorscope:** a marker that shows its hue angle and saturation.
+  - Right-click a marker to remove it. Markers are stored with the panel and remembered between sessions.
 
 ### Waveform
 - **Channels:** luma (Y), RGB, chroma (Cb/Cr), YCbCr or YRGB.
@@ -130,7 +133,8 @@ All colour scopes use a 640 × 360 sample of the picture and respect the regions
 - **3D LUT:** load a `.cube` LUT and apply it to the picture, to the scopes and measurements, or both. The LUT is resampled once into a table over the 10-bit YCbCr codes, so it costs one interpolation per pixel. **Bypass** (next to LUT, or the U key) switches it off and on again without unloading it, to compare with and without.
 - **Record** the incoming signal with FFmpeg to an MP4 file:
   - **H.264, 8-bit** (plays everywhere) or **H.265, 10-bit** (keeps every 10-bit level);
-  - adjustable quality (CRF), output folder (default Videos/Video Analyser) and FFmpeg location;
+  - FFmpeg comes with the installers, so recording works without installing anything; another FFmpeg can be chosen in the recording settings;
+  - adjustable quality (CRF) and output folder (default Videos/Video Analyser);
   - every captured frame is recorded, independent of the scopes; if the encoder can't keep up, frames are dropped and counted rather than stalling the capture;
   - super-whites and super-blacks are kept in the file (verified by decoding a test recording);
   - colour tags (Rec. 601 / 709 / 2020) and interlaced field order are written into the file;
@@ -142,7 +146,7 @@ All colour scopes use a 640 × 360 sample of the picture and respect the regions
 
 *The built-in ColorChecker pattern measured against the published values, the same frame as an RGB cube and as a Y'CbCr HectorScope, a time-of-day timecode and a picture relief.*
 
-- **3D colour space:** every pixel placed in an **RGB cube**, a **Y'CbCr cylinder** (HectorScope), **HSV** or **CIE Lab**. Drag to rotate, scroll to zoom, double-click to reset, or let it rotate on its own.
+- **3D colour space:** every pixel placed in an **RGB cube**, a **Y'CbCr cylinder** (HectorScope), **HSV** or **CIE Lab**. Drag to rotate, scroll to zoom, **Reset** in the quick bar, or let it rotate on its own.
 - **3D views:** a **3D waveform** (level against position, line by line), a **picture relief** (luma as height) and the **histogram over time** (the last few seconds as a stack of histograms).
 
 ### Skin and colour chart
@@ -171,7 +175,7 @@ All colour scopes use a 640 × 360 sample of the picture and respect the regions
 - **Settings** (sliders icon): colour-blind-friendly status colours (Okabe–Ito palette), graticule colour and brightness, and larger toolbar buttons. Settings are remembered.
 - **Per scope** (⚙ on the panel): **update rate** (every frame down to once a second), **Save as PNG** and **Copy image** to the clipboard.
 - **Save the whole layout as PNG**, composited from all panels (in Settings, or with a shortcut). Images go to Pictures/Video Analyser.
-- **Keyboard shortcuts** for start/stop, snapshot, record, edit layout, region tools, qualifier, library, PNG export, LUT bypass, side panel and help. Recording (**Shift+R**) and clearing the regions (**Shift+X**) need Shift, so a stray key press can't start a recording. Click a key in Settings to change it; **Esc** closes sheets and drawing tools.
+- **Keyboard shortcuts** for start/stop, snapshot, record, edit layout, region tools, qualifier, library, PNG export, LUT bypass, side panel and help. Recording (**Shift+R**) and clearing the regions (**Shift+X**) need Shift, so a stray key press can't start a recording. Click a key in Settings to change it; **Esc** closes sheets and drawing tools, and leaves full screen.
 - **Text in scopes** can be made larger in Settings, for a monitor further away.
 - **Hints:** hovering over a scope shows in its title bar what the mouse can do there (markers, dragging, following another face).
 - **Help** (? icon) shows the **signal path**: which source, matrix, LUT, regions and qualifier are in use, in order. Every scope has an **i** button with a short explanation of what it shows and how to read it.
@@ -234,7 +238,7 @@ All 1920 × 1080 at 25 fps, generated as real 10-bit YCbCr, so you can try every
 Ready-made installers are on the [Releases](../../releases) page: Windows (`.exe` or `.msi`), macOS (one `.dmg` for Apple Silicon and Intel) and Linux (`.deb`, `.rpm` or `.AppImage`).
 
 - Install **Blackmagic Desktop Video**, the driver for the capture card. The app talks to the card through it; you don't need the SDK.
-- For recording, install **FFmpeg** (see [Requirements](#requirements)).
+- Recording works out of the box: FFmpeg (with H.264 and H.265) comes with the app.
 - The builds are not signed. **Windows:** click *More info* → *Run anyway*. **macOS:** right-click the app → *Open*, or run `xattr -cr "/Applications/Video Analyser.app"` once.
 
 To build it yourself, see [Building and running](#building-and-running).
@@ -258,7 +262,9 @@ The primary target device is the **UltraStudio Recorder 3G** (Thunderbolt, 3G-SD
 | C++ toolchain | Visual Studio 2022 or Build Tools, workload **"Desktop development with C++"** (includes the Windows SDK and MIDL) | Xcode Command Line Tools (`xcode-select --install`) | `build-essential` |
 | WebView | WebView2 (included with Windows 10/11) | built in | `libwebkit2gtk-4.1-dev` and the other [Tauri prerequisites](https://tauri.app/start/prerequisites/) |
 | Blackmagic Desktop Video | driver installed | driver installed | driver installed |
-| FFmpeg (for recording only) | `winget install ffmpeg` | `brew install ffmpeg` | `sudo apt install ffmpeg` |
+| FFmpeg (for recording in a local build only) | `winget install ffmpeg` | `brew install ffmpeg` | `sudo apt install ffmpeg` |
+
+The installers ship their own FFmpeg: the build workflows download a static GPL build with libx264 and libx265 with [`scripts/fetch-ffmpeg.sh`](scripts/fetch-ffmpeg.sh) and bundle it as `video-analyser-ffmpeg`. See [`third_party/ffmpeg`](third_party/ffmpeg) for where it comes from and its license. A local `npm run dev` or `npm run build` uses an installed FFmpeg instead; run the script and build with `--config src-tauri/tauri.ffmpeg.conf.json` to bundle it too.
 
 The DeckLink SDK headers are included in [`third_party/decklink-sdk`](third_party/decklink-sdk) (SDK 12.0, from Blackmagic Design under the Boost Software License, as also used by OBS Studio), so there is nothing to download. The Desktop Video driver is backwards compatible with programs built against older SDKs.
 
@@ -297,7 +303,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 4. **Arrange the scopes.** Click **Edit layout**, then drag panels by their title bar, resize them from the bottom-right corner, change their type with the dropdown, add panels with **+ Add scope**, or remove them with **✕**. Click **Done** when finished.
 5. **Adjust a scope** with its ⚙ button: channels, arrangement, scale, targets, brightness and so on. On a picture panel this is where zebra, focus peaking, false colour and the gamut warning are.
 6. **Measure part of the picture:** click **Rectangle** or **Ellipse** and drag on a picture panel. Draw several to combine them, right-click one to remove it, or click **Clear**. Click **Qualifier** to limit the analysis to a hue, saturation and luma range.
-7. **Add markers:** double-click a waveform or vectorscope.
+7. **Hover over a scope** for its quick controls; click **Mark** and then click in a waveform or vectorscope to add a marker. **Double-click** a scope for full screen; **Esc** goes back.
 8. **Compare:** click **Snapshot**; the frame becomes the pink reference. On a picture panel, set **Compare with the reference snapshot** to **Wipe** or **Blend**. **Library** lists the snapshots. **Ref ✕** removes the pink reference again.
 9. **Apply a LUT:** click **LUT**, load a `.cube` file and choose whether it applies to the picture, the scopes, or both.
 10. **Record:** set the format, quality and audio tracks under ⚙ next to **Record**, then click **Record**. Click again to stop; the notification shows where the file was saved.
@@ -437,7 +443,7 @@ video-analyser/
 | **Status shows "no signal"** | Check the cable and the **Input** selection (SDI vs. HDMI). |
 | **"Frames analysed" is far below "frames received"** | The analysis can't keep up. Use an optimised build (`npm run build`, or `npm run dev -- --release`), or close panels you don't need. |
 | **The layout looks wrong** | Click **Edit layout** → **Reset layout**. |
-| **"FFmpeg was not found"** | Install FFmpeg (see Requirements) or enter its full path in the recording settings (⚙ next to **Record**). **Check FFmpeg** shows which one is used. On macOS, apps started from the Finder don't see your shell's PATH; the usual Homebrew locations are checked automatically. |
+| **"FFmpeg was not found"** | Only in a build without the bundled FFmpeg (a local build). Install FFmpeg (see Requirements) or enter its full path in the recording settings (⚙ next to **Record**). **Check FFmpeg** shows which one is used ("Built in" for the bundled one). On macOS, apps started from the Finder don't see your shell's PATH; the usual Homebrew locations are checked automatically. |
 | **"Frames dropped" while recording** | The encoder can't keep up. Use H.264, a higher quality number, or close other heavy apps. A dropped frame is replaced by a repeat of the next one, so the sound stays in sync. |
 | **The audio meters stay empty** | Check that the source carries embedded audio and that the side panel shows an **Audio** section. HDMI sources only offer 8 channels. |
 | **Loudness reads about 3 dB too high or low** | Check **Loudness of** in Settings: a mono signal on one channel of a pair reads 3 dB lower than the same signal on both channels, as BS.1770 prescribes. |
@@ -461,7 +467,7 @@ video-analyser/
 - **The A/V sync measurement needs a flash and a beep;** it doesn't estimate the offset of ordinary programme material.
 - **Recorded audio is AAC** (256 kbit/s per stereo pair), not PCM.
 - **Snapshots are kept in memory** until the app closes; a snapshot's PNG is the 640-pixel-wide preview.
-- **Recording needs FFmpeg** installed separately; hardware encoders are not used yet.
+- **Recording uses software encoders** (x264, x265); hardware encoders are not used yet. The bundled FFmpeg makes the installers about 80 MB bigger (macOS: about 160 MB, one copy per processor type).
 - **Faces is colour-based:** it follows a skin-coloured area, not a detected face.
 - **Snaps live in the scope:** they are kept while the app is open, not saved to disk.
 - **The timecode is the time of day,** not timecode embedded in the SDI signal (RP 188 / VITC).

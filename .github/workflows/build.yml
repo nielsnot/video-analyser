@@ -48,14 +48,24 @@ jobs:
         with:
           workspaces: src-tauri
 
+      - name: FFmpeg for the installer
+        shell: bash
+        run: |
+          scripts/fetch-ffmpeg.sh
+          # Let the recording tests run with the FFmpeg that gets shipped.
+          mkdir -p "$RUNNER_TEMP/ffmpeg"
+          src=$(ls src-tauri/binaries/video-analyser-ffmpeg-* | grep -v -e aarch64 -e x86_64-apple | head -n 1)
+          cp "$src" "$RUNNER_TEMP/ffmpeg/ffmpeg$([ "$RUNNER_OS" = Windows ] && echo .exe)"
+          echo "$RUNNER_TEMP/ffmpeg" >> "$GITHUB_PATH"
+
       - name: Unit tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+        run: cargo test --manifest-path src-tauri/Cargo.toml -- --nocapture
 
       - name: Install Tauri CLI
         run: npm install
 
       - name: Build app
-        run: npx tauri build --bundles ${{ matrix.bundles }} ${{ matrix.target && format('--target {0}', matrix.target) || '' }}
+        run: npx tauri build --config src-tauri/tauri.ffmpeg.conf.json --bundles ${{ matrix.bundles }} ${{ matrix.target && format('--target {0}', matrix.target) || '' }}
 
       - uses: actions/upload-artifact@v4
         with:

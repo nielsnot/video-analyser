@@ -16,9 +16,19 @@ const CHANNEL_SETS = {
 
 export default {
   id: "waveform",
+  graticule: true,
+  marks: true,
+  quick: [
+    "mark",
+    { key: "gain", label: "Intensity" },
+    "grat",
+    { key: "channels", label: "Show", short: { luma: "Y", rgb: "RGB", chroma: "CbCr", yuv: "YCbCr", yrgb: "YRGB" } },
+    { key: "arrangement", label: "Layout", when: (s) => s.channels !== "luma" },
+    { key: "scale", label: "Scale", short: { pct: "%", mv: "mV", b8: "8-bit", b10: "10-bit" } },
+  ],
   name: "Waveform",
-  help: "Signal level (vertical) against horizontal position in the picture. 0 % is black (code 64), 100 % is white (code 940); the tinted zones above and below are super-whites and super-blacks, drawn in the warning colour. Dashed lines: EBU R103 tolerance (−5 % / 105 %) and the absolute limits (−7 % / 109 %). Double-click to add a level marker, right-click it to remove it.",
-  hint: "Double-click: add a level marker · right-click a marker: remove it",
+  help: "Signal level (vertical) against horizontal position in the picture. 0 % is black (code 64), 100 % is white (code 940); the tinted zones above and below are super-whites and super-blacks, drawn in the warning colour. Dashed lines: EBU R103 tolerance (−5 % / 105 %) and the absolute limits (−7 % / 109 %). Mark (in the bar that appears while hovering) places a level marker; right-click a marker to remove it. Double-click for full screen.",
+  hint: "Mark: place a level marker · right-click a marker: remove it · double-click: full screen",
   defaults: {
     channels: "luma",
     arrangement: "parade",
@@ -43,7 +53,7 @@ export default {
     { key: "peaks", label: "Min / max lines per channel", type: "check" },
     { key: "edgeHistogram", label: "Histogram along the edge", type: "check" },
     { key: "showReference", label: "Show the reference snapshot in pink", type: "check" },
-    { label: "Double-click the scope to add a level marker; right-click a marker to remove it.", type: "heading" },
+    { label: "Mark (in the bar at the bottom while hovering) places a level marker; right-click a marker to remove it.", type: "heading" },
     { label: "Clear markers", type: "action", when: (s) => s.markers && s.markers.length > 0, run: (p, app) => {
       p.settings.markers = [];
       app.layout.settingsChanged(p);
@@ -65,7 +75,7 @@ export default {
     const s = panel.settings;
     const hit = codeAt(panel.state, e.x, e.y);
     if (!hit) return false;
-    if (kind === "dblclick") {
+    if (kind === "mark") {
       s.markers = [...(s.markers || []), hit.code];
       app.layout.settingsChanged(panel);
       return true;

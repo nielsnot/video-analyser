@@ -568,3 +568,121 @@ body.large-buttons .toolbar button, body.large-buttons .toolbar select { min-hei
 }
 .panel:hover .panel-hint.has-text { opacity: 1; }
 body.editing .panel-hint { visibility: hidden; }
+
+/* ---------- quick controls: a bar along the bottom of a scope, shown while hovering ---------- */
+
+.panel-body { container-type: inline-size; }
+
+.quick {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: flex-end;
+  gap: 14px;
+  padding: 6px 10px 7px;
+  background: rgba(24, 24, 24, 0.86);
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+  z-index: 4;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 140ms ease;
+  user-select: none;
+}
+.panel-body:hover .quick,
+.quick:focus-within { opacity: 1; pointer-events: auto; }
+.quick:empty,
+body.editing .quick,
+.panel-settings:not([hidden]) ~ .quick,
+.panel-help-text:not([hidden]) ~ .quick { display: none; }
+
+.q { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.q-label { font-size: 10px; line-height: 1; color: var(--text-dim); white-space: nowrap; }
+
+.q-button {
+  min-width: 30px;
+  height: 28px;
+  padding: 0 6px;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  color: var(--text-dim);
+}
+.q-button:hover { color: var(--text); background: #3a3a3a; }
+.q-button.on { color: #ffffff; background: #4a4a4a; border-color: var(--rule-strong); }
+.q-text { font-size: 12px; font-weight: 600; color: var(--text); }
+
+/* Colour ring toggle: a small hue wheel, greyed out when off. */
+.q-wheel::before {
+  content: "";
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: conic-gradient(from 90deg, #f33, #ff3, #3f3, #3ff, #33f, #f3f, #f33);
+  filter: grayscale(1) brightness(0.6);
+}
+.q-wheel.on { background: transparent; border-color: transparent; }
+.q-wheel.on::before { filter: none; }
+
+/* Vertical value control: drag up or down; it grows while dragging. */
+.q-slider { position: relative; width: 26px; height: 28px; cursor: ns-resize; border-radius: var(--radius); }
+.q-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #1a1a1a;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius);
+  transition: height 120ms ease;
+}
+.q-fill { position: absolute; left: 0; right: 0; bottom: 0; background: #8a8a8a; }
+.q-track output {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 2px;
+  font-size: 10px;
+  font-weight: 600;
+  text-align: center;
+  color: #ffffff;
+  text-shadow: 0 0 3px #000, 0 0 2px #000;
+  opacity: 0;
+}
+.q-slider.dragging .q-track,
+.q-slider:focus-visible .q-track { height: 130px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.6); }
+.q-slider.dragging output,
+.q-slider:focus-visible output { opacity: 1; }
+.q-slider:focus-visible { outline: none; }
+.q-slider:focus-visible .q-track { outline: 2px solid #ffffff; outline-offset: 1px; }
+
+/* Small panels: drop the labels, then everything but full screen. */
+@container (max-width: 380px) {
+  .quick { gap: 6px; padding: 4px 6px; }
+  .q-label { display: none; }
+}
+@container (max-width: 220px) {
+  .q:not(.q-fullscreen) { display: none; }
+}
+
+.panel.marking canvas { cursor: crosshair; }
+
+/* One scope over the whole window (double-click, Esc to go back). */
+.panel.fullscreen {
+  position: fixed;
+  inset: 0 !important;
+  width: auto !important;
+  height: auto !important;
+  padding: 0;
+  z-index: 100;
+  background: var(--surround);
+}
+.panel.fullscreen .panel-head,
+.panel.fullscreen .panel-body { border-radius: 0; }

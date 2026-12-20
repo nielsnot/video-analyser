@@ -1,0 +1,9 @@
+{
+  "bundle": {
+    "externalBin": ["binaries/video-analyser-ffmpeg"],
+    "resources": {
+      "binaries/FFMPEG-LICENSE.txt": "FFMPEG-LICENSE.txt",
+      "binaries/FFMPEG-NOTICE.txt": "FFMPEG-NOTICE.txt"
+    }
+  }
+}

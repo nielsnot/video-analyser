@@ -114,13 +114,30 @@ pub struct Recorder {
     started: Instant,
 }
 
-/// Find FFmpeg: the configured path, the PATH, then the usual install
-/// locations (apps started from the macOS Finder don't see Homebrew's PATH).
+/// File name of the FFmpeg that the installers ship next to the app (see
+/// `scripts/fetch-ffmpeg.sh`). It has its own name so it can't clash with an
+/// FFmpeg the system already has (on Linux both would go in /usr/bin).
+pub const BUNDLED_FFMPEG: &str = "video-analyser-ffmpeg";
+
+/// The FFmpeg shipped with the app, if this build has one.
+pub fn bundled_ffmpeg() -> Option<PathBuf> {
+    let name = if cfg!(windows) { format!("{BUNDLED_FFMPEG}.exe") } else { BUNDLED_FFMPEG.to_string() };
+    let exe = std::env::current_exe().ok()?;
+    let p = exe.parent()?.join(name);
+    p.is_file().then_some(p)
+}
+
+/// Find FFmpeg: the configured path, the one shipped with the app, the PATH,
+/// then the usual install locations (apps started from the macOS Finder
+/// don't see Homebrew's PATH).
 pub fn locate_ffmpeg(configured: &str) -> Option<PathBuf> {
     let exe = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
     if !configured.trim().is_empty() {
         let p = PathBuf::from(configured.trim());
         return p.is_file().then_some(p);
+    }
+    if let Some(p) = bundled_ffmpeg() {
+        return Some(p);
     }
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
     if cfg!(target_os = "macos") {
@@ -286,7 +303,7 @@ impl Recorder {
     pub fn start(opts: RecordOptions, width: usize, height: usize, row_bytes: usize, fps: f64) -> Result<Self, String> {
         let ffmpeg = locate_ffmpeg(&opts.ffmpeg).ok_or_else(|| {
             if opts.ffmpeg.trim().is_empty() {
-                "FFmpeg was not found. Install it (Windows: winget install ffmpeg, macOS: brew install ffmpeg) or set its location in the recording settings.".to_string()
+                "FFmpeg was not found. This build doesn't include it: install it (Windows: winget install ffmpeg, macOS: brew install ffmpeg) or set its location in the recording settings.".to_string()
             } else {
                 format!("FFmpeg was not found at {}.", opts.ffmpeg)
             }

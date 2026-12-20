@@ -76,9 +76,20 @@ export function fullSaturation(matrix) {
 
 export default {
   id: "vectorscope",
+  graticule: true,
+  marks: true,
+  quick: [
+    { type: "mark", when: (s) => (s.projection || "cbcr") === "cbcr" },
+    { key: "gain", label: "Intensity" },
+    "grat",
+    { key: "hueRing", label: "Colors", icon: "wheel", title: "Colour ring" },
+    { key: "colorize", label: "Trace", type: "toggle", title: "Colourise the trace", when: (s) => s.style !== "lines" },
+    { key: "style", label: "Style", short: { dots: "Dots", lines: "Lines" } },
+    { key: "zoom", label: "Zoom", short: { 1: "1×", 2: "2×", 4: "4×" } },
+  ],
   name: "Vectorscope",
-  help: "Colour only: the angle is the hue, the distance from the centre is the saturation; greys sit in the centre. Solid boxes are the 75 % colour-bar targets, dashed boxes 100 %. The dashed diagonal line is the skin tone line. Double-click to add a marker that shows its hue and saturation.",
-  hint: (s) => ((s.projection || "cbcr") === "cbcr" ? "Double-click: add a marker · right-click a marker: remove it" : ""),
+  help: "Colour only: the angle is the hue, the distance from the centre is the saturation; greys sit in the centre. Solid boxes are the 75 % colour-bar targets, dashed boxes 100 %. The dashed diagonal line is the skin tone line. Mark (in the bar that appears while hovering) places a marker that shows its hue and saturation. Double-click for full screen.",
+  hint: (s) => ((s.projection || "cbcr") === "cbcr" ? "Mark: place a marker · right-click a marker: remove it · double-click: full screen" : "Double-click: full screen"),
   defaults: {
     standard: "auto",
     targets: "both",
@@ -111,7 +122,7 @@ export default {
     { key: "degreeRing", label: "Degree ring", type: "check" },
     { key: "alertRing", label: "Saturation alert ring", type: "check", when: (s) => (s.projection || "cbcr") === "cbcr" },
     { key: "alertLevel", label: "Alert ring level (% of 100 % bars)", type: "range", min: 50, max: 130, step: 5, when: (s) => s.alertRing },
-    { label: "Double-click the scope to add a marker; right-click a marker to remove it.", type: "heading", when: (s) => (s.projection || "cbcr") === "cbcr" },
+    { label: "Mark (in the bar at the bottom while hovering) places a marker; right-click a marker to remove it.", type: "heading", when: (s) => (s.projection || "cbcr") === "cbcr" },
     { label: "Clear markers", type: "action", when: (s) => s.markers && s.markers.length > 0, run: (p, app) => {
       p.settings.markers = [];
       app.layout.settingsChanged(p);
@@ -124,7 +135,7 @@ export default {
     const s = panel.settings;
     const cb = 512 + (e.x - g.cx) / g.k;
     const cr = 512 - (e.y - g.cy) / g.k;
-    if (kind === "dblclick") {
+    if (kind === "mark") {
       s.markers = [...(s.markers || []), { cb: Math.round(cb), cr: Math.round(cr) }];
       app.layout.settingsChanged(panel);
       return true;

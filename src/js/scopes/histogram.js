@@ -12,6 +12,7 @@ const CHANNEL_SETS = {
 
 export default {
   id: "histogram",
+  graticule: true,
   name: "Histogram",
   help: "How many pixels there are at each level. In hue or saturation mode, drag across the histogram to measure only that range (this sets the qualifier).",
   hint: (s) => (s.channels === "hue" || s.channels === "sat" ? "Drag across the histogram to measure only that range" : ""),

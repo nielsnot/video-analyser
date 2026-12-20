@@ -411,6 +411,7 @@ function drawTone(ctx, r, target, live, fit, dpr) {
 
 export default {
   id: "colorchart",
+  graticule: true,
   name: "Colour chart",
   help: "For matching cameras. Point camera A at a chart with coloured and grey patches (any chart, any number of patches). The chart is found automatically and followed (or drag the four corners yourself). Press Store chart, then switch to camera B: every live patch is compared with the same patch in the stored chart (A, B, ...; click one to compare with it, right-click to remove it). The colour plot shows an arrow per patch from where camera B puts it to where camera A had it; the level plot compares the brightness of every patch; the instructions say what to change, starting with exposure and white balance. The numbers in the patches are the Delta E 2000 differences. You can also compare with the published ColorChecker Classic values.",
   hint: "Drag a white corner to place the grid by hand · click a stored chart (A, B, …) to compare with it, right-click to remove it",

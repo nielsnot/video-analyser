@@ -6,6 +6,7 @@ import { OVER, PAIR_CHOICES, num, audioIdle } from "./audioplot.js";
 
 export default {
   id: "goniometer",
+  graticule: true,
   name: "Goniometer and phase",
   help: "Left against right of one stereo pair, turned 45° so that mono (L = R) is a vertical line, left-only leans to the upper left and right-only to the upper right. A wide, round cloud is a wide stereo image; a horizontal line means the channels cancel each other in mono. The bar below is the phase correlation: +1 is mono, 0 is unrelated left and right, below 0 (amber) the pair loses level when mixed to mono, −1 is one channel inverted.",
   defaults: { pair: 0, scale: "auto", persistence: true },

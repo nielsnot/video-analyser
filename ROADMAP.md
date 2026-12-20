@@ -76,9 +76,16 @@ Each phase is released and tested before the next one starts.
 - [x] Vectorscope line trace and colour ring
 - [x] LUT bypass, customisable side panel, a visible way to remove the reference snapshot
 
+## Recording out of the box, quick controls, full screen
+
+- [x] Capture and scopes verified on real hardware (UltraStudio Recorder 3G)
+- [x] FFmpeg shipped with the installers, so recording needs nothing extra
+- [x] Quick controls while hovering over a scope (Mark, Intensity, Grat, Colors, Zoom and more)
+- [x] Full screen for a single scope (double-click, Esc to go back)
+
 ## Next
 
-- [ ] Verify capture, audio and recording on real hardware (UltraStudio Recorder 3G)
+- [ ] Verify recording on real hardware with the bundled FFmpeg
 - [ ] Choose the input format by hand, for devices without automatic format detection
 - [ ] Read embedded SDI timecode (RP 188) for the timecode display
 - [ ] Recognise rotated or tilted charts
@@ -86,4 +93,4 @@ Each phase is released and tested before the next one starts.
 
 ## Not planned for now
 
-QC/MinMax with error log, HDR (HLG/PQ), data analyser, colour picker pins, shot evaluator, layout library, full-screen mode, safe-area guides, settings backup/reset, and sources other than DeckLink.
+QC/MinMax with error log, HDR (HLG/PQ), data analyser, colour picker pins, shot evaluator, layout library, safe-area guides, settings backup/reset, and sources other than DeckLink.

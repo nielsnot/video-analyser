@@ -22,6 +22,7 @@ function heat(t) {
 
 export default {
   id: "spectrum",
+  graticule: true,
   name: "Audio spectrum",
   help: "Level per frequency, from 20 Hz to 20 kHz. Bars: third-octave bands, as on a real-time analyser (a full-scale sine reads 0 dB in its band). Line: a finer spectrum. Waterfall: the spectrum over time, newest at the top. Peak hold keeps the highest level of the last few seconds. The source is the mono sum of a pair or a single channel.",
   defaults: { view: "bars", source: "pair:0", hold: true, floor: -90, response: "medium" },
