@@ -12,7 +12,7 @@ Video Analyser is the standalone successor to [obs-video-analyser](https://githu
 
 *Picture with zebra (black-and-white stripes above 100 %, blue below 2 %) and focus peaking; false colour with the share per band; a level marker on the waveform and a hue/saturation marker on the vectorscope.*
 
-> **Status: v0.8.0, the first release with [ready-made installers](../../releases).** All seven phases of the [roadmap](ROADMAP.md) are done. The analysis, test patterns and UI are covered by tests; capture from a DeckLink/UltraStudio device compiles on all three platforms but still has to be verified on hardware. Feedback is welcome in the [issues](../../issues).
+> **Status: v0.9.0.** [Ready-made installers](../../releases) for Windows, macOS and Linux, with FFmpeg included for recording. Capture and the scopes have been checked with an UltraStudio Recorder 3G; recording on real hardware is next. The analysis, test patterns and UI are covered by tests. Feedback is welcome in the [issues](../../issues).
 
 ---
 

@@ -3,7 +3,7 @@
 All notable changes to Video Analyser. The release workflow takes the notes
 for a release from the section with its version number.
 
-## [Unreleased]
+## [0.9.0] - 2026-12-21
 
 ### Added
 - **Views:** tabs with a layout each (+ to add, double-click to rename, Ctrl/⌘+1–9 to switch). Hidden views keep their panels, markers and snaps.
