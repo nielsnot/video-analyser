@@ -30,6 +30,8 @@ const ICONS = {
   tag: svg('<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.4"/>'),
   expand: svg('<path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/>'),
   collapse: svg('<path d="M20 10h-6V4M14 10l7-7M4 14h6v6M10 14l-7 7"/>'),
+  maximize: svg('<rect x="4" y="5" width="16" height="14" rx="1.5"/><path d="M4 9h16"/>'),
+  restore: svg('<rect x="4" y="9" width="11" height="10" rx="1.5"/><path d="M9 9V5h11v10h-5"/>'),
 };
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -48,7 +50,8 @@ export class Layout {
     this.panels = [];
     this.editing = false;
     this.load(Array.isArray(items) && items.length ? items : DEFAULT_LAYOUT);
-    this.full = null; // panel shown full screen
+    this.full = null; // panel shown large ("window") or full screen ("screen")
+    this.fullMode = null;
     // Also fires when a hidden view is shown again.
     new ResizeObserver(() => this.redraw()).observe(root);
   }
@@ -220,7 +223,8 @@ export class Layout {
       if (this.editing) return;
       if (ev.target.closest("button, select, input, textarea, .quick, .panel-settings, .panel-help-text")) return;
       ev.preventDefault();
-      this.setFullscreen(this.full === p ? null : p);
+      // Double-click: large in the window; again (or Esc): back.
+      this.setFullscreen(this.full === p ? null : p, "window");
     });
     this.enableDrag(p, el.querySelector(".panel-head"), "move");
     this.enableDrag(p, el.querySelector(".panel-resize"), "resize");
@@ -462,22 +466,32 @@ export class Layout {
 
   // ---------- full screen ----------
 
-  /** Show one panel over the whole window (null: back to the layout). */
-  setFullscreen(p) {
+  /**
+   * Show one panel large (null: back to the layout).
+   *  - "window": the panel fills the scope area of the window; toolbar, view
+   *    tabs and side panel stay, so the source and tools remain at hand.
+   *  - "screen": the panel covers the whole screen (window full screen too).
+   */
+  setFullscreen(p, mode = "window") {
     const prev = this.full;
-    if (prev === p) return;
-    if (prev) prev.el.classList.remove("fullscreen");
+    const prevMode = this.fullMode;
+    if (prev === p && (!p || prevMode === mode)) return;
+    if (prev) prev.el.classList.remove("fullscreen", "maximized");
     this.full = p;
-    if (p) p.el.classList.add("fullscreen");
-    document.body.classList.toggle("scope-fullscreen", !!p);
+    this.fullMode = p ? mode : null;
+    if (p) p.el.classList.add(mode === "screen" ? "fullscreen" : "maximized");
+    document.body.classList.toggle("scope-fullscreen", !!p && mode === "screen");
     for (const q of [prev, p]) if (q) this.syncQuick(q);
-    // Also take the whole screen in the desktop app; the browser preview
-    // just fills the window.
-    try {
-      const win = window.__TAURI__ && window.__TAURI__.window && window.__TAURI__.window.getCurrentWindow();
-      if (win) win.setFullscreen(!!p).catch(() => {});
-    } catch {
-      // Not available: the panel still fills the window.
+    // The desktop app also takes the whole screen for "screen"; the browser
+    // preview just fills the window.
+    const screenBefore = prevMode === "screen", screenNow = !!p && mode === "screen";
+    if (screenBefore !== screenNow) {
+      try {
+        const win = window.__TAURI__ && window.__TAURI__.window && window.__TAURI__.window.getCurrentWindow();
+        if (win) win.setFullscreen(screenNow).catch(() => {});
+      } catch {
+        // Not available: the panel still fills the window.
+      }
     }
     this.redraw();
   }
@@ -542,19 +556,26 @@ export class Layout {
       item.append(label, control);
       bar.append(item);
     }
-    const full = document.createElement("button");
-    full.className = "q-button q-full";
-    full.innerHTML = ICONS.expand;
-    full.addEventListener("click", () => this.setFullscreen(this.full === p ? null : p));
+    // Two sizes: large in the window, and the whole screen.
     const item = document.createElement("div");
     item.className = "q q-fullscreen";
-    item.append(full);
+    const big = document.createElement("button");
+    big.className = "q-button";
+    big.addEventListener("click", () => this.setFullscreen(this.full === p && this.fullMode === "window" ? null : p, "window"));
+    const full = document.createElement("button");
+    full.className = "q-button q-full";
+    full.addEventListener("click", () => this.setFullscreen(this.full === p && this.fullMode === "screen" ? null : p, "screen"));
+    item.append(big, full);
     bar.append(item);
     p.quickSync.push(() => {
-      const on = this.full === p;
-      full.innerHTML = on ? ICONS.collapse : ICONS.expand;
-      full.title = on ? "Back to the layout (Esc or double-click)" : "Full screen (or double-click the scope)";
-      full.setAttribute("aria-label", on ? "Exit full screen" : "Full screen");
+      const inWindow = this.full === p && this.fullMode === "window";
+      const onScreen = this.full === p && this.fullMode === "screen";
+      big.innerHTML = inWindow ? ICONS.restore : ICONS.maximize;
+      big.title = inWindow ? "Back to the layout (Esc or double-click)" : "Fill the window (or double-click the scope)";
+      big.setAttribute("aria-label", inWindow ? "Back to the layout" : "Fill the window");
+      full.innerHTML = onScreen ? ICONS.collapse : ICONS.expand;
+      full.title = onScreen ? "Back to the layout (Esc)" : "Full screen";
+      full.setAttribute("aria-label", onScreen ? "Exit full screen" : "Full screen");
     });
     this.syncQuick(p);
   }

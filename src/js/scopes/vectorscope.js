@@ -89,8 +89,8 @@ export default {
     { key: "zoom", label: "Zoom", short: { 1: "1×", 2: "2×", 4: "4×" } },
   ],
   name: "Vectorscope",
-  help: "Colour only: the angle is the hue, the distance from the centre is the saturation; greys sit in the centre. Solid boxes are the 75 % colour-bar targets, dashed boxes 100 %. The dashed diagonal line is the skin tone line. Mark (in the bar that appears while hovering) places a marker that shows its hue and saturation. Double-click for full screen.",
-  hint: (s) => ((s.projection || "cbcr") === "cbcr" ? "Mark: place a marker · right-click a marker: remove it · double-click: full screen" : "Double-click: full screen"),
+  help: "Colour only: the angle is the hue, the distance from the centre is the saturation; greys sit in the centre. Solid boxes are the 75 % colour-bar targets, dashed boxes 100 %. The dashed diagonal line is the skin tone line. Mark (in the bar that appears while hovering) places a marker that shows its hue and saturation. Double-click to fill the window.",
+  hint: (s) => ((s.projection || "cbcr") === "cbcr" ? "Mark: place a marker · right-click a marker: remove it · double-click: fill the window" : "Double-click: fill the window"),
   defaults: {
     standard: "auto",
     targets: "both",
