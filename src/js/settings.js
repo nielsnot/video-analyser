@@ -32,6 +32,7 @@ export const ACTIONS = [
   ["saveLayout", "Save the whole layout as PNG", "p"],
   ["lutBypass", "Bypass the LUT / LUT on", "u"],
   ["toggleReadout", "Show / hide the side panel", "i"],
+  ["liveMode", "Live mode: only the scopes", "shift+v"],
   ["help", "Help", "?"],
 ];
 
@@ -340,6 +341,7 @@ export class SettingsUI {
     if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
     if (ev.key === "Escape") {
       if (this.app.layout && this.app.layout.escape()) return;
+      if (this.app.exitLive && this.app.exitLive()) return;
       for (const s of document.querySelectorAll(".sheet")) s.hidden = true;
       if (this.app.selection.tool !== "none") this.app.selection.setTool("none");
       return;

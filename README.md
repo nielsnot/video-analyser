@@ -45,11 +45,14 @@ Video Analyser is the standalone successor to [obs-video-analyser](https://githu
 - **Embedded audio:** up to 16 channels (SDI) or 8 (HDMI) at 48 kHz, 32-bit, captured together with each frame.
 - **No SDK download needed.** The DeckLink SDK headers ship with the source (see [third_party/decklink-sdk](third_party/decklink-sdk)); users only need the Desktop Video driver. The build also works with a newer SDK: it detects the `IDeckLinkVideoBuffer` API (SDK 14.3 and later) and picks the matching code path.
 
-### Free layout
-- **Scope panels on a grid.** Combine any number of the 13 scope types, including several of the same type with different settings.
-- **Edit and live mode.** In edit mode (**Edit layout**) you can move panels by their title bar, resize them from the corner, switch a panel to another scope type, add panels and remove them. **Done** locks the layout. The region tools are greyed out while editing, because regions can only be drawn in live mode.
+### Free layout, views and live mode
+- **Scope panels on a grid.** Combine any number of the scope types, including several of the same type with different settings.
+- **Editing.** In edit mode (**Edit layout**) you can move panels by their title bar, resize them from the corner, switch a panel to another scope type, add panels and remove them. **Done** locks the layout. The region tools are greyed out while editing.
+- **Views:** tabs above the scopes, each with its own layout, for example one for exposure and one for camera matching. **+** adds a view, a double-click on a tab renames it, **✕** removes it, and **Ctrl+1** to **Ctrl+9** (⌘ on a Mac) switch between them. A hidden view keeps its panels, so markers, stored faces and chart snaps are still there when you come back.
+- **Layouts:** a library of layouts to use in the current view or open in a new one. Built in: Picture and scopes, Exposure, Colour, Camera matching, Faces and skin, Audio. **Save this view** adds your own.
+- **Live mode** (**Live**, or Shift+V): only the scopes, without the toolbar, tabs, side panel and title bars; the quick controls still appear while hovering. **Esc**, or the button that appears in the top right corner, brings the controls back.
 - **Per-panel settings** behind the ⚙ button.
-- **Remembered** between sessions; **Reset layout** restores the default.
+- **Remembered** between sessions; **Reset layout** restores the default layout of the current view.
 
 ### Picture
 - Live preview of the incoming signal (downscaled to 640 pixels wide, true aspect ratio).
@@ -300,7 +303,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 1. **Free up the device.** A DeckLink input can only be used by one application at a time. Close OBS, Media Express or DaVinci Resolve, or disable their Blackmagic source.
 2. **Choose a source.** Under **Source**, pick your device (real devices are selected by default when found; **↻** rescans). Choose **SDI** or **HDMI** under **Input**. For the built-in test signal, pick a **Pattern** instead.
 3. Click **Start.** Click **Stop** to release the device again.
-4. **Arrange the scopes.** Click **Edit layout**, then drag panels by their title bar, resize them from the bottom-right corner, change their type with the dropdown, add panels with **+ Add scope**, or remove them with **✕**. Click **Done** when finished.
+4. **Arrange the scopes.** Pick a layout under **Layouts**, or click **Edit layout**, then drag panels by their title bar, resize them from the bottom-right corner, change their type with the dropdown, add panels with **+ Add scope**, or remove them with **✕**. Click **Done** when finished.
 5. **Adjust a scope** with its ⚙ button: channels, arrangement, scale, targets, brightness and so on. On a picture panel this is where zebra, focus peaking, false colour and the gamut warning are.
 6. **Measure part of the picture:** click **Rectangle** or **Ellipse** and drag on a picture panel. Draw several to combine them, right-click one to remove it, or click **Clear**. Click **Qualifier** to limit the analysis to a hue, saturation and luma range.
 7. **Hover over a scope** for its quick controls; click **Mark** and then click in a waveform or vectorscope to add a marker. **Double-click** a scope for full screen; **Esc** goes back.

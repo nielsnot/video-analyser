@@ -6,6 +6,9 @@ for a release from the section with its version number.
 ## [Unreleased]
 
 ### Added
+- **Views:** tabs with a layout each (+ to add, double-click to rename, Ctrl/⌘+1–9 to switch). Hidden views keep their panels, markers and snaps.
+- **Layouts library:** built-in layouts (Picture and scopes, Exposure, Colour, Camera matching, Faces and skin, Audio) and your own saved ones, to use in the current view or open in a new view.
+- **Live mode** (Live or Shift+V): only the scopes, without controls; Esc or the button in the top right corner brings them back.
 - **Recording works out of the box:** the installers ship FFmpeg with H.264 and H.265 (a static GPL build, run as a separate program; license and source notes are included). Check FFmpeg shows "Built in". Another FFmpeg can still be chosen in the recording settings.
 - **Quick controls:** hovering over a scope shows a bar with its most-used settings, such as Mark, Intensity, Grat (graticule brightness of that scope), Colors and Zoom. Sliders work by dragging up or down, scrolling, or double-clicking to reset.
 - **Full screen:** double-click a scope, or use the button in its quick bar. Double-click again or press Esc to go back.

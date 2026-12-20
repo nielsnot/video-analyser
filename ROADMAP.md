@@ -83,6 +83,19 @@ Each phase is released and tested before the next one starts.
 - [x] Quick controls while hovering over a scope (Mark, Intensity, Grat, Colors, Zoom and more)
 - [x] Full screen for a single scope (double-click, Esc to go back)
 
+## Back from the OBS version
+
+- [x] Views (tabs), a layouts library and live mode
+- [ ] Separate window on another screen
+- [ ] Pause
+- [ ] Readout under the cursor and colour pins
+- [ ] Polygon regions and guides (safe areas, thirds, centre cross)
+- [ ] QC and shot evaluator
+- [ ] HDR (HLG/PQ)
+- [ ] IRE scale and peak hold on the waveform
+- [ ] Automatic selection (skin, hair, clothing, background)
+- [ ] Backup and restore of settings
+
 ## Next
 
 - [ ] Verify recording on real hardware with the bundled FFmpeg
@@ -93,4 +106,4 @@ Each phase is released and tested before the next one starts.
 
 ## Not planned for now
 
-QC/MinMax with error log, HDR (HLG/PQ), data analyser, colour picker pins, shot evaluator, layout library, safe-area guides, settings backup/reset, and sources other than DeckLink.
+Data analyser, and sources other than DeckLink.
