@@ -76,7 +76,8 @@ EOF
 case "$(uname -s)" in
   MINGW* | MSYS* | CYGWIN*)
     fetch "$WIN_URL" "$WORK/ffmpeg.zip"
-    unzip -q "$WORK/ffmpeg.zip" -d "$WORK"
+    # Git Bash on the Windows runners has no unzip; 7-Zip is there.
+    if command -v unzip >/dev/null; then unzip -q "$WORK/ffmpeg.zip" -d "$WORK"; else 7z x -y -o"$WORK" "$WORK/ffmpeg.zip" >/dev/null; fi
     dir="$(dirname "$(find "$WORK" -name ffmpeg.exe | head -n 1)")/.."
     cp "$dir/bin/ffmpeg.exe" "$OUT/$NAME-x86_64-pc-windows-msvc.exe"
     cp "$dir/LICENSE.txt" "$OUT/FFMPEG-LICENSE.txt"

@@ -196,7 +196,11 @@ pub fn ffmpeg_args(opts: &RecordOptions, width: usize, height: usize, fps: f64, 
     };
     let mut a: Vec<String> = [
         "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
-        "-f", "rawvideo", "-pix_fmt", "yuv422p10le",
+        "-f", "rawvideo", "-pix_fmt",
+        // H.264 gets 8-bit 4:2:0 that the recorder made itself (see
+        // `planar_to_420p8`): FFmpeg's own conversion clips super-whites
+        // in newer versions.
+        if opts.codec == Codec::H264 { "yuv420p" } else { "yuv422p10le" },
         "-s",
     ]
     .iter()
@@ -207,7 +211,9 @@ pub fn ffmpeg_args(opts: &RecordOptions, width: usize, height: usize, fps: f64, 
     let tracks = if audio_port.is_some() { opts.audio_tracks() } else { 0 };
     if let Some(port) = audio_port.filter(|_| tracks > 0) {
         a.extend(
-            ["-thread_queue_size", "1024", "-f", "s32le", "-ar", "48000", "-ac"].map(String::from),
+            // No -thread_queue_size: FFmpeg 7 and newer read every input on its own
+            // thread, and 9.x refuses the option here.
+            ["-f", "s32le", "-ar", "48000", "-ac"].map(String::from),
         );
         a.push(opts.audio_channels.to_string());
         a.extend(["-i".into(), format!("tcp://127.0.0.1:{port}")]);
@@ -249,6 +255,38 @@ pub fn ffmpeg_args(opts: &RecordOptions, width: usize, height: usize, fps: f64, 
     );
     a.push(opts.output.display().to_string());
     a
+}
+
+/// Planar yuv422p10le (from `v210_to_planar`) to 8-bit yuv420p, keeping
+/// super-whites and super-blacks: every code is divided by 4, never clipped to
+/// the legal range. Chroma lines are averaged in pairs; for interlaced video
+/// within each field (lines 0 and 2, 1 and 3), so the fields don't mix.
+pub fn planar_to_420p8(src: &[u8], width: usize, height: usize, interlaced: bool, out: &mut Vec<u8>) {
+    let cw = width.div_ceil(2);
+    let ch = height.div_ceil(2);
+    out.clear();
+    out.resize(width * height + 2 * cw * ch, 0);
+    let at = |i: usize| u16::from_le_bytes([src[i * 2], src[i * 2 + 1]]) as u32;
+    let (yp, rest) = out.split_at_mut(width * height);
+    for (i, y) in yp.iter_mut().enumerate() {
+        *y = ((at(i) + 2) >> 2).min(255) as u8;
+    }
+    let (cbp, crp) = rest.split_at_mut(cw * ch);
+    let last = height.saturating_sub(1);
+    for r in 0..ch {
+        let (a, b) = if interlaced {
+            let a = ((r / 2) * 4 + r % 2).min(last);
+            (a, if a + 2 <= last { a + 2 } else { a })
+        } else {
+            (2 * r, (2 * r + 1).min(last))
+        };
+        for (plane_in, plane_out) in [(width * height, &mut *cbp), (width * height + cw * height, &mut *crp)] {
+            for x in 0..cw {
+                let v = (at(plane_in + a * cw + x) + at(plane_in + b * cw + x) + 4) >> 3;
+                plane_out[r * cw + x] = v.min(255) as u8;
+            }
+        }
+    }
 }
 
 /// v210 to planar yuv422p10le (Y plane, then Cb, then Cr; 16-bit little endian).
@@ -366,13 +404,19 @@ impl Recorder {
             }
             None => (None, None),
         };
+        let (to_8bit, interlaced) = (opts.codec == Codec::H264, opts.interlaced);
         let handle = std::thread::Builder::new()
             .name("recorder".into())
             .spawn(move || {
                 let mut planar = Vec::new();
+                let mut eight = Vec::new();
                 let mut write_error = None;
                 'frames: for frame in rx {
                     v210_to_planar(&frame, width, height, row_bytes, &mut planar);
+                    if to_8bit {
+                        planar_to_420p8(&planar, width, height, interlaced, &mut eight);
+                    }
+                    let out = if to_8bit { &eight } else { &planar };
                     buffers2.queued.fetch_sub(1, Ordering::Relaxed);
                     {
                         let mut free = buffers2.free.lock().unwrap();
@@ -383,7 +427,7 @@ impl Recorder {
                     // One write for the frame itself, plus one per dropped frame to make up for.
                     let repeats = stats2.owed.swap(0, Ordering::Relaxed);
                     for _ in 0..=repeats {
-                        if let Err(e) = stdin.write_all(&planar) {
+                        if let Err(e) = stdin.write_all(out) {
                             write_error = Some(e.to_string());
                             break 'frames;
                         }
@@ -550,6 +594,37 @@ mod tests {
         assert_eq!(y0, 1000);
         let cb0 = u16::from_le_bytes([out[12 * 2 * 2], out[12 * 2 * 2 + 1]]);
         assert_eq!(cb0, 512);
+    }
+
+    #[test]
+    fn eight_bit_conversion_keeps_superwhite_and_fields() {
+        // 4 x 4 picture: luma 1000 (super-white) and 40 (super-black).
+        let (w, h) = (4, 4);
+        let mut src = Vec::new();
+        let mut push = |v: u16| src.extend_from_slice(&v.to_le_bytes());
+        for i in 0..w * h {
+            push(if i % 2 == 0 { 1000 } else { 40 });
+        }
+        // Cb (2 wide): line n holds 100 * (n + 1); Cr all 512.
+        for line in 0..h {
+            for _ in 0..2 {
+                push(100 * (line as u16 + 1));
+            }
+        }
+        for _ in 0..2 * h {
+            push(512);
+        }
+        let mut out = Vec::new();
+        planar_to_420p8(&src, w, h, false, &mut out);
+        assert_eq!(out.len(), 16 + 4 + 4);
+        assert_eq!(out[0], 250);
+        assert_eq!(out[1], 10);
+        // Progressive: lines 0+1 and 2+3.
+        assert_eq!(&out[16..20], &[38, 38, 88, 88]); // (100+200)/8, (300+400)/8
+        assert_eq!(out[20], 128);
+        planar_to_420p8(&src, w, h, true, &mut out);
+        // Interlaced: lines 0+2 (top field) and 1+3 (bottom field).
+        assert_eq!(&out[16..20], &[50, 50, 75, 75]); // (100+300)/8, (200+400)/8
     }
 
     /// Records a short clip with the real FFmpeg (skipped when FFmpeg isn't installed)
