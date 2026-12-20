@@ -207,7 +207,11 @@ pub fn ffmpeg_args(opts: &RecordOptions, width: usize, height: usize, fps: f64, 
     .map(|s| s.to_string())
     .collect();
     a.push(format!("{width}x{height}"));
-    a.extend(["-r".into(), fps_rational(fps), "-color_range".into(), "tv".into(), "-i".into(), "-".into()]);
+    // Tag the input with the same colour properties as the output. If the input
+    // stays "unknown", FFmpeg 8 and newer insert a colour conversion through RGB
+    // to get to the output's bt709/bt2020, which clips super-whites and blacks.
+    let rate = fps_rational(fps);
+    a.extend(["-r", rate.as_str(), "-color_range", "tv", "-colorspace", matrix, "-color_primaries", primaries, "-color_trc", trc, "-i", "-"].map(String::from));
     let tracks = if audio_port.is_some() { opts.audio_tracks() } else { 0 };
     if let Some(port) = audio_port.filter(|_| tracks > 0) {
         a.extend(
