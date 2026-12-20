@@ -37,8 +37,11 @@ export class SnapStrip {
     this.next = 0;
   }
 
-  /** Draw the strip with its left edge at x and its top at y; returns its height. */
-  draw(ctx, x, y, width, dpr, canSnap) {
+  /**
+   * Draw the strip with its left edge at x and its top at y; returns its height.
+   * `extras` are buttons drawn before Snap: [{ id, label, active }].
+   */
+  draw(ctx, x, y, width, dpr, canSnap, extras = []) {
     const h = 22 * dpr;
     this.hits = [];
     ctx.save();
@@ -59,6 +62,10 @@ export class SnapStrip {
       if (!disabled) this.hits.push({ x: cx, y, w, h, kind, index });
       cx += w + 5 * dpr;
     };
+    for (const ex of extras) {
+      const w = ctx.measureText(ex.label).width + 16 * dpr;
+      button(ex.label, w, `extra:${ex.id}`, -1, !!ex.active, false);
+    }
     button("Snap", 50 * dpr, "snap", -1, false, !canSnap);
     for (let i = 0; i < this.snaps.length; i++) {
       const s = this.snaps[i];
@@ -80,7 +87,7 @@ export class SnapStrip {
    * Handle a pointer event from the scope. `onSnap` is called for the Snap
    * button. Returns true when the event was used.
    */
-  pointer(kind, e, onSnap) {
+  pointer(kind, e, onSnap, onExtra = () => {}) {
     if (kind !== "down" && kind !== "contextmenu") return false;
     const hit = this.hits.find((b) => e.x >= b.x && e.x <= b.x + b.w && e.y >= b.y && e.y <= b.y + b.h);
     if (!hit) return false;
@@ -93,6 +100,7 @@ export class SnapStrip {
     }
     if (e.button !== 0) return false;
     if (hit.kind === "snap") onSnap();
+    else if (hit.kind.startsWith("extra:")) onExtra(hit.kind.slice(6));
     else this.selected = this.selected === hit.index ? -1 : hit.index;
     return true;
   }

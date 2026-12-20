@@ -149,7 +149,13 @@ All colour scopes use a 640 × 360 sample of the picture and respect the regions
 ![Skin analysis of the largest skin area, 3D waveform, Lab space and histogram over time](docs/faces-and-terrain.png)
 
 - **Faces:** **follows a face** (a skin-coloured area, tracked smoothly from frame to frame) and outlines it on the Picture panel; click another skin area in the small picture to follow that one. It can also take the largest skin area or the first region you drew. Shows a close-up with its levels: median and P10–P90 luma, highlights above 95 %, hue relative to the skin tone line and saturation, next to the same numbers for the whole scene, plus plain-language advice. **Snap** stores the values and a picture of the face: click a snap (A, B, ...) to see it next to the live face with the difference for every value. This is colour-based, not a face recognition model, so a skin-coloured wall counts too; draw a region over the face to be sure.
-- **Colour chart:** drag the four corners over a **ColorChecker 24** chart in the picture; every patch is compared with the published sRGB values using **Delta E 2000** (average, maximum, worst patch, patches under 2). The grey row gives **exposure in stops** and **white balance / tint**, and the primaries show saturation and hue error. Alternatively, compare a grid of any size with the same area in the **reference snapshot**. **Snap** stores the measured patches: compare the live chart with a snap to see Delta E per patch, the change in exposure and the shift in white balance and tint, for example after changing the light or the camera settings. Each patch then shows the snap's colour in its corner.
+- **Colour chart, for matching cameras:** point camera A at any chart with coloured and grey patches. The chart is **found automatically**, whatever its number of patches, and followed when it moves (or drag the four corners yourself). Press **Snap**, switch to camera B, and every live patch is compared with the same patch in the snap:
+  - **colour vectors:** per patch an arrow from where camera B puts it to where camera A had it;
+  - **levels:** the brightness of every patch on camera B against camera A, with the fitted line;
+  - **instructions** in plain words, biggest first: exposure in stops, contrast, black and white level, white balance and tint (from the grey patches, including a different cast in shadows and highlights), saturation, and hue and saturation per colour family. Saturation and hue are judged after taking the white balance difference out, because that is fixed first;
+  - Delta E 2000 per patch, average and largest.
+
+  You can also compare with the **published ColorChecker Classic** values instead of a snap.
 - **Info and timecode:** a large time-of-day timecode (with frames), clock, date, video format and your own text, for example as a label on a recording of the screen.
 
 ### Settings, export and help
@@ -380,7 +386,7 @@ video-analyser/
 │           ├── view3d.js, terrain.js   3D colour spaces and 3D waveform / relief / history
 │           ├── three.js          small 3D projection helpers (no WebGL)
 │           ├── faces.js          skin area analysis
-│           ├── colorchart.js     colour chart analysis
+│           ├── colorchart.js     finding a chart and matching cameras with it
 │           ├── info.js           timecode, clock and labels
 │           ├── audiometer.js, loudness.js, goniometer.js, surround.js, spectrum.js, avsync.js
 │           ├── audioplot.js      shared helpers for the audio scopes
