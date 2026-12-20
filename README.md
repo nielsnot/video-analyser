@@ -484,11 +484,8 @@ GitHub's Mac runners are sometimes all busy; a job that gets no runner is re-run
 
 ### Making a release
 
-Add a section for the new version to [CHANGELOG.md](CHANGELOG.md) first: it becomes the release notes.
-
-
-1. Raise the version in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json` (all three the same), and merge that to `main`.
-2. Tag it and push the tag, for example `git tag v0.8.0 && git push origin v0.8.0`.
+1. Raise the version in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json` (all three the same), add a section for it to [CHANGELOG.md](CHANGELOG.md) (it becomes the release notes), and merge that to `main`.
+2. On GitHub, open **Actions → release → Run workflow** and run it on `main`. It tags `main` with the version (for example `v0.8.0`). Pushing that tag yourself works too.
 3. [`release.yml`](.github/workflows/release.yml) checks the version numbers, creates a **draft release** and builds the installers for all three platforms into it.
 4. Check the draft on the Releases page and click **Publish release**.
 

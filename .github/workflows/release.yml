@@ -1,16 +1,20 @@
 name: release
 
 # Builds the installers for Windows, macOS (universal) and Linux and attaches
-# them to a draft release. Start it by pushing a tag that matches the version
-# in package.json, for example:
+# them to a draft release. Start it in one of three ways:
 #
-#   git tag v0.7.1 && git push origin v0.7.1
+# - Actions → release → Run workflow (on main): tags main with the version in
+#   package.json (for example v0.8.0) and builds that.
+# - Push a tag yourself: git tag v0.8.0 && git push origin v0.8.0
+# - Publish a release with a new tag on the Releases page: the installers are
+#   added to that release.
 #
 # Check the draft on GitHub, then publish it.
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -20,31 +24,61 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       id: ${{ steps.release.outputs.id }}
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Check the tag against the version
+        id: version
         run: |
           version=$(node -p "require('./package.json').version")
           conf=$(node -p "require('./src-tauri/tauri.conf.json').version")
           cargo=$(sed -n 's/^version = "\(.*\)"/\1/p' src-tauri/Cargo.toml | head -n 1)
-          echo "tag $GITHUB_REF_NAME, package.json $version, tauri.conf.json $conf, Cargo.toml $cargo"
-          if [ "$GITHUB_REF_NAME" != "v$version" ] || [ "$conf" != "$version" ] || [ "$cargo" != "$version" ]; then
-            echo "::error::The tag must be v$version and all three version numbers must match."
+          tag="v$version"
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF_NAME" != "$tag" ]; then
+            echo "::error::The tag $GITHUB_REF_NAME doesn't match the version in package.json ($version)."
+            exit 1
+          fi
+          echo "tag $tag, package.json $version, tauri.conf.json $conf, Cargo.toml $cargo"
+          if [ "$conf" != "$version" ] || [ "$cargo" != "$version" ]; then
+            echo "::error::package.json, tauri.conf.json and Cargo.toml must have the same version."
             exit 1
           fi
           if ! grep -q "^## \[$version\]" CHANGELOG.md; then
             echo "::error::CHANGELOG.md has no section for $version (a line starting with \"## [$version]\")."
             exit 1
           fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      # Started by hand: tag the commit it runs on. A tag pushed with the
+      # workflow's own token doesn't start this workflow a second time.
+      - name: Tag the commit
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+            echo "$TAG already exists; building that."
+          else
+            git tag "$TAG" "$GITHUB_SHA"
+            git push origin "$TAG"
+          fi
 
       - name: Create the draft release
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
+          # A release made on the Releases page already exists: add the installers to it.
+          existing=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$TAG\") | .id" | head -n 1)
+          if [ -n "$existing" ]; then
+            echo "Release for $TAG exists ($existing); adding the installers to it."
+            echo "id=$existing" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           # What's new: the section for this version from CHANGELOG.md.
-          version="${GITHUB_REF_NAME#v}"
+          version="${TAG#v}"
           {
             echo "## What's new"
             echo
@@ -66,9 +100,9 @@ jobs:
           - The builds are not signed. **Windows:** click *More info* → *Run anyway*. **macOS:** right-click the app → *Open*, or run `xattr -cr "/Applications/Video Analyser.app"` once.
 
           NOTES
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
-            --title "Video Analyser $GITHUB_REF_NAME" --notes-file notes.md -R "$GITHUB_REPOSITORY"
-          id=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$GITHUB_REF_NAME\") | .id" | head -n 1)
+          gh release create "$TAG" --draft --verify-tag \
+            --title "Video Analyser $TAG" --notes-file notes.md -R "$GITHUB_REPOSITORY"
+          id=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$TAG\") | .id" | head -n 1)
           echo "id=$id" >> "$GITHUB_OUTPUT"
 
   build:
@@ -87,6 +121,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.create-release.outputs.tag }}
 
       - name: Linux dependencies
         if: runner.os == 'Linux'
