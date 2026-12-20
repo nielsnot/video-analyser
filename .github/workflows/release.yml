@@ -72,6 +72,9 @@ jobs:
         run: |
           # A release made on the Releases page already exists: add the installers to it.
           existing=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$TAG\") | .id" | head -n 1)
+          if [ -z "$existing" ]; then
+            existing=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .id 2>/dev/null || true)
+          fi
           if [ -n "$existing" ]; then
             echo "Release for $TAG exists ($existing); adding the installers to it."
             echo "id=$existing" >> "$GITHUB_OUTPUT"
@@ -100,9 +103,14 @@ jobs:
           - The builds are not signed. **Windows:** click *More info* → *Run anyway*. **macOS:** right-click the app → *Open*, or run `xattr -cr "/Applications/Video Analyser.app"` once.
 
           NOTES
-          gh release create "$TAG" --draft --verify-tag \
-            --title "Video Analyser $TAG" --notes-file notes.md -R "$GITHUB_REPOSITORY"
-          id=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$TAG\") | .id" | head -n 1)
+          # Take the id from the answer: a new draft can take a moment to show up in the list.
+          id=$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" \
+            -f tag_name="$TAG" -f name="Video Analyser $TAG" -F draft=true -F body=@notes.md --jq .id)
+          if [ -z "$id" ]; then
+            echo "::error::Creating the release for $TAG returned no id."
+            exit 1
+          fi
+          echo "Created draft release $id for $TAG."
           echo "id=$id" >> "$GITHUB_OUTPUT"
 
   build:
