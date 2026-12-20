@@ -80,6 +80,17 @@ pub struct LutSetting {
     pub generation: u64,
 }
 
+impl Shared {
+    /// Forget everything about the previous source before a new one starts:
+    /// status, analysis results and audio measurements. Settings chosen in
+    /// the UI (matrix, regions, LUT, audio options) are kept.
+    pub fn reset_for_new_source(&self) {
+        *self.status.lock().unwrap() = Status::default();
+        *self.products.lock().unwrap() = Default::default();
+        *self.audio.lock().unwrap() = None;
+    }
+}
+
 impl Default for Shared {
     fn default() -> Self {
         Self {
@@ -107,6 +118,9 @@ struct Frame {
 
 struct Slot {
     frame: Mutex<Option<Frame>>,
+    /// The buffer of the previous frame, handed back by the analyser so the
+    /// next frame can reuse it instead of allocating several megabytes.
+    spare: Mutex<Option<Vec<u8>>>,
     cv: Condvar,
     stop: AtomicBool,
 }
@@ -141,7 +155,10 @@ impl FrameSink {
         }
         let mut slot = self.slot.frame.lock().unwrap();
         if slot.is_none() {
-            *slot = Some(Frame { data: data[..needed].to_vec(), width, height, row_bytes });
+            let mut buf = self.slot.spare.lock().unwrap().take().unwrap_or_default();
+            buf.clear();
+            buf.extend_from_slice(&data[..needed]);
+            *slot = Some(Frame { data: buf, width, height, row_bytes });
             self.slot.cv.notify_one();
         }
     }
@@ -209,7 +226,7 @@ pub struct Analyzer {
 
 impl Analyzer {
     pub fn start(shared: Arc<Shared>) -> (Self, FrameSink) {
-        let slot = Arc::new(Slot { frame: Mutex::new(None), cv: Condvar::new(), stop: AtomicBool::new(false) });
+        let slot = Arc::new(Slot { frame: Mutex::new(None), spare: Mutex::new(None), cv: Condvar::new(), stop: AtomicBool::new(false) });
         let sink = FrameSink { slot: slot.clone(), shared: shared.clone() };
         let worker_slot = slot.clone();
         let handle = std::thread::Builder::new()
@@ -269,6 +286,7 @@ fn run(slot: Arc<Slot>, shared: Arc<Shared>) {
         let (stats, products) =
             analyzer.analyze(&frame.data, frame.width, frame.height, frame.row_bytes, want, matrix, &selection, probe, lut, seq);
         *shared.products.lock().unwrap() = Arc::new(products);
+        *slot.spare.lock().unwrap() = Some(frame.data);
         let mut st = shared.status.lock().unwrap();
         st.frames_analyzed += 1;
         st.stats = Some(stats);

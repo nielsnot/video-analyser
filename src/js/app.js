@@ -32,6 +32,9 @@ const app = {
 };
 
 app.audio = new AudioState(app);
+// Outlines that one scope draws on the Picture panels (the followed face),
+// keyed by the panel state of the scope that owns them.
+app.overlays = new Map();
 
 app.selection = new Selection(invoke, () => {
   app.dirty = true;

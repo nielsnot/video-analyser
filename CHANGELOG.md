@@ -13,17 +13,24 @@ The first release with ready-made installers for Windows, macOS (Apple Silicon a
   - a levels plot;
   - written instructions for exposure, contrast, black and white level, white balance, tint, saturation and hue per colour family.
 - **Faces follows the face** from frame to frame and outlines it on the Picture panel. Click another skin area to follow that one.
-- **Snaps** in Faces and Colour chart, to compare the live picture with an earlier state side by side.
+- **Store face / Store chart** in Faces and Colour chart, to compare the live picture with an earlier state side by side. (Named differently from the toolbar's Snapshot, which keeps a whole frame as the pink reference.)
 - **Vectorscope line trace** in the colours of the picture, and a colour ring around the scale.
 - **LUT bypass:** switch a loaded LUT off and on without unloading it (U).
 - **Customisable side panel:** hide sections, change their order, or hide the whole panel (I).
 - **Ref ✕** next to Snapshot removes the pink reference trace (C). The scopes name the reference they show.
 - **Releases:** pushing a version tag builds the installers into a draft release.
+- **Text size in scopes** (Settings), and **hints** in each scope's title bar about what the mouse can do there.
 
 ### Changed
 - The DeckLink SDK headers (SDK 12.0, Boost Software License) now ship with the source. Every build has capture support, and no SDK download is needed. Users only need the Blackmagic Desktop Video driver.
 - The region tools are greyed out while the layout is being edited.
-- The toolbar stays on one row from 1280 to 1920 pixels wide.
+- The toolbar stays on one row from 1240 to 2660 pixels wide, and no longer shifts when a LUT or reference is loaded: Bypass and Ref ✕ are always in place and greyed out when they don't apply.
+- Recording and clearing the regions need **Shift** (Shift+R, Shift+X), so a stray key press can't start a recording.
+- Faces follows the face, and the colour chart follows the chart, at the full frame rate, also when the scope itself updates less often. The followed chart position is no longer written into the saved layout.
+- Faces keeps its text inside the panel; when the column is full, the advice is shown over the close-up.
+- Audio meters can be read by more than one reader (peaks cover a time window instead of being reset on each reading), the spectrum is computed without holding up the capture thread, and the audio data format is checked.
+- Captured frames reuse their buffers, and the recorder only copies a frame when its queue has room, which saves hundreds of megabytes of allocations per second at 1080p50.
+- Audio commands reject invalid input with an error instead of silently using a default.
 
 ## [0.7.1] - 2026-12-01
 

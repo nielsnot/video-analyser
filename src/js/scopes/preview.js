@@ -20,6 +20,7 @@ export default {
   id: "preview",
   name: "Picture",
   help: "The incoming picture (640 pixels wide). In the settings: zebra for over- and underexposure, focus peaking, false colour with a share per band and .cube export, a gamut warning, and comparison with the reference snapshot (wipe or blend). Draw regions here with the Rectangle and Ellipse tools; right-click a region to remove it.",
+  hint: (s, app) => (app && app.selection && app.selection.tool !== "none" ? "Drag to draw a region (Shift: square / circle) · right-click a region: remove it" : s.compare === "wipe" ? "Drag the divider to wipe between the reference and live · right-click a region: remove it" : "Right-click a region to remove it · Rectangle / Ellipse in the toolbar draw new ones"),
   defaults: {
     fit: "contain",
     info: true,
@@ -222,13 +223,13 @@ export default {
 
     drawRegions(ctx, rect, app.selection, dpr);
 
-    // The face followed by the Faces scope.
-    const face = app.faceOutline;
-    if (face && performance.now() - face.at < 1000 && app.layout && app.layout.panels.some((q) => q.type === "faces")) {
-      const x = rect.x + face.x0 * rect.w, y = rect.y + face.y0 * rect.h;
-      const fw = (face.x1 - face.x0) * rect.w, fh = (face.y1 - face.y0) * rect.h;
+    // Outlines from other scopes, such as the face followed by Faces.
+    for (const o of app.overlays ? app.overlays.values() : []) {
+      if (performance.now() - o.at > 1000) continue;
+      const x = rect.x + o.x0 * rect.w, y = rect.y + o.y0 * rect.h;
+      const fw = (o.x1 - o.x0) * rect.w, fh = (o.y1 - o.y0) * rect.h;
       ctx.save();
-      // Corner brackets rather than a full box, so the face itself stays visible.
+      // Corner brackets rather than a full box, so what's inside stays visible.
       const c = Math.min(fw, fh) * 0.22;
       ctx.beginPath();
       for (const [px, py, dx, dy] of [[x, y, 1, 1], [x + fw, y, -1, 1], [x, y + fh, 1, -1], [x + fw, y + fh, -1, -1]]) {
@@ -246,7 +247,7 @@ export default {
       ctx.fillStyle = "#f0f0ea";
       ctx.textBaseline = "bottom";
       ctx.textAlign = "left";
-      ctx.fillText("Face", x, y - 3 * dpr);
+      ctx.fillText(o.label, x, y - 3 * dpr);
       ctx.restore();
     }
 

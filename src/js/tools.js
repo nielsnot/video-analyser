@@ -1,4 +1,5 @@
 // Snapshots and reference, the snapshot library, 3D LUT and recording.
+import { previewCanvasOf } from "./scopes/common.js";
 
 import { MASK } from "./frame.js";
 
@@ -13,21 +14,10 @@ const pad = (n) => String(n).padStart(2, "0");
 const stamp = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}`;
 const clock = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 
-/** Draw the preview RGB of a frame onto a new canvas (optionally scaled down). */
+/** The preview of a frame at its real aspect ratio (optionally scaled down). */
 function previewCanvas(frame, maxWidth = Infinity) {
   const p = frame.preview;
-  const src = document.createElement("canvas");
-  src.width = p.width;
-  src.height = p.height;
-  const ctx = src.getContext("2d");
-  const img = ctx.createImageData(p.width, p.height);
-  for (let i = 0, o = 0; i < p.width * p.height * 3; i += 3, o += 4) {
-    img.data[o] = p.rgb[i];
-    img.data[o + 1] = p.rgb[i + 1];
-    img.data[o + 2] = p.rgb[i + 2];
-    img.data[o + 3] = 255;
-  }
-  ctx.putImageData(img, 0, 0);
+  const src = previewCanvasOf(frame);
   // Restore the real aspect ratio (the preview may be anamorphic for SD).
   const aspect = frame.width / frame.height || p.width / p.height;
   const w = Math.min(maxWidth, p.width);
@@ -122,8 +112,10 @@ export class Tools {
     this.el("reference-clear").disabled = !snap;
     this.app.referenceName = snap ? snap.name : null;
     const chip = this.el("reference-chip");
-    chip.hidden = !snap;
-    if (snap) chip.title = `Stop comparing with ${snap.name} (removes the pink trace). It stays in the Library.`;
+    chip.disabled = !snap;
+    chip.title = snap
+      ? `Stop comparing with ${snap.name} (removes the pink trace). It stays in the Library.`
+      : "No reference snapshot: take a Snapshot to compare with it in pink";
     this.renderLibrary();
     this.app.dirty = true;
   }
@@ -187,7 +179,6 @@ export class Tools {
         this.el("lut-remove").disabled = false;
         this.el("lut-toggle").setAttribute("aria-pressed", "true");
         this.el("lut-bypass").disabled = false;
-        this.el("lut-bypass").hidden = false;
         this.lutBypassed = false;
         this.el("lut-bypass").setAttribute("aria-pressed", "false");
         this.el("lut-bypass").textContent = "Bypass";
@@ -222,7 +213,6 @@ export class Tools {
       this.el("lut-toggle").setAttribute("aria-pressed", "false");
       this.lutBypassed = false;
       bypass.disabled = true;
-      bypass.hidden = true;
       bypass.setAttribute("aria-pressed", "false");
       bypass.textContent = "Bypass";
     });

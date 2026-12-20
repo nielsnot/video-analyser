@@ -14,6 +14,7 @@ export default {
   id: "histogram",
   name: "Histogram",
   help: "How many pixels there are at each level. In hue or saturation mode, drag across the histogram to measure only that range (this sets the qualifier).",
+  hint: (s) => (s.channels === "hue" || s.channels === "sat" ? "Drag across the histogram to measure only that range" : ""),
   defaults: { channels: "rgb", orientation: "horizontal", log: true, scale: "pct", showReference: true },
   options: [
     { key: "channels", label: "Channels", type: "select", choices: [["rgb", "RGB"], ["luma", "Luma (Y)"], ["yuv", "YCbCr"], ["hue", "Hue"], ["sat", "Saturation"]] },

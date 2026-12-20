@@ -49,6 +49,7 @@ export class Layout {
 
   load(items) {
     for (const p of this.panels) p.el.remove();
+    if (this.app && this.app.overlays) this.app.overlays.clear();
     this.panels = [];
     for (const item of items) {
       if (!SCOPE_BY_ID[item.type]) continue;
@@ -88,6 +89,8 @@ export class Layout {
 
   remove(panel) {
     panel.el.remove();
+    // Anything the panel drew on other panels goes with it.
+    if (this.app && this.app.overlays) this.app.overlays.delete(panel.state);
     this.panels = this.panels.filter((p) => p !== panel);
     this.changed();
   }
@@ -101,6 +104,18 @@ export class Layout {
 
   drawAll(frame, isNew, app) {
     this.frameCount = (this.frameCount || 0) + (isNew ? 1 : 0);
+    // Per-frame work (following a face or chart) runs for every new frame,
+    // whatever the panel's update rate.
+    if (isNew && frame) {
+      for (const p of this.panels) {
+        if (!p.scope.onFrame) continue;
+        try {
+          p.scope.onFrame(frame, p.settings, p.state, app);
+        } catch (e) {
+          console.error(`Analysing ${p.type} failed`, e);
+        }
+      }
+    }
     for (const p of this.panels) {
       const rate = p.settings.rate || 1;
       if (isNew && rate > 1 && this.frameCount % rate !== 0) continue;
@@ -145,7 +160,7 @@ export class Layout {
       <div class="panel-head">
         <span class="panel-title"></span>
         <select class="panel-type edit-only" title="Scope type"></select>
-        <span class="spacer"></span>
+        <span class="panel-hint" aria-hidden="true"></span>
         <button class="icon panel-help" title="About this scope" aria-label="About this scope">i</button>
         <button class="icon panel-gear" title="Scope settings" aria-label="Scope settings">⚙</button>
         <button class="icon panel-close edit-only" title="Remove scope" aria-label="Remove scope">✕</button>
@@ -168,6 +183,14 @@ export class Layout {
     typeSel.addEventListener("change", () => this.setType(p, typeSel.value));
 
     p.helpEl = el.querySelector(".panel-help-text");
+    p.hintEl = el.querySelector(".panel-hint");
+    // A short reminder of what the mouse can do here, shown while hovering.
+    el.addEventListener("pointerenter", () => {
+      const h = p.scope.hint;
+      const text = typeof h === "function" ? h(p.settings, this.app) : h || "";
+      p.hintEl.textContent = text;
+      p.hintEl.classList.toggle("has-text", !!text && !this.editing);
+    });
     el.querySelector(".panel-gear").addEventListener("click", () => {
       p.helpEl.hidden = true;
       p.settingsEl.hidden = !p.settingsEl.hidden;

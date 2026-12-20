@@ -8,7 +8,7 @@
 // compared with the published ColorChecker Classic values instead of a snap.
 
 import { MASK } from "../frame.js";
-import { COLORS, fitCanvas, font, drawMessage, idleText, matrixIdFromName, rgbToYcc } from "./common.js";
+import { COLORS, fitCanvas, font, drawMessage, idleText, matrixIdFromName, rgbToYcc, previewCanvasOf, wrapText, TEXT } from "./common.js";
 import { rgbToLab, deltaE2000 } from "../colormath.js";
 import { targets } from "./vectorscope.js";
 import { SnapStrip, signed } from "./snapstrip.js";
@@ -355,7 +355,7 @@ function drawVectors(ctx, r, target, live, dpr, matrix) {
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
   ctx.fillStyle = "#d8d8d2";
-  ctx.fillText("Colour: arrows go from now to the target ring", r.x + 6 * dpr, r.y + 4 * dpr);
+  ctx.fillText("Colour: now → target ring", r.x + 6 * dpr, r.y + 4 * dpr);
   ctx.restore();
 }
 
@@ -404,32 +404,19 @@ function drawTone(ctx, r, target, live, fit, dpr) {
   ctx.font = font(dpr, 10);
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
-  ctx.fillText("Levels: now (up) against target (across), %", r.x + 6 * dpr, r.y + 4 * dpr);
+  ctx.fillText("Levels %: now ↑, target →", r.x + 6 * dpr, r.y + 4 * dpr);
   ctx.restore();
 }
 
-function wrap(ctx, text, width) {
-  const words = text.split(" ");
-  const lines = [];
-  let line = "";
-  for (const word of words) {
-    const test = line ? `${line} ${word}` : word;
-    if (ctx.measureText(test).width > width && line) {
-      lines.push(line);
-      line = word;
-    } else line = test;
-  }
-  if (line) lines.push(line);
-  return lines;
-}
 
 export default {
   id: "colorchart",
   name: "Colour chart",
-  help: "For matching cameras. Point camera A at a chart with coloured and grey patches (any chart, any number of patches). The chart is found automatically and followed (or drag the four corners yourself). Press Snap, then switch to camera B: every live patch is compared with the same patch in the snap. The colour plot shows an arrow per patch from where camera B puts it to where camera A had it; the level plot compares the brightness of every patch; the instructions say what to change, starting with exposure and white balance. The numbers in the patches are the Delta E 2000 differences. You can also compare with the published ColorChecker Classic values.",
+  help: "For matching cameras. Point camera A at a chart with coloured and grey patches (any chart, any number of patches). The chart is found automatically and followed (or drag the four corners yourself). Press Store chart, then switch to camera B: every live patch is compared with the same patch in the stored chart (A, B, ...; click one to compare with it, right-click to remove it). The colour plot shows an arrow per patch from where camera B puts it to where camera A had it; the level plot compares the brightness of every patch; the instructions say what to change, starting with exposure and white balance. The numbers in the patches are the Delta E 2000 differences. You can also compare with the published ColorChecker Classic values.",
+  hint: "Drag a white corner to place the grid by hand · click a stored chart (A, B, …) to compare with it, right-click to remove it",
   defaults: { compare: "snap", follow: true, cols: 6, rows: 4, labels: "de", corners: DEFAULT_CORNERS, vectors: true, tone: true, advice: true },
   options: [
-    { key: "compare", label: "Compare with", type: "select", choices: [["snap", "A snap (camera matching)"], ["published", "Published ColorChecker Classic values (6 × 4)"]] },
+    { key: "compare", label: "Compare with", type: "select", choices: [["snap", "A stored chart (camera matching)"], ["published", "Published ColorChecker Classic values (6 × 4)"]] },
     { key: "follow", label: "Find and follow the chart automatically", type: "check" },
     { key: "cols", label: "Columns", type: "range", min: 2, max: 20, step: 1, when: (s) => !s.follow },
     { key: "rows", label: "Rows", type: "range", min: 2, max: 20, step: 1, when: (s) => !s.follow },
@@ -437,7 +424,7 @@ export default {
     { key: "vectors", label: "Show colour vectors", type: "check" },
     { key: "tone", label: "Show levels", type: "check" },
     { key: "advice", label: "Show instructions", type: "check" },
-    { label: "Remove all snaps", type: "action", run: (p, app) => { p.state.strip.clear(); app.dirty = true; } },
+    { label: "Remove all stored charts", type: "action", run: (p, app) => { p.state.strip.clear(); app.dirty = true; } },
     { label: "Reset grid position", type: "action", run: (p, app) => { p.settings.corners = DEFAULT_CORNERS.map((c) => [...c]); app.layout.settingsChanged(p); } },
   ],
 
@@ -461,19 +448,26 @@ export default {
     const r = st.rect;
     if (!r) return false;
     const nx = (e.x - r.x) / r.w, ny = (e.y - r.y) / r.h;
-    const corners = s.corners || DEFAULT_CORNERS;
     if (kind === "down" && e.button === 0) {
+      const g = activeGrid(s, st);
       const tol = (14 * st.dpr) / Math.min(r.w, r.h);
-      const i = corners.findIndex(([x, y]) => Math.hypot(x - nx, y - ny) < tol * 1.5);
+      const i = g.corners.findIndex(([x, y]) => Math.hypot(x - nx, y - ny) < tol * 1.5);
       if (i < 0) return false;
       st.dragCorner = i;
-      // Placing the grid by hand stops the automatic following.
+      // Placing the grid by hand stops the automatic following; it starts
+      // from the grid that was being followed.
       if (s.follow) {
         s.follow = false;
+        s.corners = g.corners.map((c) => [...c]);
+        if (s.compare !== "published") {
+          s.cols = g.cols;
+          s.rows = g.rows;
+        }
         app.notify("Following the chart is off while you place the grid yourself. Turn it on again with Follow.");
       }
       return true;
     }
+    const corners = s.corners || DEFAULT_CORNERS;
     if (st.dragCorner == null) return false;
     s.corners = corners.map((c, j) => (j === st.dragCorner ? [Math.max(0, Math.min(1, nx)), Math.max(0, Math.min(1, ny))] : [...c]));
     if (kind === "up") {
@@ -483,7 +477,16 @@ export default {
     return true;
   },
 
-  draw(canvas, frame, s, state, isNew, app) {
+  /** Look for the chart in new frames while following, however often the scope is drawn. */
+  onFrame(frame, s, state) {
+    state.frame = frame;
+    if (!s.follow || !frame.preview || state.frameCount++ % FIND_EVERY !== 0) return;
+    const found = findChart(frame.preview);
+    state.lastFound = found;
+    if (found) state.autoGrid = mergeFound(state.autoGrid, found);
+  },
+
+  draw(canvas, frame, s, state, _isNew, app) {
     const { ctx, w, h, dpr } = fitCanvas(canvas);
     state.dpr = dpr;
     ctx.fillStyle = "#000";
@@ -496,16 +499,8 @@ export default {
     }
     const matrix = matrixIdFromName(app.status && app.status.matrix);
     state.frame = frame;
-
-    // Follow the chart: look for it every few frames and move the grid smoothly.
-    if (s.follow && isNew && state.frameCount++ % FIND_EVERY === 0) {
-      const found = findChart(p);
-      state.lastFound = found;
-      if (found) applyFound(s, found);
-    }
     const published = s.compare === "published";
-    const cols = published ? 6 : Number(s.cols), rows = published ? 4 : Number(s.rows);
-    const corners = s.corners || DEFAULT_CORNERS;
+    const { corners, cols, rows } = activeGrid(s, state);
     const live = measure(frame, corners, cols, rows);
     state.lastMeasure = { patches: live, cols, rows };
 
@@ -514,13 +509,13 @@ export default {
     let target = null, problem = null;
     if (published) target = publishedPatches(matrix);
     else if (snapAll && snapAll.cols === cols && snapAll.rows === rows) target = snapAll.patches;
-    else if (snapAll) problem = `The live chart has ${cols} × ${rows} patches, snap ${snapAll.letter} has ${snapAll.cols} × ${snapAll.rows}. Frame the same chart, or set the grid by hand.`;
+    else if (snapAll) problem = `The live chart has ${cols} × ${rows} patches, stored chart ${snapAll.letter} has ${snapAll.cols} × ${snapAll.rows}. Frame the same chart, or set the grid by hand.`;
     const result = target ? matchAdvice(target, live) : null;
 
     // Layout: picture with the grid on the left, plots on the right, instructions below the picture.
     const showSide = result && (s.vectors || s.tone);
     const sideW = showSide ? Math.min(w * 0.36, h * 0.62) : 0;
-    const stripH = 22 * dpr;
+    const stripH = 22 * dpr * TEXT.scale;
     const leftW = w - sideW - (showSide ? 24 : 16) * dpr;
     const aspect = frame.width / frame.height || p.width / p.height;
     const textH = s.advice ? Math.max(90 * dpr, h * 0.34) : 0;
@@ -528,7 +523,7 @@ export default {
     const scale = Math.min(leftW / aspect, picH);
     const rect = { x: 8 * dpr + (leftW - scale * aspect) / 2, y: 8 * dpr, w: scale * aspect, h: scale };
     state.rect = rect;
-    ctx.drawImage(previewCanvas(state, p), rect.x, rect.y, rect.w, rect.h);
+    ctx.drawImage(previewCanvasOf(frame), rect.x, rect.y, rect.w, rect.h);
     drawGrid(ctx, rect, corners, cols, rows, s, result, snapAll && target === snapAll.patches ? snapAll : null, dpr);
 
     // Buttons.
@@ -536,7 +531,7 @@ export default {
     state.strip.draw(ctx, 8 * dpr, stripY, leftW, dpr, true, [
       { id: "find", label: "Find chart" },
       { id: "follow", label: s.follow ? "Following" : "Follow", active: s.follow },
-    ]);
+    ], "Store chart");
 
     // Plots.
     if (showSide) {
@@ -558,10 +553,10 @@ export default {
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
       ctx.font = font(dpr, 11);
-      const lineH = 15 * dpr;
+      const lineH = 15 * dpr * TEXT.scale;
       const put = (text, color = "#cfcfcf") => {
         ctx.fillStyle = color;
-        for (const l of wrap(ctx, text, tw)) {
+        for (const l of wrapText(ctx, text, tw)) {
           if (y > h - 8 * dpr) return;
           ctx.fillText(l, x, y);
           y += lineH;
@@ -574,13 +569,13 @@ export default {
         put(published ? "Place the grid over a ColorChecker Classic (6 × 4)." : "Match a camera in three steps:", "#ffffff");
         if (!published) {
           put(`1. Point camera A at the chart. ${state.lastFound ? `Found: ${state.lastFound.cols} × ${state.lastFound.rows} patches.` : s.follow ? "Looking for the chart…" : "Press Find chart, or drag the corners."}`);
-          put("2. Press Snap.");
-          put("3. Switch to camera B. Its patches are compared with the snap and the instructions appear here.");
+          put("2. Press Store chart.");
+          put("3. Switch to camera B. Its patches are compared with the stored chart and the instructions appear here.");
         }
       } else {
         const verdict = result.avgDe < 2 ? "Good match" : result.avgDe < 4 ? "Close" : "Noticeably different";
         ctx.font = font(dpr, 12);
-        put(`${verdict}: average Delta E ${result.avgDe.toFixed(1)}, largest ${result.maxDe.toFixed(1)}${published ? " (against the published values)" : ` (against snap ${snapAll.letter})`}.`, "#ffffff");
+        put(`${verdict}: average Delta E ${result.avgDe.toFixed(1)}, largest ${result.maxDe.toFixed(1)}${published ? " (against the published values)" : ` (against stored chart ${snapAll.letter})`}.`, "#ffffff");
         ctx.font = font(dpr, 11);
         y += 3 * dpr;
         // The biggest problems first, things that already match last.
@@ -637,16 +632,24 @@ function drawGrid(ctx, rect, corners, cols, rows, s, result, snap, dpr) {
   ctx.restore();
 }
 
+/**
+ * The grid in use: the followed chart while following (kept in the panel
+ * state, not in the saved settings, as it changes all the time), otherwise
+ * the grid placed by hand. The published chart is always 6 × 4.
+ */
+function activeGrid(s, state) {
+  const auto = s.follow && state.autoGrid;
+  const corners = auto ? state.autoGrid.corners : s.corners || DEFAULT_CORNERS;
+  if (s.compare === "published") return { corners, cols: 6, rows: 4 };
+  return auto ? state.autoGrid : { corners, cols: Number(s.cols), rows: Number(s.rows) };
+}
+
 /** Take over a found chart: same grid size moves smoothly, a new size jumps. */
-function applyFound(s, found) {
-  const old = s.corners || DEFAULT_CORNERS;
-  if (Number(s.cols) === found.cols && Number(s.rows) === found.rows) {
-    s.corners = old.map((c, i) => [c[0] + (found.corners[i][0] - c[0]) * 0.5, c[1] + (found.corners[i][1] - c[1]) * 0.5]);
-  } else {
-    s.cols = found.cols;
-    s.rows = found.rows;
-    s.corners = found.corners;
+function mergeFound(old, found) {
+  if (old && old.cols === found.cols && old.rows === found.rows) {
+    return { ...old, corners: old.corners.map((c, i) => [c[0] + (found.corners[i][0] - c[0]) * 0.5, c[1] + (found.corners[i][1] - c[1]) * 0.5]) };
   }
+  return { cols: found.cols, rows: found.rows, corners: found.corners };
 }
 
 /** Look for the chart now (the Find chart button). */
@@ -657,9 +660,13 @@ function runFind(panel, app, notify) {
   const found = findChart(p);
   st.lastFound = found;
   if (found) {
-    s.cols = found.cols;
-    s.rows = found.rows;
-    s.corners = found.corners;
+    if (s.follow) {
+      st.autoGrid = { cols: found.cols, rows: found.rows, corners: found.corners };
+    } else {
+      s.cols = found.cols;
+      s.rows = found.rows;
+      s.corners = found.corners;
+    }
     if (s.compare === "published" && (found.cols !== 6 || found.rows !== 4)) s.compare = "snap";
     app.layout.settingsChanged(panel);
     if (notify) app.notify(`Chart found: ${found.cols} × ${found.rows} patches.`);
@@ -674,20 +681,6 @@ function takeSnap(state, s, app) {
   if (!m) return;
   const letter = state.strip.add({ patches: m.patches.map((p) => ({ ...p, rgb: [...p.rgb], lab: [...p.lab] })), cols: m.cols, rows: m.rows });
   if (s.compare !== "snap") s.compare = "snap";
-  app.notify(`Snap ${letter} stored (${m.cols} × ${m.rows} patches). Now switch to the camera you want to match; click ${letter} to stop comparing.`);
+  app.notify(`Chart stored as ${letter} (${m.cols} × ${m.rows} patches). Now switch to the camera you want to match; click ${letter} to stop comparing.`);
 }
 
-function previewCanvas(state, p) {
-  if (!state.canvas || state.canvas.width !== p.width || state.canvas.height !== p.height) {
-    state.canvas = document.createElement("canvas");
-    state.canvas.width = p.width;
-    state.canvas.height = p.height;
-  }
-  const c = state.canvas.getContext("2d");
-  const img = c.createImageData(p.width, p.height);
-  for (let i = 0, o = 0; i < p.width * p.height * 3; i += 3, o += 4) {
-    img.data[o] = p.rgb[i]; img.data[o + 1] = p.rgb[i + 1]; img.data[o + 2] = p.rgb[i + 2]; img.data[o + 3] = 255;
-  }
-  c.putImageData(img, 0, 0);
-  return state.canvas;
-}

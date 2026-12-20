@@ -88,6 +88,12 @@ pub struct RecordSummary {
     pub audio_tracks: usize,
 }
 
+#[derive(Default)]
+struct FramePool {
+    queued: std::sync::atomic::AtomicUsize,
+    free: std::sync::Mutex<Vec<Vec<u8>>>,
+}
+
 pub struct Recorder {
     tx: Option<SyncSender<Vec<u8>>>,
     audio_tx: Option<SyncSender<Vec<i32>>>,
@@ -95,6 +101,9 @@ pub struct Recorder {
     audio_tracks: usize,
     /// Audio is only accepted once the first video frame is on its way.
     video_started: AtomicBool,
+    /// Frames waiting for the encoder, and their buffers once written: a full
+    /// queue drops a frame without copying it, and buffers are reused.
+    buffers: Arc<FramePool>,
     handle: Option<JoinHandle<Result<(), String>>>,
     audio_handle: Option<JoinHandle<()>>,
     width: usize,
@@ -314,6 +323,8 @@ impl Recorder {
         let (tx, rx) = sync_channel::<Vec<u8>>(QUEUE_FRAMES);
         let stats = Arc::new(RecordStats::default());
         let stats2 = stats.clone();
+        let buffers = Arc::new(FramePool::default());
+        let buffers2 = buffers.clone();
 
         let (audio_tx, audio_handle) = match listener {
             Some(listener) => {
@@ -345,6 +356,13 @@ impl Recorder {
                 let mut write_error = None;
                 'frames: for frame in rx {
                     v210_to_planar(&frame, width, height, row_bytes, &mut planar);
+                    buffers2.queued.fetch_sub(1, Ordering::Relaxed);
+                    {
+                        let mut free = buffers2.free.lock().unwrap();
+                        if free.len() < QUEUE_FRAMES {
+                            free.push(frame);
+                        }
+                    }
                     // One write for the frame itself, plus one per dropped frame to make up for.
                     let repeats = stats2.owed.swap(0, Ordering::Relaxed);
                     for _ in 0..=repeats {
@@ -374,6 +392,7 @@ impl Recorder {
             audio_channels: opts.audio_channels,
             audio_tracks: tracks,
             video_started: AtomicBool::new(false),
+            buffers,
             handle: Some(handle),
             audio_handle,
             width,
@@ -389,10 +408,25 @@ impl Recorder {
     pub fn push(&self, data: &[u8], width: usize, height: usize, row_bytes: usize) {
         let needed = row_bytes * height;
         let ok = width == self.width && height == self.height && row_bytes == self.row_bytes && data.len() >= needed;
+        // Only copy the frame when the queue has room for it.
+        let room = self.buffers.queued.load(Ordering::Relaxed) < QUEUE_FRAMES;
         let sent = ok
-            && match self.tx.as_ref().map(|tx| tx.try_send(data[..needed].to_vec())) {
-                Some(Ok(())) => true,
-                Some(Err(TrySendError::Full(_))) | Some(Err(TrySendError::Disconnected(_))) | None => false,
+            && room
+            && match self.tx.as_ref() {
+                Some(tx) => {
+                    let mut buf = self.buffers.free.lock().unwrap().pop().unwrap_or_default();
+                    buf.clear();
+                    buf.extend_from_slice(&data[..needed]);
+                    self.buffers.queued.fetch_add(1, Ordering::Relaxed);
+                    match tx.try_send(buf) {
+                        Ok(()) => true,
+                        Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => {
+                            self.buffers.queued.fetch_sub(1, Ordering::Relaxed);
+                            false
+                        }
+                    }
+                }
+                None => false,
             };
         if sent {
             self.video_started.store(true, Ordering::Relaxed);

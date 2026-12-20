@@ -33,6 +33,10 @@ const HISTORY: usize = 6_000;
 const HIST_MIN: f64 = -70.0;
 const HIST_STEP: f64 = 0.01;
 const HIST_BINS: usize = 8_000;
+/// Peaks are kept per 10 ms, for the last second, so any reader can ask for
+/// the peak of a recent window without resetting anything.
+const CHUNK: usize = 480;
+const PEAK_CHUNKS: usize = 100;
 /// Value used for "silence" in dB outputs.
 pub const FLOOR_DB: f32 = -200.0;
 
@@ -142,8 +146,14 @@ struct Channel {
     /// Last samples for the true-peak filter.
     tp_hist: [f64; 12],
     tp_pos: usize,
-    sample_peak: f64,
-    true_peak: f64,
+    /// Peaks of the current 10 ms chunk.
+    chunk_peak: f64,
+    chunk_tp: f64,
+    /// Peaks of the last second, per chunk (ring).
+    peaks: [f32; PEAK_CHUNKS],
+    tps: [f32; PEAK_CHUNKS],
+    /// Highest true peak of the current 100 ms block, for the maximum true peak.
+    block_tp: f64,
 }
 
 impl Channel {
@@ -156,8 +166,11 @@ impl Channel {
             raw_blocks: VecDeque::with_capacity(4),
             tp_hist: [0.0; 12],
             tp_pos: 0,
-            sample_peak: 0.0,
-            true_peak: 0.0,
+            chunk_peak: 0.0,
+            chunk_tp: 0.0,
+            peaks: [0.0; PEAK_CHUNKS],
+            tps: [0.0; PEAK_CHUNKS],
+            block_tp: 0.0,
         }
     }
 }
@@ -344,6 +357,8 @@ pub struct AudioMeter {
     options: AudioOptions,
     weights: Vec<(usize, f64)>,
     in_block: usize,
+    in_chunk: usize,
+    chunk_pos: usize,
     /// Total number of 100 ms blocks since start.
     blocks_total: u64,
     /// Total samples (per channel) since start.
@@ -374,6 +389,8 @@ impl AudioMeter {
             options,
             weights: options.layout.weights(channels),
             in_block: 0,
+            in_chunk: 0,
+            chunk_pos: 0,
             blocks_total: 0,
             position: 0,
             momentary: f64::NEG_INFINITY,
@@ -439,8 +456,8 @@ impl AudioMeter {
                 st.block_sq += y * y;
                 st.raw_sq += x * x;
                 let ax = x.abs();
-                if ax > st.sample_peak {
-                    st.sample_peak = ax;
+                if ax > st.chunk_peak {
+                    st.chunk_peak = ax;
                 }
                 // True peak: three interpolated points between this sample and the previous ones.
                 st.tp_hist[st.tp_pos] = x;
@@ -451,12 +468,12 @@ impl AudioMeter {
                         acc += coef * st.tp_hist[(st.tp_pos + 11 - k) % 12];
                     }
                     let a = acc.abs();
-                    if a > st.true_peak {
-                        st.true_peak = a;
+                    if a > st.chunk_tp {
+                        st.chunk_tp = a;
                     }
                 }
-                if ax > st.true_peak {
-                    st.true_peak = ax;
+                if ax > st.chunk_tp {
+                    st.chunk_tp = ax;
                 }
                 if sync_chans.contains(&c) && ax > sync_level {
                     sync_level = ax;
@@ -474,11 +491,41 @@ impl AudioMeter {
             }
             self.ring_pos = (self.ring_pos + 1) % RING;
             self.position += 1;
+            self.in_chunk += 1;
+            if self.in_chunk == CHUNK {
+                self.end_chunk();
+            }
             self.in_block += 1;
             if self.in_block == BLOCK {
                 self.end_block();
             }
         }
+    }
+
+    fn end_chunk(&mut self) {
+        self.in_chunk = 0;
+        let k = self.chunk_pos;
+        for st in &mut self.chans {
+            st.peaks[k] = st.chunk_peak as f32;
+            st.tps[k] = st.chunk_tp as f32;
+            st.block_tp = st.block_tp.max(st.chunk_tp);
+            st.chunk_peak = 0.0;
+            st.chunk_tp = 0.0;
+        }
+        self.chunk_pos = (k + 1) % PEAK_CHUNKS;
+    }
+
+    /// Sample and true peak of a channel over the last `window_ms` (10 ms steps, up to 1 s).
+    fn recent_peaks(&self, c: usize, window_ms: u32) -> (f64, f64) {
+        let st = &self.chans[c];
+        let n = (window_ms as usize).div_ceil(10).clamp(1, PEAK_CHUNKS);
+        let (mut peak, mut tp) = (st.chunk_peak, st.chunk_tp);
+        for i in 1..=n {
+            let k = (self.chunk_pos + PEAK_CHUNKS - i) % PEAK_CHUNKS;
+            peak = peak.max(st.peaks[k] as f64);
+            tp = tp.max(st.tps[k] as f64);
+        }
+        (peak, tp)
     }
 
     fn end_block(&mut self) {
@@ -519,7 +566,11 @@ impl AudioMeter {
             self.range_hist.add(self.short_term, p);
         }
         for &(c, _) in &self.weights {
-            self.max_true_peak = self.max_true_peak.max(self.chans[c].true_peak);
+            let st = &self.chans[c];
+            self.max_true_peak = self.max_true_peak.max(st.block_tp).max(st.chunk_tp);
+        }
+        for st in &mut self.chans {
+            st.block_tp = 0.0;
         }
         if self.history.len() == HISTORY {
             self.history.pop_front();
@@ -527,15 +578,18 @@ impl AudioMeter {
         self.history.push_back((lufs_out(Some(self.momentary)), lufs_out(Some(self.short_term))));
     }
 
-    /// Everything the UI needs, as little-endian f32 values (see the layout below).
-    /// Resets the per-channel peaks, so each read gets the peaks since the previous one.
+    /// Everything the UI needs, as f32 values (see the layout below). Reading
+    /// changes nothing, so several readers can share the meter. The spectrum is
+    /// computed by `Snapshot::finish`, after the caller has released the meter.
+    /// Peaks are those of the last `window_ms`.
     ///
-    /// Layout: 24 header values, then per channel [sample peak dBFS, true peak dBTP,
+    /// Layout: 24 header values (the first is the format version, 1), then per
+    /// channel [sample peak dBFS, true peak dBTP,
     /// RMS dBFS, reserved], then one correlation per stereo pair (NaN when silent),
     /// then the loudness history since `after_block` as (M, S) pairs, then the
     /// goniometer samples of `pair` as (L, R) pairs, then the log spectrum
     /// (`SPECTRUM_POINTS` values, dBFS) and the third-octave bands (31 values).
-    pub fn snapshot(&mut self, after_block: u64, pair: usize, spectrum_source: SpectrumSource, gonio_samples: usize) -> Vec<f32> {
+    pub fn snapshot(&self, after_block: u64, pair: usize, spectrum_source: SpectrumSource, gonio_samples: usize, window_ms: u32) -> Snapshot {
         let ch = self.channels;
         let pair = pair.min(ch.saturating_sub(1) / 2);
         let new_blocks = (self.blocks_total.saturating_sub(after_block) as usize).min(self.history.len()).min(HISTORY);
@@ -581,11 +635,10 @@ impl AudioMeter {
             0.0,
             0.0,
         ]);
-        for st in &mut self.chans {
+        for (c, st) in self.chans.iter().enumerate() {
             let rms = if st.raw_blocks.is_empty() { 0.0 } else { st.raw_blocks.iter().sum::<f64>() / st.raw_blocks.len() as f64 };
-            out.extend_from_slice(&[db(st.sample_peak), db(st.true_peak), db(rms.sqrt() * std::f64::consts::SQRT_2), 0.0]);
-            st.sample_peak = 0.0;
-            st.true_peak = 0.0;
+            let (peak, tp) = self.recent_peaks(c, window_ms);
+            out.extend_from_slice(&[db(peak), db(tp), db(rms.sqrt() * std::f64::consts::SQRT_2), 0.0]);
         }
         for &(lr, ll, rr) in &self.corr {
             let e = (ll * rr).sqrt();
@@ -615,7 +668,21 @@ impl AudioMeter {
                 }
             })
             .collect();
-        let (spec, bands) = spectrum(&mono);
+        Snapshot { values: out, mono }
+    }
+}
+
+/// A meter reading without the spectrum yet: `finish` computes it, which can
+/// happen after the lock on the meter is released.
+pub struct Snapshot {
+    values: Vec<f32>,
+    mono: Vec<f64>,
+}
+
+impl Snapshot {
+    pub fn finish(self) -> Vec<f32> {
+        let mut out = self.values;
+        let (spec, bands) = spectrum(&self.mono);
         out.extend(spec);
         out.extend(bands);
         out
@@ -748,7 +815,7 @@ mod tests {
         let mut m = AudioMeter::new(2);
         let amp = 10f64.powf(-23.0 / 20.0);
         m.process_i32(&sine(1000.0, amp, 20.0, 2, 0.0));
-        let s = m.snapshot(0, 0, SpectrumSource::Pair(0), 0);
+        let s = m.snapshot(0, 0, SpectrumSource::Pair(0), 0, 1000).finish();
         let (mo, st, i, lra) = header(&s);
         for (name, v) in [("M", mo), ("S", st), ("I", i)] {
             assert!((v + 23.0).abs() < 0.1, "{name} = {v}");
@@ -763,7 +830,7 @@ mod tests {
         let amp = 10f64.powf(-20.0 / 20.0);
         m.process_i32(&sine(1000.0, amp, 10.0, 2, 0.0));
         m.process_i32(&vec![0; SAMPLE_RATE as usize * 10 * 2]);
-        let i = m.snapshot(0, 0, SpectrumSource::Pair(0), 0)[6];
+        let i = m.snapshot(0, 0, SpectrumSource::Pair(0), 0, 1000).finish()[6];
         assert!((i + 20.0).abs() < 0.15, "I = {i}");
     }
 
@@ -775,7 +842,7 @@ mod tests {
             m.process_i32(&sine(1000.0, 10f64.powf(-20.0 / 20.0), 20.0, 2, 0.0));
             m.process_i32(&sine(1000.0, 10f64.powf(-30.0 / 20.0), 20.0, 2, 0.0));
         }
-        let lra = m.snapshot(0, 0, SpectrumSource::Pair(0), 0)[7];
+        let lra = m.snapshot(0, 0, SpectrumSource::Pair(0), 0, 1000).finish()[7];
         assert!((lra - 10.0).abs() < 1.0, "LRA = {lra}");
     }
 
@@ -784,10 +851,26 @@ mod tests {
     fn true_peak_finds_intersample_peak() {
         let mut m = AudioMeter::new(1);
         m.process_i32(&sine(12_000.0, 0.999, 0.5, 1, PI / 4.0));
-        let s = m.snapshot(0, 0, SpectrumSource::Channel(0), 0);
+        let s = m.snapshot(0, 0, SpectrumSource::Channel(0), 0, 1000).finish();
         let (sample, truep) = (s[24], s[25]);
         assert!((sample + 3.0).abs() < 0.1, "sample peak {sample}");
         assert!(truep > -0.6 && truep < 0.5, "true peak {truep}");
+    }
+
+    /// Peaks cover a time window and reading doesn't reset them, so two readers
+    /// see the same values; the maximum true peak keeps a peak that no reader saw.
+    #[test]
+    fn peaks_cover_a_window_and_reading_changes_nothing() {
+        let mut m = AudioMeter::new(2);
+        m.process_i32(&sine(1000.0, 0.5, 0.2, 2, 0.0));
+        m.process_i32(&vec![0; 48_000 / 2 * 2]);
+        let short = m.snapshot(0, 0, SpectrumSource::Pair(0), 0, 100).finish();
+        let long = m.snapshot(0, 0, SpectrumSource::Pair(0), 0, 1000).finish();
+        let again = m.snapshot(0, 0, SpectrumSource::Pair(0), 0, 1000).finish();
+        assert_eq!(short[24], FLOOR_DB, "the burst is older than 100 ms");
+        assert!((long[24] + 6.02).abs() < 0.1, "the burst is within the last second: {}", long[24]);
+        assert_eq!(long[24], again[24]);
+        assert!((long[8] + 6.0).abs() < 0.3, "maximum true peak {}", long[8]);
     }
 
     #[test]
@@ -800,7 +883,7 @@ mod tests {
         }
         let mut m = AudioMeter::new(4);
         m.process_i32(&v);
-        let s = m.snapshot(0, 0, SpectrumSource::Pair(0), 0);
+        let s = m.snapshot(0, 0, SpectrumSource::Pair(0), 0, 1000).finish();
         let base = 24 + 4 * 4;
         assert!(s[base] > 0.99, "{}", s[base]);
         assert!(s[base + 1] < -0.99, "{}", s[base + 1]);
@@ -823,14 +906,14 @@ mod tests {
     fn history_and_layouts() {
         let mut m = AudioMeter::new(8);
         m.process_i32(&sine(1000.0, 0.1, 1.0, 8, 0.0));
-        let s = m.snapshot(0, 0, SpectrumSource::Pair(0), 16);
+        let s = m.snapshot(0, 0, SpectrumSource::Pair(0), 16, 1000).finish();
         assert_eq!(s[3], 10.0); // ten blocks of 100 ms
         assert_eq!(s[16], 10.0);
         assert_eq!(s[17], 16.0);
         let expected = 24 + 8 * 4 + 4 + 10 * 2 + 16 * 2 + SPECTRUM_POINTS + BANDS.len();
         assert_eq!(s.len(), expected);
         // Only blocks after the given one.
-        let s2 = m.snapshot(8, 0, SpectrumSource::Pair(0), 0);
+        let s2 = m.snapshot(8, 0, SpectrumSource::Pair(0), 0, 1000).finish();
         assert_eq!(s2[16], 2.0);
         // 5.1: L R C at -20 dBFS and surrounds weighted +1.5 dB.
         assert_eq!(Layout::Surround51.weights(8).len(), 5);
@@ -855,7 +938,7 @@ mod tests {
                 .collect();
             m.process_i32(&samples);
         }
-        let s = m.snapshot(0, 0, SpectrumSource::Pair(0), 0);
+        let s = m.snapshot(0, 0, SpectrumSource::Pair(0), 0, 1000).finish();
         assert!((s[10] - 40.0).abs() < 1.0, "offset {}", s[10]);
         assert!(s[12] >= 3.0);
     }

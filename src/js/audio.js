@@ -3,6 +3,8 @@
 // keeps the loudness timeline.
 
 const HEADER = 24;
+/** Version of the backend's audio format that this parser understands. */
+const FORMAT_VERSION = 1;
 /** Fall rate of the bar meters, in dB per second (20 dB in 1.7 s, IEC 60268-18). */
 const FALL_DB_PER_S = 20 / 1.7;
 /** How long peak-hold markers stay before they start to fall, in ms. */
@@ -26,6 +28,7 @@ export const BANDS = [20, 25, 31.5, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315
 export function parseAudio(buffer) {
   if (!buffer || buffer.byteLength < HEADER * 4) return null;
   const f = new Float32Array(buffer);
+  if (f[0] !== FORMAT_VERSION) throw new Error(`Unexpected audio data (format ${f[0]}, expected ${FORMAT_VERSION})`);
   const ch = f[1];
   const nHist = f[16], nGonio = f[17], nSpec = f[18], nBands = f[19];
   let o = HEADER;
@@ -97,16 +100,27 @@ export class AudioState {
       return;
     }
     const interval = this.wanted ? 33 : 250;
+    this.interval = interval;
     if (this.busy || t - this.lastPoll < interval) return;
     this.lastPoll = t;
     this.busy = true;
     const req = { ...this.request };
     this.request = { pair: req.pair, source: req.source, gonio: 0 };
     this.wanted = false;
+    // "pair:3" / "ch:5" from the scopes becomes { pair: 3 } / { channel: 5 }.
+    const [kind, num] = String(req.source).split(":");
+    const source = kind === "ch" ? { channel: Number(num) || 0 } : { pair: Number(num) || 0 };
+    // Peaks of a little more than the time since the previous reading, so none are missed.
+    const windowMs = Math.round(interval * 1.5);
     this.app
-      .invoke("get_audio", { after: this.lastBlock, pair: req.pair, source: req.source, gonio: req.gonio })
+      .invoke("get_audio", { after: this.lastBlock, pair: req.pair, source, gonio: req.gonio, windowMs })
       .then((buf) => this.update(parseAudio(buf)))
-      .catch(() => {})
+      .catch((e) => {
+        if (!this.reportedError) {
+          this.reportedError = true;
+          this.app.notify(`Audio measurements unavailable: ${e.message || e}`);
+        }
+      })
       .finally(() => (this.busy = false));
   }
 

@@ -57,8 +57,11 @@ export function fitCanvas(canvas) {
   return { ctx: canvas.getContext("2d"), w, h, dpr, resized };
 }
 
+/** Text size in the scopes, set in Settings (1 = normal). */
+export const TEXT = { scale: 1 };
+
 export function font(dpr, size = 11) {
-  return `${size * dpr}px "Bahnschrift", "Avenir Next", "Segoe UI", system-ui, sans-serif`;
+  return `${size * TEXT.scale * dpr}px "Bahnschrift", "Avenir Next", "Segoe UI", system-ui, sans-serif`;
 }
 
 /** Map a 10-bit code to a y position inside `rect` (code 1023 at the top). */
@@ -187,4 +190,44 @@ export function drawReferenceTag(ctx, w, dpr, app) {
   ctx.fillStyle = `rgb(${COLORS.reference.join(",")})`;
   ctx.fillText(`Reference: ${app.referenceName}`, w / 2, 4 * dpr);
   ctx.restore();
+}
+
+/**
+ * The frame's preview picture as a canvas, built once per frame and shared by
+ * every scope that shows it (the canvas is cached on the frame object).
+ */
+export function previewCanvasOf(frame) {
+  const p = frame && frame.preview;
+  if (!p) return null;
+  if (frame._previewCanvas) return frame._previewCanvas;
+  const c = document.createElement("canvas");
+  c.width = p.width;
+  c.height = p.height;
+  const ctx = c.getContext("2d");
+  const img = ctx.createImageData(p.width, p.height);
+  for (let i = 0, o = 0; i < p.width * p.height * 3; i += 3, o += 4) {
+    img.data[o] = p.rgb[i];
+    img.data[o + 1] = p.rgb[i + 1];
+    img.data[o + 2] = p.rgb[i + 2];
+    img.data[o + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  frame._previewCanvas = c;
+  return c;
+}
+
+/** Split text into lines that fit `width` with the context's current font. */
+export function wrapText(ctx, text, width) {
+  const words = text.split(" ");
+  const lines = [];
+  let line = "";
+  for (const word of words) {
+    const test = line ? `${line} ${word}` : word;
+    if (ctx.measureText(test).width > width && line) {
+      lines.push(line);
+      line = word;
+    } else line = test;
+  }
+  if (line) lines.push(line);
+  return lines;
 }
