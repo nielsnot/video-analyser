@@ -19,6 +19,7 @@ Video Analyser is the standalone successor to [obs-video-analyser](https://githu
 ## Contents
 
 - [Features](#features)
+- [Download](#download)
 - [Supported hardware](#supported-hardware)
 - [Requirements](#requirements)
 - [Building and running](#building-and-running)
@@ -28,7 +29,7 @@ Video Analyser is the standalone successor to [obs-video-analyser](https://githu
 - [Project structure](#project-structure)
 - [Troubleshooting](#troubleshooting)
 - [Known limitations](#known-limitations)
-- [Continuous integration](#continuous-integration)
+- [Continuous integration and releases](#continuous-integration-and-releases)
 - [Roadmap](#roadmap)
 
 ---
@@ -42,7 +43,7 @@ Video Analyser is the standalone successor to [obs-video-analyser](https://githu
 - **Input selection.** SDI or HDMI, or whatever is configured in Blackmagic Desktop Video Setup.
 - **No-signal detection** instead of a frozen picture.
 - **Embedded audio:** up to 16 channels (SDI) or 8 (HDMI) at 48 kHz, 32-bit, captured together with each frame.
-- **Works with current and older SDKs.** The build script detects whether your SDK uses the newer `IDeckLinkVideoBuffer` API (SDK 14.3 and later) and picks the matching code path.
+- **No SDK download needed.** The DeckLink SDK headers ship with the source (see [third_party/decklink-sdk](third_party/decklink-sdk)); users only need the Desktop Video driver. The build also works with a newer SDK: it detects the `IDeckLinkVideoBuffer` API (SDK 14.3 and later) and picks the matching code path.
 
 ### Free layout
 - **Scope panels on a grid.** Combine any number of the 13 scope types, including several of the same type with different settings.
@@ -207,7 +208,18 @@ All 1920 × 1080 at 25 fps, generated as real 10-bit YCbCr, so you can try every
 ### Cross-platform
 - One codebase for **Windows, macOS and Linux**, built with [Tauri 2](https://tauri.app): a Rust backend with a web-based UI.
 - Native installers: `.exe` / `.msi` on Windows, `.app` / `.dmg` on macOS, `.deb` / AppImage on Linux.
-- Builds without the DeckLink SDK too (test patterns only), which is what CI uses.
+
+---
+
+## Download
+
+Ready-made installers are on the [Releases](../../releases) page: Windows (`.exe` or `.msi`), macOS (one `.dmg` for Apple Silicon and Intel) and Linux (`.deb`, `.rpm` or `.AppImage`).
+
+- Install **Blackmagic Desktop Video**, the driver for the capture card. The app talks to the card through it; you don't need the SDK.
+- For recording, install **FFmpeg** (see [Requirements](#requirements)).
+- The builds are not signed. **Windows:** click *More info* → *Run anyway*. **macOS:** right-click the app → *Open*, or run `xattr -cr "/Applications/Video Analyser.app"` once.
+
+To build it yourself, see [Building and running](#building-and-running).
 
 ---
 
@@ -228,29 +240,15 @@ The primary target device is the **UltraStudio Recorder 3G** (Thunderbolt, 3G-SD
 | C++ toolchain | Visual Studio 2022 or Build Tools, workload **"Desktop development with C++"** (includes the Windows SDK and MIDL) | Xcode Command Line Tools (`xcode-select --install`) | `build-essential` |
 | WebView | WebView2 (included with Windows 10/11) | built in | `libwebkit2gtk-4.1-dev` and the other [Tauri prerequisites](https://tauri.app/start/prerequisites/) |
 | Blackmagic Desktop Video | driver installed | driver installed | driver installed |
-| DeckLink SDK | Desktop Video SDK (14.3 or newer recommended) | same | same |
 | FFmpeg (for recording only) | `winget install ffmpeg` | `brew install ffmpeg` | `sudo apt install ffmpeg` |
 
-Download the **Desktop Video SDK** from [blackmagicdesign.com/developer](https://www.blackmagicdesign.com/developer/products/capture-and-playback/sdk-and-software) and unpack it anywhere. Do **not** commit the SDK to this repository; `.gitignore` already excludes the usual folder names.
+The DeckLink SDK headers are included in [`third_party/decklink-sdk`](third_party/decklink-sdk) (SDK 12.0, from Blackmagic Design under the Boost Software License, as also used by OBS Studio), so there is nothing to download. The Desktop Video driver is backwards compatible with programs built against older SDKs.
 
 ---
 
 ## Building and running
 
-Point `DECKLINK_SDK_DIR` at the unpacked SDK folder (the one that contains `Win`, `Mac` and `Linux`). You can also point it directly at the platform's `include` folder.
-
-**Windows (PowerShell):**
-
-```powershell
-$env:DECKLINK_SDK_DIR = "C:\SDK\Blackmagic DeckLink SDK 16.0"
-npm install
-npm run dev
-```
-
-**macOS / Linux:**
-
 ```bash
-export DECKLINK_SDK_DIR="$HOME/SDK/Blackmagic DeckLink SDK 16.0"
 npm install
 npm run dev
 ```
@@ -263,7 +261,7 @@ npm run build
 
 The installers end up in `src-tauri/target/release/bundle/`.
 
-**Without the SDK:** if `DECKLINK_SDK_DIR` is not set, the app still builds, with the test patterns as the only source. The line at the bottom of the side panel shows whether DeckLink support is included ("DeckLink support: yes/no").
+**Another SDK version:** point `DECKLINK_SDK_DIR` at an unpacked Desktop Video SDK (the folder with `Win`, `Mac` and `Linux`) to build against it instead. Set it to an empty value to build without DeckLink support (test patterns only).
 
 **Running the tests:**
 
@@ -399,9 +397,10 @@ video-analyser/
 │   │   ├── recorder.rs           recording through FFmpeg (+ tests with a real FFmpeg)
 │   │   ├── files.rs              saving files from the UI (+ tests)
 │   │   └── testsignal.rs         test pattern generator (+ tests)
-│   ├── build.rs                  compiles the shim when DECKLINK_SDK_DIR is set (runs MIDL on Windows)
+│   ├── build.rs                  compiles the shim against third_party/decklink-sdk (runs MIDL on Windows)
 │   ├── Cargo.toml
 │   └── tauri.conf.json
+├── third_party/decklink-sdk/ DeckLink SDK 12.0 headers (Boost Software License)
 ├── docs/                     screenshots used in this README
 ├── ROADMAP.md
 └── .github/workflows/build.yml
@@ -415,7 +414,7 @@ video-analyser/
 |---|---|
 | **`midl.exe not found` / `midl.exe failed`** (Windows) | On Windows the SDK ships an `.idl` file that has to be compiled with MIDL from the Windows SDK. Install the "Desktop development with C++" workload, or build from the **x64 Native Tools Command Prompt for VS 2022**. You can also set `MIDL` to the full path of `midl.exe`. |
 | **"Could not enable video input"** | Another application is using the device. Close OBS, Media Express or DaVinci Resolve. |
-| **The device doesn't appear under Source** | Check that Blackmagic Desktop Video Setup sees the device, and that the side panel says "DeckLink support: yes". If it says "no", `DECKLINK_SDK_DIR` was not set when the app was built. |
+| **The device doesn't appear under Source** | Check that Blackmagic Desktop Video Setup sees the device, and that the side panel says "DeckLink support: yes". If it says "no", the app was built with an empty `DECKLINK_SDK_DIR`. |
 | **"This device does not support automatic input format detection"** | The device can't report its input format. Fixed-mode capture is not implemented yet. |
 | **Status shows "no signal"** | Check the cable and the **Input** selection (SDI vs. HDMI). |
 | **"Frames analysed" is far below "frames received"** | The analysis can't keep up. Use an optimised build (`npm run build`, or `npm run dev -- --release`), or close panels you don't need. |
@@ -434,7 +433,7 @@ video-analyser/
 
 ## Known limitations
 
-- **Not yet verified on real hardware.** The capture code follows the SDK documentation and was syntax-checked against a mock of the SDK headers, but it has not run against a device yet.
+- **Not yet verified on real hardware.** The capture code follows the SDK documentation and compiles against the real SDK headers on all three platforms, but it has not run against a device yet.
 - **Exclusive device access.** The app cannot share an input with OBS at the same time; this is a DeckLink limitation.
 - **Requires format detection.** Devices without automatic input format detection are refused.
 - **8-bit sources** are captured as v210 too. The values are correct; the extra precision is just zero bits.
@@ -449,18 +448,26 @@ video-analyser/
 - **The timecode is the time of day,** not timecode embedded in the SDI signal (RP 188 / VITC).
 - **Copy image** depends on clipboard support in the system web view; if it isn't available, use Save as PNG.
 - **The colour chart** supports the ColorChecker 24 layout and comparison with a reference; the 140-patch chart is not built in.
-- **CI builds have no DeckLink support,** because the SDK can't be downloaded automatically. Build locally for real capture.
 - **Unsigned builds.** macOS Gatekeeper and Windows SmartScreen will warn about them.
 
 ---
 
-## Continuous integration
+## Continuous integration and releases
 
 GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)) runs on every push to `main` and on every pull request:
 
 - Unit tests on Windows, macOS and Linux
-- Full app build: NSIS installer (Windows), `.app` (macOS), `.deb` (Linux)
-- The builds are uploaded as workflow artifacts (test patterns only)
+- Full app build: NSIS installer (Windows), universal `.app` (macOS), `.deb` (Linux), uploaded as workflow artifacts
+- With DeckLink support, so every build can be downloaded and used as a test version (open the run under **Actions**, then **Artifacts** at the bottom)
+
+GitHub's Mac runners are sometimes all busy; a job that gets no runner is re-run automatically ([`retry-macos.yml`](.github/workflows/retry-macos.yml)).
+
+### Making a release
+
+1. Raise the version in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json` (all three the same), and merge that to `main`.
+2. Tag it and push the tag, for example `git tag v0.8.0 && git push origin v0.8.0`.
+3. [`release.yml`](.github/workflows/release.yml) checks the version numbers, creates a **draft release** and builds the installers for all three platforms into it.
+4. Check the draft on the Releases page and click **Publish release**.
 
 ---
 

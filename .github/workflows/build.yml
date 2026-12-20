@@ -6,9 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
-# CI builds without the DeckLink SDK (it can't be downloaded automatically),
-# so these builds only contain the built-in test signal. They check that the
-# app compiles and the analysis tests pass on every platform.
+# Builds the app with DeckLink support (headers in third_party/decklink-sdk)
+# on every platform and runs the tests. The installers are kept as workflow
+# artifacts, so every build can be downloaded as a test version.
 
 jobs:
   build:
@@ -59,7 +59,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: video-analyser-${{ runner.os }}-testsignal-only
+          name: video-analyser-${{ runner.os }}
           path: |
             src-tauri/target/release/bundle/
             src-tauri/target/universal-apple-darwin/release/bundle/
