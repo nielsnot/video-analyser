@@ -75,6 +75,27 @@
       </div>
     </header>
 
+    <nav id="views" class="views" aria-label="Views">
+      <div class="view-tabs" role="tablist"></div>
+      <span class="spacer"></span>
+      <button id="layouts-toggle" title="Layouts: start a view from a saved or built-in layout, or save this one">Layouts</button>
+      <button id="live" aria-pressed="false" title="Live mode: only the scopes, without controls (Esc to go back)">Live</button>
+    </nav>
+    <button id="live-exit" class="live-exit" title="Show the controls again (Esc)">Exit live</button>
+
+    <div id="layouts-sheet" class="sheet sheet-wide" hidden>
+      <div class="sheet-head">
+        <strong>Layouts</strong>
+        <button id="layouts-close" class="icon-button" aria-label="Close">✕</button>
+      </div>
+      <p class="sheet-help">Use a layout in this view, or open it in a new view. Your own layouts are kept between sessions.</p>
+      <div class="sheet-row">
+        <input id="layout-name" type="text" maxlength="40" aria-label="Name for the saved layout" />
+        <button id="layout-save">Save this view</button>
+      </div>
+      <ul id="layouts-list" class="layouts-list"></ul>
+    </div>
+
     <div id="qualifier-sheet" class="sheet" hidden>
       <div class="sheet-head">
         <label class="check"><input type="checkbox" data-q="enabled" /> Use qualifier</label>
@@ -208,7 +229,7 @@
       </div>
       <p class="sheet-help">Every scope has an <strong>i</strong> button with an explanation. Below is what currently happens to the signal, in order.</p>
       <ol id="signal-path" class="signal-path"></ol>
-      <div class="sheet-row"><strong>Keyboard shortcuts</strong><span class="hint-inline">Change them in Settings. Esc closes sheets and drawing tools.</span></div>
+      <div class="sheet-row"><strong>Keyboard shortcuts</strong><span class="hint-inline">Change them in Settings. Esc closes sheets and drawing tools, and leaves full screen and live mode. Ctrl+1 to Ctrl+9 (⌘ on a Mac) go to a view.</span></div>
       <dl id="help-shortcuts" class="help-shortcuts"></dl>
     </div>
 

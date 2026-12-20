@@ -5,10 +5,9 @@ import { SCOPES, SCOPE_BY_ID } from "./scopes/index.js";
 import { MASK } from "./frame.js";
 import { GRAT } from "./scopes/common.js";
 
-const STORE_KEY = "videoAnalyser.layout.v1";
 export const GRID = { cols: 24, rows: 24 };
 
-const DEFAULT_LAYOUT = [
+export const DEFAULT_LAYOUT = [
   { type: "preview", x: 0, y: 0, w: 12, h: 12 },
   { type: "waveform", x: 12, y: 0, w: 12, h: 12 },
   { type: "vectorscope", x: 0, y: 12, w: 9, h: 12 },
@@ -25,37 +24,25 @@ const ICONS = {
   collapse: svg('<path d="M20 10h-6V4M14 10l7-7M4 14h6v6M10 14l-7 7"/>'),
 };
 
-function storageGet() {
-  try {
-    return JSON.parse(localStorage.getItem(STORE_KEY) || "null");
-  } catch {
-    return null;
-  }
-}
-
-function storageSet(value) {
-  try {
-    localStorage.setItem(STORE_KEY, JSON.stringify(value));
-  } catch {
-    // Storage can be unavailable; the layout then simply isn't remembered.
-  }
-}
-
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 export class Layout {
-  constructor(root, { onChange, redraw, app }) {
+  /**
+   * One view's panels in `root`. `items` is the saved layout; `onSave` gets
+   * the layout to store whenever it changes.
+   */
+  constructor(root, { onChange, redraw, app, items, onSave }) {
     this.root = root;
     this.app = app;
     this.onChange = onChange; // layout or settings changed (mask may differ)
     this.redraw = redraw; // ask the app to redraw everything
+    this.onSave = onSave || (() => {});
     this.panels = [];
     this.editing = false;
-    const saved = storageGet();
-    this.load(Array.isArray(saved) && saved.length ? saved : DEFAULT_LAYOUT);
+    this.load(Array.isArray(items) && items.length ? items : DEFAULT_LAYOUT);
     this.full = null; // panel shown full screen
+    // Also fires when a hidden view is shown again.
     new ResizeObserver(() => this.redraw()).observe(root);
-    window.addEventListener("resize", () => this.redraw());
   }
 
   load(items) {
@@ -79,7 +66,7 @@ export class Layout {
   }
 
   changed() {
-    storageSet(this.serialize());
+    this.onSave(this.serialize());
     this.onChange();
   }
 

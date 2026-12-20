@@ -1,7 +1,7 @@
 // Video Analyser front-end entry point.
 
 import { parseFrame } from "./frame.js";
-import { Layout } from "./layout.js";
+import { Views, BUILT_IN_LAYOUTS } from "./views.js";
 import { SCOPES } from "./scopes/index.js";
 import { Selection, bindSelectionControls } from "./selection.js";
 import { Tools } from "./tools.js";
@@ -42,12 +42,16 @@ app.selection = new Selection(invoke, () => {
   document.body.classList.toggle("drawing", app.selection.tool !== "none");
 });
 
-const layout = new Layout(el("workspace"), {
+// Views (tabs), each with its own layout; app.layout is the one shown.
+const views = new Views(el("workspace"), el("views"), {
+  app,
   onChange: () => (app.dirty = true),
   redraw: () => (app.dirty = true),
-  app,
+  onSwitch: () => {
+    if (typeof syncEditButton === "function") syncEditButton();
+  },
 });
-app.layout = layout;
+app.views = views;
 bindSelectionControls(app.selection, el);
 app.exporter = new Exporter(app);
 const tools = new Tools(app, el);
@@ -65,7 +69,8 @@ new SettingsUI(app, el, {
   toggleQualifier: () => app.selection.setQualifier({ enabled: !app.selection.qualifier.enabled }),
   library: click("library-toggle"),
   stopReference: click("reference-chip"),
-  saveLayout: () => app.exporter.saveLayout(layout),
+  saveLayout: () => app.exporter.saveLayout(app.layout),
+  liveMode: () => setLive(!document.body.classList.contains("live")),
   lutBypass: click("lut-bypass"),
   toggleReadout: click("readout-toggle"),
   help: click("help-toggle"),
@@ -146,19 +151,110 @@ patternSel.addEventListener("change", () => invoke("set_test_pattern", { pattern
 matrixSel.addEventListener("change", () => invoke("set_matrix", { matrix: matrixSel.value }).catch((e) => showError(e)));
 toggleBtn.addEventListener("click", toggle);
 el("refresh").addEventListener("click", loadSources);
+function syncEditButton() {
+  editBtn.textContent = app.layout.editing ? "Done" : "Edit layout";
+}
 editBtn.addEventListener("click", () => {
-  layout.setEditing(!layout.editing);
-  editBtn.textContent = layout.editing ? "Done" : "Edit layout";
+  app.layout.setEditing(!app.layout.editing);
+  syncEditButton();
   // Regions can't be drawn while panels are being moved: grey out those tools.
-  if (layout.editing) app.selection.setTool("none");
+  if (app.layout.editing) app.selection.setTool("none");
   if (app.selection.sync) app.selection.sync();
 });
 for (const s of SCOPES) addSel.append(new Option(s.name, s.id));
 addSel.addEventListener("change", () => {
-  if (addSel.value) layout.add(addSel.value);
+  if (addSel.value) app.layout.add(addSel.value);
   addSel.value = "";
 });
-el("reset").addEventListener("click", () => layout.reset());
+el("reset").addEventListener("click", () => app.layout.reset());
+
+// ---------- live mode: only the scopes ----------
+
+function setLive(on) {
+  if (on && app.layout.editing) editBtn.click();
+  document.body.classList.toggle("live", on);
+  el("live").setAttribute("aria-pressed", String(on));
+  if (on) app.notify("Live mode: only the scopes. Esc or the button in the top right corner brings the controls back.");
+  app.dirty = true;
+}
+app.exitLive = () => {
+  if (!document.body.classList.contains("live")) return false;
+  setLive(false);
+  return true;
+};
+el("live").addEventListener("click", () => setLive(true));
+// In live mode, the exit button appears when the mouse comes near the top.
+window.addEventListener("pointermove", (ev) => document.body.classList.toggle("pointer-top", ev.clientY < 60));
+el("live-exit").addEventListener("click", () => setLive(false));
+
+// Ctrl/Cmd + 1–9: go to that view.
+window.addEventListener("keydown", (ev) => {
+  if (!(ev.ctrlKey || ev.metaKey) || ev.altKey || ev.shiftKey) return;
+  const n = Number(ev.key);
+  if (!Number.isInteger(n) || n < 1 || n > 9) return;
+  ev.preventDefault();
+  views.select(n - 1);
+});
+
+// ---------- layout library ----------
+
+const layoutsSheet = el("layouts-sheet");
+function renderLayouts() {
+  const list = el("layouts-list");
+  list.innerHTML = "";
+  const row = (entry, builtIn) => {
+    const li = document.createElement("li");
+    const name = document.createElement("span");
+    name.className = "layout-name";
+    name.textContent = entry.name;
+    const scopes = document.createElement("span");
+    scopes.className = "layout-scopes";
+    scopes.textContent = `${entry.items.length} ${entry.items.length === 1 ? "scope" : "scopes"}${builtIn ? " · built in" : ""}`;
+    const load = document.createElement("button");
+    load.textContent = "Use here";
+    load.title = `Replace the panels of this view with "${entry.name}"`;
+    load.addEventListener("click", () => {
+      views.loadIntoCurrent(entry.items);
+      app.notify(`Loaded "${entry.name}" into this view.`);
+    });
+    const open = document.createElement("button");
+    open.textContent = "New view";
+    open.title = `Open "${entry.name}" in a new view`;
+    open.addEventListener("click", () => views.add(entry.name, entry.items));
+    li.append(name, scopes, load, open);
+    if (!builtIn) {
+      const del = document.createElement("button");
+      del.className = "icon-button";
+      del.textContent = "✕";
+      del.title = `Delete "${entry.name}" from the library`;
+      del.setAttribute("aria-label", `Delete ${entry.name}`);
+      del.addEventListener("click", () => {
+        views.deleteFromLibrary(entry.name);
+        renderLayouts();
+      });
+      li.append(del);
+    }
+    list.append(li);
+  };
+  for (const l of views.library()) row(l, false);
+  for (const l of BUILT_IN_LAYOUTS) row(l, true);
+  el("layout-name").placeholder = views.views[views.active].name;
+}
+el("layouts-toggle").addEventListener("click", () => {
+  layoutsSheet.hidden = !layoutsSheet.hidden;
+  if (!layoutsSheet.hidden) renderLayouts();
+});
+el("layouts-close").addEventListener("click", () => (layoutsSheet.hidden = true));
+el("layout-save").addEventListener("click", () => {
+  const name = views.saveToLibrary(el("layout-name").value);
+  el("layout-name").value = "";
+  renderLayouts();
+  app.notify(`Saved this view as "${name}".`);
+});
+el("layout-name").addEventListener("keydown", (ev) => {
+  ev.stopPropagation();
+  if (ev.key === "Enter") el("layout-save").click();
+});
 
 // ---------- frame loop ----------
 
@@ -168,13 +264,13 @@ async function fetchFrame() {
   if (!app.running || fetching) return;
   fetching = true;
   try {
-    const result = await invoke("get_frame", { want: layout.neededMask() | tools.extraMask(), after: app.lastSeq });
+    const result = await invoke("get_frame", { want: app.layout.neededMask() | tools.extraMask(), after: app.lastSeq });
     const frame = parseFrame(result);
     if (frame && !frame.empty) {
       app.frame = frame;
       app.lastSeq = frame.seq;
       tools.onFrame(frame);
-      layout.drawAll(frame, true, app);
+      app.layout.drawAll(frame, true, app);
       app.dirty = false;
     }
   } catch (e) {
@@ -191,11 +287,11 @@ function loop(t) {
   app.audio.tick(t);
   if (app.dirty) {
     app.dirty = false;
-    layout.drawAll(app.running ? app.frame : null, false, app);
+    app.layout.drawAll(app.running ? app.frame : null, false, app);
   } else if (t - lastAnimated > 33) {
     // Clocks and rotating 3D views keep moving between frames.
     lastAnimated = t;
-    layout.drawAnimated(app.running ? app.frame : null, app);
+    app.layout.drawAnimated(app.running ? app.frame : null, app);
   }
   requestAnimationFrame(loop);
 }
