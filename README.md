@@ -69,7 +69,8 @@ Video Analyser is the standalone successor to [obs-video-analyser](https://githu
 - Regions and qualifier combine. The side panel shows how much of the picture is being measured.
 
 ### Quick controls, full screen and markers
-- **Quick controls:** hovering over a scope shows a bar along its bottom with the settings you change most, without opening ⚙. For example **Mark**, **Intensity** (trace brightness), **Grat** (graticule brightness of that scope), **Colors** (colour ring), trace style and zoom on the vectorscope; channels, arrangement and scale on the waveform; **Reset** view on the 3D scopes. Drag a slider up or down, scroll on it, or double-click it to reset it.
+- **Quick controls:** hovering over a scope shows a bar along its bottom with the settings you change most, without opening ⚙. For example **Mark**, **Intensity** (trace brightness), **Grat** (graticule brightness of that scope), **Colors** (colour ring), **Backdrop**, trace style and zoom on the vectorscope; channels, arrangement and scale on the waveform; **Reset** view on the 3D scopes. Drag a slider up or down, scroll on it, or double-click it to reset it. On wide panels choices such as **Y | RGB | CbCr** or **% | IRE | mV** sit side by side; narrow panels get one button that steps through them.
+- **Panel settings** (⚙) are split into **Display** (what is measured and shown), **Look** (trace and graticule) and **Panel** (your own title for the panel, update rate, image export).
 - **Full screen:** double-click a scope, or click the arrows at the right of its quick bar. Double-click again or press **Esc** to go back to the layout.
 - **Markers:** click **Mark**, then click in the scope (hold Shift to place several).
   - **Waveform:** a level marker, labelled in the current scale.
@@ -79,7 +80,8 @@ Video Analyser is the standalone successor to [obs-video-analyser](https://githu
 ### Waveform
 - **Channels:** luma (Y), RGB, chroma (Cb/Cr), YCbCr or YRGB.
 - **Arrangement:** parade (side by side), overlay (on top of each other) or stack (above each other).
-- **Scales:** percent, millivolts (700 mV = 100 %), 8-bit codes or 10-bit codes.
+- **Scales:** percent, IRE, millivolts (700 mV = 100 %), 8-bit codes or 10-bit codes.
+- **Pixel ruler** along the top: picture positions in source pixels (0, 192, 384 … 1920 for HD).
 - **Extended range:** −7 % to 109 %, the full range a 10-bit signal can carry (code 4 to 1019). The zones above 100 % and below 0 % are tinted, and any trace that lands there turns orange.
 - **EBU R103 lines** at −5 % and 105 %, plus dashed lines at the absolute limits.
 - **Min / max lines** per channel for the current frame.
@@ -94,11 +96,14 @@ Video Analyser is the standalone successor to [obs-video-analyser](https://githu
 - **Degree ring** with ticks every 5° and labels every 30°.
 - **Saturation alert ring** at an adjustable level (50–130 % of the 100 % bars), with the share of the picture beyond it.
 - **Zoom** 1×, 2× or 4×.
+- **Background:** black, a soft colour tint (stronger towards the 100 % ring) or a full colour wheel, at an adjustable brightness, so colours can be read off the scope. The trace is drawn over it unchanged.
+- **Rings at 25, 50, 75 and 100 %** with labels.
+- **Vectorscope by tone:** three vectorscopes side by side for **Lows**, **Mids** and **Highs** (splits adjustable), each with the share of the picture. A cast that only lives in the shadows or the highlights shows up in that circle only.
 
 ### Histogram
 - **Channels:** RGB, luma, YCbCr, hue or saturation.
 - **Hue** and **saturation** histograms are derived from the vectorscope data (hue is drawn in its own colour; neutral greys are left out).
-- **Horizontal or vertical**, linear or **logarithmic** counts, percent / mV / 8-bit / 10-bit scale, with the out-of-range zones tinted.
+- **Horizontal or vertical**, linear or **logarithmic** counts, percent / IRE / mV / 8-bit / 10-bit scale, with the out-of-range zones tinted.
 
 ### Colour scopes
 
@@ -111,6 +116,8 @@ Video Analyser is the standalone successor to [obs-video-analyser](https://githu
 - **Sat/Lum:** saturation against luma, with an adjustable saturation limit.
 - **Channel plot:** R/G, R/B, G/B, Y/Cb, Y/Cr or Cr/Cb, with the legal range and the R103 tolerance as boxes.
 - **Line plot:** luma, RGB or YCbCr along one picture line at full resolution; the line is shown on the picture panels.
+- **Neutral:** how far the greys are from neutral, from black to white. Only near-grey pixels count; R − G and B − G are plotted per luma level, with a tolerance band and the cast of the shadows, mid-tones and highlights in words (for example "cool, R −2.8 B +3.5").
+- **Twin Peaks:** the histograms of two halves of the picture (left/right or top/bottom), one pointing up and one down, with the average of each half and the difference. Handy for two cameras side by side on a split screen.
 - **Vectorscope line trace:** instead of one dot per pixel, every pixel can be connected to its neighbour with a line in their own colours. Smooth areas glow, edges between colours show as thin streaks, so you see how the colours in the picture flow into each other. A **colour ring** around the scale shows which hue belongs to each direction.
 - **Vectorscope projections and layouts:** besides Cb/Cr, an HSV hue/saturation projection and an opponent-colour projection (R−G against Y−B); layouts as a full circle, upper half, skin quadrant or a rectangle with a grid.
 

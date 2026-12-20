@@ -399,7 +399,7 @@ body.drawing .panel-body canvas { cursor: crosshair; }
 
 .qual-grid .to { color: var(--text-dim); }
 
-.qual-grid input, .setting textarea {
+.qual-grid input, .setting textarea, .setting-text input, .view-rename, #layout-name {
   background: #1f1f1f;
   border: 1px solid #4a4a4a;
   border-radius: var(--radius);
@@ -762,3 +762,49 @@ body.live .live-exit:hover,
 body.live .live-exit:focus-visible,
 body.live.pointer-top .live-exit { opacity: 1; }
 #layouts-sheet { top: 88px; right: 12px; }
+
+/* Choices side by side in the quick bar (e.g. Y | CbCr | RGB); narrow panels
+   get one button that steps through them instead. */
+.q-seg {
+  display: flex;
+  height: 28px;
+  background: #1f1f1f;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+.q-seg-item {
+  min-height: 0;
+  height: 100%;
+  padding: 0 8px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.q-seg-item + .q-seg-item { border-left: 1px solid var(--rule); }
+.q-seg-item:hover { background: #333333; color: var(--text); }
+.q-seg-item.on { background: #4a4a4a; color: #ffffff; font-weight: 600; }
+.q-seg-fallback { display: none; }
+@container (max-width: 620px) {
+  .q-seg { display: none; }
+  .q-seg-fallback { display: grid; }
+}
+
+/* Tabs in a panel's settings: Display, Look, Panel. */
+.settings-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--rule); margin: -2px 0 2px; }
+.settings-tab {
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  padding: 3px 9px 5px;
+  min-height: 0;
+  color: var(--text-dim);
+}
+.settings-tab:hover { background: transparent; color: var(--text); }
+.settings-tab.on { color: #ffffff; border-bottom-color: #ffffff; }
+.settings-page { display: flex; flex-direction: column; gap: 10px; }
+.setting-text input { flex: 1; min-width: 0; }
