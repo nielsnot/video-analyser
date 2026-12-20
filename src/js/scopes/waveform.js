@@ -27,8 +27,8 @@ export default {
     { key: "scale", label: "Scale", seg: true, short: { pct: "%", ire: "IRE", mv: "mV", b8: "8-bit", b10: "10-bit" } },
   ],
   name: "Waveform",
-  help: "Signal level (vertical) against horizontal position in the picture. 0 % is black (code 64), 100 % is white (code 940); the tinted zones above and below are super-whites and super-blacks, drawn in the warning colour. Dashed lines: EBU R103 tolerance (−5 % / 105 %) and the absolute limits (−7 % / 109 %). Mark (in the bar that appears while hovering) places a level marker; right-click a marker to remove it. Double-click for full screen.",
-  hint: "Mark: place a level marker · right-click a marker: remove it · double-click: full screen",
+  help: "Signal level (vertical) against horizontal position in the picture. 0 % is black (code 64), 100 % is white (code 940); the tinted zones above and below are super-whites and super-blacks, drawn in the warning colour. Dashed lines: EBU R103 tolerance (−5 % / 105 %) and the absolute limits (−7 % / 109 %). Mark (in the bar that appears while hovering) places a level marker; right-click a marker to remove it. Double-click to fill the window.",
+  hint: "Mark: place a level marker · right-click a marker: remove it · double-click: fill the window",
   defaults: {
     channels: "luma",
     arrangement: "parade",

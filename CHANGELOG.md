@@ -14,6 +14,7 @@ for a release from the section with its version number.
 - **Waveform:** a pixel ruler along the top and an IRE scale (also on the histogram).
 - **Quick bar:** choices side by side on wide panels (e.g. Y | RGB | CbCr, % | IRE | mV).
 - **Panel settings** in tabs (Display, Look, Panel), with your own title per panel.
+- **Large in the window:** double-click a scope (or its window button in the quick bar) to let it fill the scope area while the toolbar, tabs and side panel stay. The arrows in the quick bar still give full screen.
 - **Analysis time** per frame in the side panel (average and slowest recently), amber when it comes close to the time between frames.
 - **Recording works out of the box:** the installers ship FFmpeg with H.264 and H.265 (a static GPL build, run as a separate program; license and source notes are included). Check FFmpeg shows "Built in". Another FFmpeg can still be chosen in the recording settings.
 - **Quick controls:** hovering over a scope shows a bar with its most-used settings, such as Mark, Intensity, Grat (graticule brightness of that scope), Colors and Zoom. Sliders work by dragging up or down, scrolling, or double-clicking to reset.
