@@ -410,6 +410,8 @@ fn get_status(state: State<'_, AppState>) -> serde_json::Value {
         "audioChannels": st.audio_channels,
         "framesReceived": st.frames_received,
         "framesAnalyzed": st.frames_analyzed,
+        "analysisMs": st.analysis_ms,
+        "analysisPeakMs": st.analysis_peak_ms,
         "minCode": stats.map(|s| s.min_code),
         "maxCode": stats.map(|s| s.max_code),
         "minPct": st.min_pct(),

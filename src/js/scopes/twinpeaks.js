@@ -8,8 +8,9 @@ import { SAMPLE_MASK, getSamples } from "../samples.js";
 
 const BINS = 116; // one per percent from −7 to 109
 const LO = -7, HI = 109;
-const A_COLOR = [120, 220, 255];
-const B_COLOR = [255, 190, 90];
+// Light and mid grey: colour in this app means a colour channel or an alarm.
+const A_COLOR = [230, 230, 226];
+const B_COLOR = [150, 150, 146];
 
 export default {
   id: "twinpeaks",

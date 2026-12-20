@@ -87,6 +87,11 @@ export class Tools {
   }
 
   /** Called by the frame loop with every new frame. */
+  /** True if a snapshot (or the reference) keeps this frame. */
+  keepsFrame(frame) {
+    return frame === this.app.reference || this.snapshots.some((s) => s.frame === frame);
+  }
+
   onFrame(frame) {
     if (!this.pending || frame.seq <= this.pending.after) return;
     if (!frame.preview || !frame.wf[0] || !frame.vector || !frame.histogram) return; // wait for a complete frame

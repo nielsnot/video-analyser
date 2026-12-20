@@ -47,7 +47,7 @@ Video Analyser is the standalone successor to [obs-video-analyser](https://githu
 
 ### Free layout, views and live mode
 - **Scope panels on a grid.** Combine any number of the scope types, including several of the same type with different settings.
-- **Editing.** In edit mode (**Edit layout**) you can move panels by their title bar, resize them from the corner, switch a panel to another scope type, add panels and remove them. **Done** locks the layout. The region tools are greyed out while editing.
+- **Editing.** In edit mode (**Edit layout**, next to the view tabs) you can move panels by their title bar, resize them from the corner, switch a panel to another scope type, add panels and remove them. **Done** locks the layout. The region tools are greyed out while editing.
 - **Views:** tabs above the scopes, each with its own layout, for example one for exposure and one for camera matching. **+** adds a view, a double-click on a tab renames it, **✕** removes it, and **Ctrl+1** to **Ctrl+9** (⌘ on a Mac) switch between them. A hidden view keeps its panels, so markers, stored faces and chart snaps are still there when you come back.
 - **Layouts:** a library of layouts to use in the current view or open in a new one. Built in: Picture and scopes, Exposure, Colour, Camera matching, Faces and skin, Audio. **Save this view** adds your own.
 - **Live mode** (**Live**, or Shift+V): only the scopes, without the toolbar, tabs, side panel and title bars; the quick controls still appear while hovering. **Esc**, or the button that appears in the top right corner, brings the controls back.
@@ -209,7 +209,7 @@ Every audio sample is measured, even when the picture analysis skips frames.
 
 ### Measurements (side panel)
 - **Measuring:** the whole picture, or the share selected by regions and qualifier.
-- **Signal:** source, detected video mode and frame rate, resolution, source bit depth (8/10/12-bit) and YUV/RGB, colour matrix, frames analysed vs. received.
+- **Signal:** source, detected video mode and frame rate, resolution, source bit depth (8/10/12-bit) and YUV/RGB, colour matrix, frames analysed vs. received, and the **analysis time** per frame (average and slowest recently; amber when it comes close to the time between frames).
 - **Luma:** minimum and maximum (percent and 10-bit code), share of pixels above 100 % and below 0 %.
 - **RGB:** range of R, G and B, and the share of pixels where any component falls outside the **EBU R103** range (−5 % to 105 %).
 - **Chroma:** range of Cb and Cr in code values.
@@ -451,7 +451,7 @@ video-analyser/
 | **The device doesn't appear under Source** | Check that Blackmagic Desktop Video Setup sees the device, and that the side panel says "DeckLink support: yes". If it says "no", the app was built with an empty `DECKLINK_SDK_DIR`. |
 | **"This device does not support automatic input format detection"** | The device can't report its input format. Fixed-mode capture is not implemented yet. |
 | **Status shows "no signal"** | Check the cable and the **Input** selection (SDI vs. HDMI). |
-| **"Frames analysed" is far below "frames received"** | The analysis can't keep up. Use an optimised build (`npm run build`, or `npm run dev -- --release`), or close panels you don't need. |
+| **"Frames analysed" is far below "frames received"** | The analysis can't keep up; **Analysis time** in the side panel shows how close it is to the time between frames. Use an optimised build (`npm run build`, or `npm run dev -- --release`), or close panels you don't need. |
 | **The layout looks wrong** | Click **Edit layout** → **Reset layout**. |
 | **"FFmpeg was not found"** | Only in a build without the bundled FFmpeg (a local build). Install FFmpeg (see Requirements) or enter its full path in the recording settings (⚙ next to **Record**). **Check FFmpeg** shows which one is used ("Built in" for the bundled one). On macOS, apps started from the Finder don't see your shell's PATH; the usual Homebrew locations are checked automatically. |
 | **"Frames dropped" while recording** | The encoder can't keep up. Use H.264, a higher quality number, or close other heavy apps. A dropped frame is replaced by a repeat of the next one, so the sound stays in sync. |
