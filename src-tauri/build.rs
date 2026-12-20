@@ -1,9 +1,12 @@
 //! Build script.
 //!
-//! If `DECKLINK_SDK_DIR` points at an unpacked Blackmagic Desktop Video SDK,
-//! the C++ DeckLink shim is compiled and the app gets real capture support
-//! (`cfg(has_decklink)`). Without it the app still builds, with only the
-//! built-in test signal, which is what CI does.
+//! Compiles the C++ DeckLink shim against the DeckLink SDK headers in
+//! `third_party/decklink-sdk` (Blackmagic, Boost Software License), so every
+//! build has capture support (`cfg(has_decklink)`). At run time the app talks
+//! to the card through the Blackmagic Desktop Video driver.
+//!
+//! `DECKLINK_SDK_DIR` can point at another unpacked SDK to build against a
+//! newer version; set it to an empty value to build without DeckLink support.
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -16,14 +19,20 @@ fn main() {
     println!("cargo::rerun-if-changed=cpp/decklink_shim.h");
     println!("cargo::rustc-check-cfg=cfg(has_decklink)");
 
+    let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("third_party").join("decklink-sdk");
     match env::var_os("DECKLINK_SDK_DIR") {
-        Some(dir) if !dir.is_empty() => {
+        Some(dir) if dir.is_empty() => {
+            println!("cargo::warning=DECKLINK_SDK_DIR is empty: building without DeckLink support (test signal only)")
+        }
+        Some(dir) => {
             build_decklink(Path::new(&dir));
             println!("cargo::rustc-cfg=has_decklink");
         }
-        _ => println!(
-            "cargo::warning=DECKLINK_SDK_DIR is not set: building without DeckLink support (test signal only)"
-        ),
+        None => {
+            println!("cargo::rerun-if-changed={}", bundled.display());
+            build_decklink(&bundled);
+            println!("cargo::rustc-cfg=has_decklink");
+        }
     }
 
     tauri_build::build();

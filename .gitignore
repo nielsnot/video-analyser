@@ -2,6 +2,7 @@ node_modules/
 src-tauri/target/
 src-tauri/gen/
 .DS_Store
-# The Blackmagic SDK is downloaded separately and must not be committed.
+# A full SDK download (samples, docs) does not belong here; the headers the
+# build needs are in third_party/decklink-sdk.
 DeckLink*SDK*/
 Blackmagic*SDK*/

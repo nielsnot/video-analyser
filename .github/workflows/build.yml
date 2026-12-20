@@ -6,9 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
-# CI builds without the DeckLink SDK (it can't be downloaded automatically),
-# so these builds only contain the built-in test signal. They check that the
-# app compiles and the analysis tests pass on every platform.
+# Builds the app with DeckLink support (headers in third_party/decklink-sdk)
+# on every platform and runs the tests. The installers are kept as workflow
+# artifacts, so every build can be downloaded as a test version.
 
 jobs:
   build:
@@ -27,8 +27,6 @@ jobs:
             bundles: deb
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
-    env:
-      SDK_TOKEN: ${{ secrets.DECKLINK_SDK_TOKEN }}
     steps:
       - uses: actions/checkout@v4
 
@@ -50,16 +48,6 @@ jobs:
         with:
           workspaces: src-tauri
 
-      # Compile with DeckLink support when the SDK repository is available
-      # (secret DECKLINK_SDK_TOKEN), so the capture code is checked as well.
-      # Pull requests from forks don't get the secret and build without it.
-      - name: DeckLink SDK (when available)
-        if: env.SDK_TOKEN != ''
-        uses: ./.github/actions/decklink-sdk
-        with:
-          token: ${{ env.SDK_TOKEN }}
-          repository: ${{ vars.DECKLINK_SDK_REPO || format('{0}/decklink-sdk', github.repository_owner) }}
-
       - name: Unit tests
         run: cargo test --manifest-path src-tauri/Cargo.toml
 
@@ -71,7 +59,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: video-analyser-${{ runner.os }}-${{ env.SDK_TOKEN != '' && 'with-decklink' || 'testsignal-only' }}
+          name: video-analyser-${{ runner.os }}
           path: |
             src-tauri/target/release/bundle/
             src-tauri/target/universal-apple-darwin/release/bundle/
