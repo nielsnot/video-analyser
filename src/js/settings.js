@@ -26,8 +26,22 @@ export const ACTIONS = [
   ["clearRegions", "Clear regions", "x"],
   ["toggleQualifier", "Qualifier on / off", "q"],
   ["library", "Open the library", "l"],
+  ["stopReference", "Stop comparing with the reference", "c"],
   ["saveLayout", "Save the whole layout as PNG", "p"],
+  ["lutBypass", "Bypass the LUT / LUT on", "u"],
+  ["toggleReadout", "Show / hide the side panel", "i"],
   ["help", "Help", "?"],
+];
+
+/** Side panel sections: id, name, and when it appears on its own. */
+export const READOUT_SECTIONS = [
+  ["signal", "Signal", ""],
+  ["luma", "Luma", ""],
+  ["rgb", "RGB", ""],
+  ["audio", "Audio", "when the source has audio"],
+  ["recording", "Recording", "while recording"],
+  ["lut", "LUT", "when a LUT is loaded"],
+  ["chroma", "Chroma", ""],
 ];
 
 const DEFAULTS = {
@@ -38,13 +52,17 @@ const DEFAULTS = {
   loudnessLayout: "stereo:0",
   loudnessTarget: -23,
   tpLimit: -1,
+  readout: { visible: true, hidden: [], order: READOUT_SECTIONS.map(([id]) => id) },
   keys: Object.fromEntries(ACTIONS.map(([id, , key]) => [id, key])),
 };
 
 export function loadSettings() {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) || "{}");
-    return { ...DEFAULTS, ...saved, keys: { ...DEFAULTS.keys, ...(saved.keys || {}) } };
+    const readout = { ...DEFAULTS.readout, ...(saved.readout || {}) };
+    // Sections added in a later version go at the end.
+    for (const [id] of READOUT_SECTIONS) if (!readout.order.includes(id)) readout.order = [...readout.order, id];
+    return { ...DEFAULTS, ...saved, readout, keys: { ...DEFAULTS.keys, ...(saved.keys || {}) } };
   } catch {
     return structuredClone(DEFAULTS);
   }
@@ -76,6 +94,23 @@ export function applySettings(s) {
   COLORS.r103 = rgb(g, Math.min(1, 0.32 * k));
   document.documentElement.style.setProperty("--amber", rgb(pal.warn));
   document.body.classList.toggle("large-buttons", !!s.largeButtons);
+  applyReadout(s.readout);
+}
+
+/** Show or hide the side panel and its sections, in the chosen order. */
+function applyReadout(r) {
+  const aside = document.querySelector(".readout");
+  if (!aside) return;
+  document.body.classList.toggle("readout-hidden", !r.visible);
+  const toggle = document.getElementById("readout-toggle");
+  if (toggle) toggle.setAttribute("aria-pressed", String(!!r.visible));
+  const build = document.getElementById("build");
+  for (const id of r.order) {
+    const sec = aside.querySelector(`section[data-section="${id}"]`);
+    if (!sec) continue;
+    sec.classList.toggle("user-hidden", r.hidden.includes(id));
+    aside.insertBefore(sec, build);
+  }
 }
 
 const keyName = (k) => (k === " " ? "Space" : k.length === 1 ? k.toUpperCase() : k);
@@ -142,6 +177,20 @@ export class SettingsUI {
     // Applied once the app has its audio state (see the constructor).
     this.syncAudio = syncAudio;
     el("save-layout-png").addEventListener("click", () => this.actions.saveLayout());
+    el("readout-toggle").addEventListener("click", () => this.toggleReadout());
+    // A small ✕ on each section of the side panel hides it.
+    for (const [id, name] of READOUT_SECTIONS) {
+      const h2 = document.querySelector(`.readout section[data-section="${id}"] h2`);
+      if (!h2) continue;
+      const btn = document.createElement("button");
+      btn.className = "section-hide";
+      btn.textContent = "✕";
+      btn.title = `Hide ${name} (show it again in Settings)`;
+      btn.setAttribute("aria-label", `Hide ${name}`);
+      btn.addEventListener("click", () => this.setReadout({ hidden: [...this.s.readout.hidden, id] }));
+      h2.append(btn);
+    }
+    this.renderReadoutList();
     el("settings-reset").addEventListener("click", () => {
       this.s = structuredClone(DEFAULTS);
       saveSettings(this.s);
@@ -150,12 +199,75 @@ export class SettingsUI {
       grat.value = this.s.graticule;
       level.value = this.s.graticuleLevel;
       large.checked = false;
+      this.renderReadoutList();
       this.syncAudio();
       this.applyAudio();
       this.renderKeys();
       this.app.dirty = true;
     });
     this.renderKeys();
+  }
+
+  setReadout(patch) {
+    this.update({ readout: { ...this.s.readout, ...patch } });
+    this.renderReadoutList();
+  }
+
+  toggleReadout() {
+    this.setReadout({ visible: !this.s.readout.visible });
+  }
+
+  /** The side panel part of the settings sheet: a checkbox and arrows per section. */
+  renderReadoutList() {
+    const list = this.el("readout-list");
+    list.innerHTML = "";
+    const r = this.s.readout;
+    const all = document.createElement("label");
+    all.style.gridColumn = "1 / -1";
+    const allBox = document.createElement("input");
+    allBox.type = "checkbox";
+    allBox.checked = r.visible;
+    allBox.addEventListener("change", () => this.setReadout({ visible: allBox.checked }));
+    all.append(allBox, "Show the side panel");
+    list.append(all);
+    const names = Object.fromEntries(READOUT_SECTIONS.map(([id, name, note]) => [id, [name, note]]));
+    r.order.forEach((id, i) => {
+      if (!names[id]) return;
+      const [name, note] = names[id];
+      const label = document.createElement("label");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = !r.hidden.includes(id);
+      box.disabled = !r.visible;
+      box.addEventListener("change", () =>
+        this.setReadout({ hidden: box.checked ? r.hidden.filter((h) => h !== id) : [...r.hidden, id] }),
+      );
+      label.append(box, name);
+      if (note) {
+        const n = document.createElement("span");
+        n.className = "note";
+        n.textContent = note;
+        label.append(n);
+      }
+      const move = (d) => {
+        const order = [...r.order];
+        const j = i + d;
+        if (j < 0 || j >= order.length) return;
+        [order[i], order[j]] = [order[j], order[i]];
+        this.setReadout({ order });
+      };
+      const up = document.createElement("button");
+      up.textContent = "↑";
+      up.title = `Move ${name} up`;
+      up.disabled = i === 0 || !r.visible;
+      up.addEventListener("click", () => move(-1));
+      const down = document.createElement("button");
+      down.textContent = "↓";
+      down.title = `Move ${name} down`;
+      down.disabled = i === r.order.length - 1 || !r.visible;
+      down.addEventListener("click", () => move(1));
+      list.append(label, up, down);
+    });
   }
 
   renderKeys() {

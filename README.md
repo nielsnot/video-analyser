@@ -12,7 +12,7 @@ Video Analyser is the standalone successor to [obs-video-analyser](https://githu
 
 *Picture with zebra (black-and-white stripes above 100 %, blue below 2 %) and focus peaking; false colour with the share per band; a level marker on the waveform and a hue/saturation marker on the vectorscope.*
 
-> **Status: v0.7.1, all seven phases of the [roadmap](ROADMAP.md).** The analysis, test patterns and UI work and are covered by tests. Capture from a real DeckLink/UltraStudio device is implemented, but has not yet been verified on hardware.
+> **Status: v0.8.0, all seven phases of the [roadmap](ROADMAP.md).** The analysis, test patterns and UI work and are covered by tests. Capture from a real DeckLink/UltraStudio device is implemented, but has not yet been verified on hardware.
 
 ---
 
@@ -47,7 +47,7 @@ Video Analyser is the standalone successor to [obs-video-analyser](https://githu
 
 ### Free layout
 - **Scope panels on a grid.** Combine any number of the 13 scope types, including several of the same type with different settings.
-- **Edit and live mode.** In edit mode (**Edit layout**) you can move panels by their title bar, resize them from the corner, switch a panel to another scope type, add panels and remove them. **Done** locks the layout.
+- **Edit and live mode.** In edit mode (**Edit layout**) you can move panels by their title bar, resize them from the corner, switch a panel to another scope type, add panels and remove them. **Done** locks the layout. The region tools are greyed out while editing, because regions can only be drawn in live mode.
 - **Per-panel settings** behind the ⚙ button.
 - **Remembered** between sessions; **Reset layout** restores the default.
 
@@ -105,6 +105,7 @@ Video Analyser is the standalone successor to [obs-video-analyser](https://githu
 - **Sat/Lum:** saturation against luma, with an adjustable saturation limit.
 - **Channel plot:** R/G, R/B, G/B, Y/Cb, Y/Cr or Cr/Cb, with the legal range and the R103 tolerance as boxes.
 - **Line plot:** luma, RGB or YCbCr along one picture line at full resolution; the line is shown on the picture panels.
+- **Vectorscope line trace:** instead of one dot per pixel, every pixel can be connected to its neighbour with a line in their own colours. Smooth areas glow, edges between colours show as thin streaks, so you see how the colours in the picture flow into each other. A **colour ring** around the scale shows which hue belongs to each direction.
 - **Vectorscope projections and layouts:** besides Cb/Cr, an HSV hue/saturation projection and an opponent-colour projection (R−G against Y−B); layouts as a full circle, upper half, skin quadrant or a rectangle with a grid.
 
 ![Skin tone, colour inspector, colour balance and quad balance](docs/skin-and-balance.png)
@@ -124,9 +125,9 @@ All colour scopes use a 640 × 360 sample of the picture and respect the regions
 
 *A reference snapshot of the colour bars compared with the live skin tone pattern: wipe on the picture, pink reference traces on the waveform, vectorscope and histogram, the snapshot library, and a recording in progress.*
 
-- **Snapshot** keeps the current frame and uses it as the **reference**. Waveforms, vectorscopes and histograms draw the reference in pink on top of the live signal; picture panels compare with a **wipe** (drag the divider) or a **blend**.
+- **Snapshot** keeps the current frame and uses it as the **reference**. Waveforms, vectorscopes and histograms draw the reference in pink on top of the live signal; picture panels compare with a **wipe** (drag the divider) or a **blend**. The scopes name the reference at the top; **Ref ✕** next to Snapshot (or the C key) stops comparing, and the snapshot stays in the Library.
 - **Library:** all snapshots of the session with thumbnails; pick another reference, save a snapshot's picture as **PNG** (to Pictures/Video Analyser) or delete it.
-- **3D LUT:** load a `.cube` LUT and apply it to the picture, to the scopes and measurements, or both. The LUT is resampled once into a table over the 10-bit YCbCr codes, so it costs one interpolation per pixel.
+- **3D LUT:** load a `.cube` LUT and apply it to the picture, to the scopes and measurements, or both. The LUT is resampled once into a table over the 10-bit YCbCr codes, so it costs one interpolation per pixel. **Bypass** (next to LUT, or the U key) switches it off and on again without unloading it, to compare with and without.
 - **Record** the incoming signal with FFmpeg to an MP4 file:
   - **H.264, 8-bit** (plays everywhere) or **H.265, 10-bit** (keeps every 10-bit level);
   - adjustable quality (CRF), output folder (default Videos/Video Analyser) and FFmpeg location;
@@ -148,15 +149,21 @@ All colour scopes use a 640 × 360 sample of the picture and respect the regions
 
 ![Skin analysis of the largest skin area, 3D waveform, Lab space and histogram over time](docs/faces-and-terrain.png)
 
-- **Faces:** finds the **largest skin-coloured area** in the picture (or uses the first region you drew) and shows a close-up with its levels: median and P10–P90 luma, highlights above 95 %, hue relative to the skin tone line and saturation, next to the same numbers for the whole scene, plus plain-language advice. Values can be kept to compare with a later shot. This is colour-based, not a face recognition model, so a skin-coloured wall counts too; draw a region over the face to be sure.
-- **Colour chart:** drag the four corners over a **ColorChecker 24** chart in the picture; every patch is compared with the published sRGB values using **Delta E 2000** (average, maximum, worst patch, patches under 2). The grey row gives **exposure in stops** and **white balance / tint**, and the primaries show saturation and hue error. Alternatively, compare a grid of any size with the same area in the **reference snapshot**.
+- **Faces:** **follows a face** (a skin-coloured area, tracked smoothly from frame to frame) and outlines it on the Picture panel; click another skin area in the small picture to follow that one. It can also take the largest skin area or the first region you drew. Shows a close-up with its levels: median and P10–P90 luma, highlights above 95 %, hue relative to the skin tone line and saturation, next to the same numbers for the whole scene, plus plain-language advice. **Snap** stores the values and a picture of the face: click a snap (A, B, ...) to see it next to the live face with the difference for every value. This is colour-based, not a face recognition model, so a skin-coloured wall counts too; draw a region over the face to be sure.
+- **Colour chart, for matching cameras:** point camera A at any chart with coloured and grey patches. The chart is **found automatically**, whatever its number of patches, and followed when it moves (or drag the four corners yourself). Press **Snap**, switch to camera B, and every live patch is compared with the same patch in the snap:
+  - **colour vectors:** per patch an arrow from where camera B puts it to where camera A had it;
+  - **levels:** the brightness of every patch on camera B against camera A, with the fitted line;
+  - **instructions** in plain words, biggest first: exposure in stops, contrast, black and white level, white balance and tint (from the grey patches, including a different cast in shadows and highlights), saturation, and hue and saturation per colour family. Saturation and hue are judged after taking the white balance difference out, because that is fixed first;
+  - Delta E 2000 per patch, average and largest.
+
+  You can also compare with the **published ColorChecker Classic** values instead of a snap.
 - **Info and timecode:** a large time-of-day timecode (with frames), clock, date, video format and your own text, for example as a label on a recording of the screen.
 
 ### Settings, export and help
 - **Settings** (sliders icon): colour-blind-friendly status colours (Okabe–Ito palette), graticule colour and brightness, and larger toolbar buttons. Settings are remembered.
 - **Per scope** (⚙ on the panel): **update rate** (every frame down to once a second), **Save as PNG** and **Copy image** to the clipboard.
 - **Save the whole layout as PNG**, composited from all panels (in Settings, or with a shortcut). Images go to Pictures/Video Analyser.
-- **Keyboard shortcuts** for start/stop, snapshot, record, edit layout, region tools, qualifier, library, PNG export, settings and help. Click a key in Settings to change it; **Esc** closes sheets and drawing tools.
+- **Keyboard shortcuts** for start/stop, snapshot, record, edit layout, region tools, qualifier, library, PNG export, LUT bypass, side panel and help. Click a key in Settings to change it; **Esc** closes sheets and drawing tools.
 - **Help** (? icon) shows the **signal path**: which source, matrix, LUT, regions and qualifier are in use, in order. Every scope has an **i** button with a short explanation of what it shows and how to read it.
 
 ### Audio
@@ -183,6 +190,7 @@ Every audio sample is measured, even when the picture analysis skips frames.
 - **RGB:** range of R, G and B, and the share of pixels where any component falls outside the **EBU R103** range (−5 % to 105 %).
 - **Chroma:** range of Cb and Cr in code values.
 - Values outside the legal range are shown in red.
+- **Make it your own:** hide a section with the ✕ next to its title, hide the whole panel with the side panel button (or the I key), and choose and order the sections in Settings.
 
 ### Colour matrix
 - **Auto** (Rec. 601 for SD, Rec. 709 for HD and up), or forced to **Rec. 601, 709 or 2020**. The matrix is used to derive RGB and to place the vectorscope targets.
@@ -280,7 +288,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 5. **Adjust a scope** with its ⚙ button: channels, arrangement, scale, targets, brightness and so on. On a picture panel this is where zebra, focus peaking, false colour and the gamut warning are.
 6. **Measure part of the picture:** click **Rectangle** or **Ellipse** and drag on a picture panel. Draw several to combine them, right-click one to remove it, or click **Clear**. Click **Qualifier** to limit the analysis to a hue, saturation and luma range.
 7. **Add markers:** double-click a waveform or vectorscope.
-8. **Compare:** click **Snapshot**; the frame becomes the pink reference. On a picture panel, set **Compare with the reference snapshot** to **Wipe** or **Blend**. **Library** lists the snapshots.
+8. **Compare:** click **Snapshot**; the frame becomes the pink reference. On a picture panel, set **Compare with the reference snapshot** to **Wipe** or **Blend**. **Library** lists the snapshots. **Ref ✕** removes the pink reference again.
 9. **Apply a LUT:** click **LUT**, load a `.cube` file and choose whether it applies to the picture, the scopes, or both.
 10. **Record:** set the format, quality and audio tracks under ⚙ next to **Record**, then click **Record**. Click again to stop; the notification shows where the file was saved.
 11. **Colour matrix:** leave on **Auto** unless your source uses a different matrix than its resolution suggests.
@@ -376,7 +384,7 @@ video-analyser/
 │           ├── view3d.js, terrain.js   3D colour spaces and 3D waveform / relief / history
 │           ├── three.js          small 3D projection helpers (no WebGL)
 │           ├── faces.js          skin area analysis
-│           ├── colorchart.js     colour chart analysis
+│           ├── colorchart.js     finding a chart and matching cameras with it
 │           ├── info.js           timecode, clock and labels
 │           ├── audiometer.js, loudness.js, goniometer.js, surround.js, spectrum.js, avsync.js
 │           ├── audioplot.js      shared helpers for the audio scopes
@@ -444,7 +452,8 @@ video-analyser/
 - **Recorded audio is AAC** (256 kbit/s per stereo pair), not PCM.
 - **Snapshots are kept in memory** until the app closes; a snapshot's PNG is the 640-pixel-wide preview.
 - **Recording needs FFmpeg** installed separately; hardware encoders are not used yet.
-- **Faces is colour-based:** it analyses the largest skin-coloured area, not a detected face.
+- **Faces is colour-based:** it follows a skin-coloured area, not a detected face.
+- **Snaps live in the scope:** they are kept while the app is open, not saved to disk.
 - **The timecode is the time of day,** not timecode embedded in the SDI signal (RP 188 / VITC).
 - **Copy image** depends on clipboard support in the system web view; if it isn't available, use Save as PNG.
 - **The colour chart** supports the ColorChecker 24 layout and comparison with a reference; the 140-patch chart is not built in.

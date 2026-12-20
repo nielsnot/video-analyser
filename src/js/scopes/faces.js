@@ -1,12 +1,15 @@
-// Face and skin analysis on the largest skin-coloured area (or a drawn region):
-// close-up, face levels, hue against the skin tone line, scene levels and
-// written advice. This is skin detection, not face recognition: in close-ups
-// and interviews the largest skin area is normally the face.
+// Face and skin analysis: close-up, face levels, hue against the skin tone
+// line, scene levels and written advice. The face is a skin-coloured area that
+// is followed from frame to frame (or the largest one, or a drawn region).
+// This is skin detection, not face recognition: in close-ups and interviews
+// the largest skin area is normally the face; click another one to follow it.
+// Snaps store the values (and a picture of the face) to compare later.
 
 import { MASK } from "../frame.js";
 import { COLORS, fitCanvas, font, drawMessage, idleText, matrixIdFromName } from "./common.js";
 import { hueAngle, angleDiff } from "../samples.js";
 import { fullSaturation } from "./vectorscope.js";
+import { SnapStrip, signed } from "./snapstrip.js";
 
 const SKIN_ANGLE = 123;
 const BLOCK = 8; // preview pixels per detection block
@@ -17,8 +20,8 @@ function percentile(sorted, p) {
   return sorted[Math.min(sorted.length - 1, Math.max(0, Math.round((p / 100) * (sorted.length - 1))))];
 }
 
-/** Largest connected area of skin-coloured blocks, as a box in preview pixels. */
-function largestSkinArea(isSkin, W, H) {
+/** Connected areas of skin-coloured blocks, as boxes in preview pixels, largest first. */
+function skinAreas(isSkin, W, H) {
   const bw = Math.ceil(W / BLOCK), bh = Math.ceil(H / BLOCK);
   const blocks = new Uint8Array(bw * bh);
   for (let by = 0; by < bh; by++) {
@@ -34,7 +37,7 @@ function largestSkinArea(isSkin, W, H) {
     }
   }
   const seen = new Uint8Array(bw * bh);
-  let best = null;
+  const found = [];
   for (let i = 0; i < blocks.length; i++) {
     if (!blocks[i] || seen[i]) continue;
     const stack = [i];
@@ -55,16 +58,58 @@ function largestSkinArea(isSkin, W, H) {
         }
       }
     }
-    if (!best || count > best.count) best = { count, x0, y0, x1, y1 };
+    if (count >= Math.max(2, bw * bh * 0.003)) found.push({ count, x0, y0, x1, y1 });
   }
-  if (!best || best.count < Math.max(2, bw * bh * 0.003)) return null;
-  // One block of margin around the area.
-  return {
-    x0: Math.max(0, (best.x0 - 1) * BLOCK),
-    y0: Math.max(0, (best.y0 - 1) * BLOCK),
-    x1: Math.min(W, (best.x1 + 2) * BLOCK),
-    y1: Math.min(H, (best.y1 + 2) * BLOCK),
-  };
+  found.sort((a, b) => b.count - a.count);
+  // One block of margin around each area.
+  return found.map((a) => ({
+    count: a.count,
+    x0: Math.max(0, (a.x0 - 1) * BLOCK),
+    y0: Math.max(0, (a.y0 - 1) * BLOCK),
+    x1: Math.min(W, (a.x1 + 2) * BLOCK),
+    y1: Math.min(H, (a.y1 + 2) * BLOCK),
+  }));
+}
+
+const overlap = (a, b) => {
+  const w = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0), h = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+  if (w <= 0 || h <= 0) return 0;
+  const inter = w * h;
+  return inter / ((a.x1 - a.x0) * (a.y1 - a.y0) + (b.x1 - b.x0) * (b.y1 - b.y0) - inter);
+};
+const centre = (b) => [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2];
+
+/**
+ * Follow a face: pick the skin area that overlaps the followed box most (or
+ * lies closest to it), and move the box there smoothly so it doesn't jitter.
+ * After about a second without a match it lets go and takes the largest area.
+ */
+function follow(state, areas, W) {
+  const t = state.track;
+  if (t) {
+    let best = null, score = 0;
+    for (const a of areas) {
+      let sc = overlap(a, t);
+      if (sc <= 0) {
+        const [ax, ay] = centre(a), [tx, ty] = centre(t);
+        const d = Math.hypot(ax - tx, ay - ty) / W;
+        sc = d < 0.15 ? 0.01 * (1 - d / 0.15) : 0;
+      }
+      if (sc > score) { score = sc; best = a; }
+    }
+    if (best) {
+      const k = 0.35;
+      for (const key of ["x0", "y0", "x1", "y1"]) t[key] += (best[key] - t[key]) * k;
+      state.lost = 0;
+      return t;
+    }
+    if (++state.lost < 25) return t;
+    state.track = null;
+  }
+  if (!areas.length) return null;
+  state.track = { x0: areas[0].x0, y0: areas[0].y0, x1: areas[0].x1, y1: areas[0].y1 };
+  state.lost = 0;
+  return state.track;
 }
 
 function advice(face, scene) {
@@ -87,25 +132,43 @@ function advice(face, scene) {
 export default {
   id: "faces",
   name: "Faces",
-  help: "Finds the largest skin-coloured area (normally the face in close-ups and interviews), or uses the first region you drew. Shows a close-up, the face's luma (median and P10–P90), clipping on the skin, hue against the skin tone line, saturation, levels of the whole scene and written advice. \"Keep these values\" stores the current numbers so you can compare after changing light or settings.",
-  defaults: { source: "auto", advice: true },
+  help: "Follows a face: a skin-coloured area, tracked from frame to frame (click another area in the small picture to follow that one instead). It can also use the largest skin area or the first region you drew. Shows a close-up, the face's luma (median and P10–P90), clipping on the skin, hue against the skin tone line, saturation, levels of the whole scene and written advice. Snap stores the values and a picture of the face; click a snap (A, B, ...) to compare the live face with it side by side, click it again to stop, right-click to remove it. The followed face is also outlined on the Picture panel.",
+  defaults: { source: "follow", advice: true, outline: true },
   options: [
-    { key: "source", label: "Face area", type: "select", choices: [["auto", "Largest skin area (automatic)"], ["region", "First drawn region"]] },
+    { key: "source", label: "Face", type: "select", choices: [["follow", "Follow the face (click another one to switch)"], ["auto", "Largest skin area, every frame"], ["region", "First drawn region"]] },
+    { key: "outline", label: "Outline the face on the Picture panel", type: "check" },
     { key: "advice", label: "Show advice", type: "check" },
-    { label: "Keep these values for comparison", type: "action", run: (p, app) => {
-      p.state.kept = p.state.last ? { ...p.state.last } : null;
-      app.notify(p.state.kept ? "Face values kept. The table now shows the difference." : "No face values to keep yet.");
-      app.dirty = true;
-    } },
-    { label: "Forget kept values", type: "action", run: (p, app) => { p.state.kept = null; app.dirty = true; } },
+    { label: "Snap stores the face values and its picture; click a snap to compare with it.", type: "heading" },
+    { label: "Remove all snaps", type: "action", run: (p, app) => { p.state.strip.clear(); app.dirty = true; } },
   ],
+
+  pointer(kind, e, panel, app) {
+    const st = panel.state;
+    if (st.strip.pointer(kind, e, () => takeSnap(st, app))) return true;
+    // A click in the small picture follows the skin area under the pointer.
+    const t = st.thumb;
+    if (kind === "down" && e.button === 0 && t && e.x >= t.x && e.x <= t.x + t.w && e.y >= t.y && e.y <= t.y + t.h) {
+      const px = ((e.x - t.x) / t.w) * t.W, py = ((e.y - t.y) / t.h) * t.H;
+      const hit = (st.areas || []).find((a) => px >= a.x0 && px <= a.x1 && py >= a.y0 && py <= a.y1);
+      if (hit) {
+        st.track = { x0: hit.x0, y0: hit.y0, x1: hit.x1, y1: hit.y1 };
+        st.lost = 0;
+        if (panel.settings.source !== "follow") {
+          panel.settings.source = "follow";
+          app.layout.settingsChanged(panel);
+        }
+        return true;
+      }
+    }
+    return false;
+  },
 
   needs() {
     return MASK.PREVIEW | MASK.PREVIEW_Y | MASK.PREVIEW_C;
   },
 
   create() {
-    return { kept: null, last: null };
+    return { last: null, track: null, lost: 0, strip: new SnapStrip() };
   },
 
   draw(canvas, frame, s, state, _isNew, app) {
@@ -137,8 +200,19 @@ export default {
       const sh = app.selection.shapes[0];
       if (sh) box = { x0: Math.min(sh.x0, sh.x1) * W, x1: Math.max(sh.x0, sh.x1) * W, y0: Math.min(sh.y0, sh.y1) * H, y1: Math.max(sh.y0, sh.y1) * H };
     } else {
-      box = largestSkinArea(isSkin, W, H);
+      const areas = skinAreas(isSkin, W, H);
+      state.areas = areas;
+      if (s.source === "follow") {
+        const t = follow(state, areas, W);
+        box = t && { x0: Math.max(0, t.x0), y0: Math.max(0, t.y0), x1: Math.min(W, t.x1), y1: Math.min(H, t.y1) };
+      } else {
+        box = areas[0] || null;
+      }
     }
+    // For the outline on the Picture panel.
+    app.faceOutline = box && s.outline !== false
+      ? { x0: box.x0 / W, y0: box.y0 / H, x1: box.x1 / W, y1: box.y1 / H, at: performance.now() }
+      : null;
 
     // Scene levels.
     const all = Float32Array.from(Y, pct).sort();
@@ -176,26 +250,66 @@ export default {
       };
     }
     state.last = face;
+    state.scene = scene;
+    state.box = box;
+    state.W = W;
+    state.H = H;
+    state.aspectFix = frame.width / frame.height / (W / H);
 
     // Layout: close-up on the left, scene thumbnail and numbers on the right.
     const right = Math.min(300 * dpr, w * 0.45);
-    const area = { x: 8 * dpr, y: 8 * dpr, w: w - right - 16 * dpr, h: h - 16 * dpr };
+    const stripH = 22 * dpr;
+    const area = { x: 8 * dpr, y: 8 * dpr, w: w - right - 16 * dpr, h: h - 24 * dpr - stripH };
     const src = previewCanvas(state, p);
-    if (box) {
-      const bw = box.x1 - box.x0, bh = box.y1 - box.y0;
-      const aspectFix = frame.width / frame.height / (W / H); // anamorphic SD
-      const scale = Math.min(area.w / (bw * aspectFix), area.h / bh);
-      const dw = bw * aspectFix * scale, dh = bh * scale;
+    state.src = src;
+    const snap = state.strip.current;
+    const fit = (img, sx, sy, sw, sh, aspect, a) => {
+      const scale = Math.min(a.w / (sw * aspect), a.h / sh);
+      const dw = sw * aspect * scale, dh = sh * scale;
       ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(src, box.x0, box.y0, bw, bh, area.x + (area.w - dw) / 2, area.y + (area.h - dh) / 2, dw, dh);
+      ctx.drawImage(img, sx, sy, sw, sh, a.x + (a.w - dw) / 2, a.y + (a.h - dh) / 2, dw, dh);
+    };
+    const halves = snap
+      ? [{ ...area, w: area.w / 2 - 3 * dpr }, { ...area, x: area.x + area.w / 2 + 3 * dpr, w: area.w / 2 - 3 * dpr }]
+      : [null, area];
+    if (snap) {
+      fit(snap.image, 0, 0, snap.image.width, snap.image.height, snap.aspect, halves[0]);
+    }
+    if (box) {
+      fit(src, box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0, state.aspectFix, halves[1]);
     } else {
       ctx.fillStyle = "#111";
-      ctx.fillRect(area.x, area.y, area.w, area.h);
+      ctx.fillRect(halves[1].x, halves[1].y, halves[1].w, halves[1].h);
     }
+    if (snap) {
+      ctx.font = font(dpr, 11);
+      ctx.textBaseline = "top";
+      ctx.textAlign = "left";
+      for (const [label, a] of [[`Snap ${snap.letter}, ${snap.time}`, halves[0]], ["Now", halves[1]]]) {
+        const tw = ctx.measureText(label).width;
+        ctx.fillStyle = "rgba(0,0,0,0.6)";
+        ctx.fillRect(a.x, a.y, tw + 10 * dpr, 17 * dpr);
+        ctx.fillStyle = "#f0f0ea";
+        ctx.fillText(label, a.x + 5 * dpr, a.y + 3 * dpr);
+      }
+    }
+    state.strip.draw(ctx, area.x, h - 8 * dpr - stripH, area.w, dpr, !!face);
 
     // Thumbnail with the face box.
     const tx = w - right, tw = right - 8 * dpr, th = tw / (frame.width / frame.height || W / H);
     ctx.drawImage(src, tx, 8 * dpr, tw, th);
+    state.thumb = { x: tx, y: 8 * dpr, w: tw, h: th, W, H };
+    if (s.source === "follow") {
+      // The other skin areas, dashed: click one to follow it.
+      ctx.strokeStyle = "rgba(255,255,255,0.45)";
+      ctx.lineWidth = dpr;
+      ctx.setLineDash([3 * dpr, 3 * dpr]);
+      for (const a of (state.areas || []).slice(0, 6)) {
+        if (box && overlap(a, box) > 0.3) continue;
+        ctx.strokeRect(tx + (a.x0 / W) * tw, 8 * dpr + (a.y0 / H) * th, ((a.x1 - a.x0) / W) * tw, ((a.y1 - a.y0) / H) * th);
+      }
+      ctx.setLineDash([]);
+    }
     if (box) {
       ctx.strokeStyle = "#ffffff";
       ctx.lineWidth = 1.5 * dpr;
@@ -204,7 +318,7 @@ export default {
 
     // Numbers.
     let y = 8 * dpr + th + 16 * dpr;
-    const kept = state.kept;
+    const kept = snap && snap.face;
     const row = (label, value, warn = false, delta = null) => {
       ctx.font = font(dpr, 11);
       ctx.textBaseline = "middle";
@@ -216,18 +330,19 @@ export default {
       ctx.fillText(value, tx + tw - (kept ? 56 * dpr : 0), y);
       if (kept && delta != null && Number.isFinite(delta)) {
         ctx.fillStyle = COLORS.label;
-        ctx.fillText(`${delta >= 0 ? "+" : "−"}${Math.abs(delta).toFixed(1)}`, tx + tw, y);
+        ctx.fillText(signed(delta), tx + tw, y);
       }
       y += 16 * dpr;
     };
     const heading = (text) => {
       ctx.font = font(dpr, 11);
+      ctx.textBaseline = "middle";
       ctx.fillStyle = "#ffffff";
       ctx.textAlign = "left";
       ctx.fillText(text, tx, y);
       y += 17 * dpr;
     };
-    heading(s.source === "region" ? "Face (drawn region)" : "Face (largest skin area)");
+    heading(`${s.source === "region" ? "Face (drawn region)" : s.source === "follow" ? "Face (followed)" : "Face (largest skin area)"}${kept ? `   vs. ${snap.letter}` : ""}`);
     if (face) {
       row("Luma, median", `${face.median.toFixed(1)}%`, face.median < 35 || face.median > 75, kept && face.median - kept.median);
       row("Luma, P10–P90", `${face.p10.toFixed(0)}–${face.p90.toFixed(0)}%`);
@@ -239,11 +354,12 @@ export default {
     }
     y += 6 * dpr;
     heading("Scene");
-    row("Median", `${scene.median.toFixed(0)}%`);
+    const ks = snap && snap.scene;
+    row("Median", `${scene.median.toFixed(0)}%`, false, ks && scene.median - ks.median);
     row("P10–P90", `${scene.p10.toFixed(0)}–${scene.p90.toFixed(0)}%`);
     row("P99", `${scene.p99.toFixed(0)}%`, scene.p99 > 100);
     row("Below 5%", `${scene.black.toFixed(1)}%`, scene.black > 15);
-    row("Above 95%", `${scene.clip.toFixed(1)}%`, scene.clip > 2);
+    row("Above 95%", `${scene.clip.toFixed(1)}%`, scene.clip > 2, ks && scene.clip - ks.clip);
 
     if (s.advice) {
       y += 6 * dpr;
@@ -262,6 +378,19 @@ export default {
     }
   },
 };
+
+/** Store the current face values and a copy of its close-up. */
+function takeSnap(state, app) {
+  const box = state.box;
+  if (!state.last || !box || !state.src) return;
+  const sw = Math.max(1, Math.round(box.x1 - box.x0)), sh = Math.max(1, Math.round(box.y1 - box.y0));
+  const image = document.createElement("canvas");
+  image.width = sw;
+  image.height = sh;
+  image.getContext("2d").drawImage(state.src, box.x0, box.y0, sw, sh, 0, 0, sw, sh);
+  const letter = state.strip.add({ face: { ...state.last }, scene: { ...state.scene }, image, aspect: state.aspectFix });
+  app.notify(`Snap ${letter} stored. The face is now compared with it; click ${letter} again to stop.`);
+}
 
 function wrap(ctx, text, width) {
   const words = text.split(" ");

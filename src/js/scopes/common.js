@@ -176,3 +176,15 @@ export class Offscreen {
     return this.canvas;
   }
 }
+
+/** A small pink label at the top of a scope that names the reference snapshot drawn in pink. */
+export function drawReferenceTag(ctx, w, dpr, app) {
+  if (!app || !app.referenceName) return;
+  ctx.save();
+  ctx.font = font(dpr, 10);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  ctx.fillStyle = `rgb(${COLORS.reference.join(",")})`;
+  ctx.fillText(`Reference: ${app.referenceName}`, w / 2, 4 * dpr);
+  ctx.restore();
+}
