@@ -667,19 +667,25 @@ mod tests {
             assert!(summary.frames >= 20, "{summary:?}");
             assert!(output.metadata().unwrap().len() > 1000);
 
-            // Decode back to 10-bit and look at the super-white quarter.
+            // Decode in the file's own bit depth (converting it would let
+            // FFmpeg clip again) and look at the super-white quarter.
+            let eight = codec == Codec::H264;
             let raw = command(&ffmpeg)
                 .args(["-v", "error", "-i"])
                 .arg(&output)
-                .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "yuv420p10le", "-"])
+                .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", if eight { "yuv420p" } else { "yuv420p10le" }, "-"])
                 .output()
                 .unwrap()
                 .stdout;
-            assert!(raw.len() >= w * h * 2);
-            let y = |x: usize, line: usize| u16::from_le_bytes([raw[(line * w + x) * 2], raw[(line * w + x) * 2 + 1]]);
+            let bytes = if eight { 1 } else { 2 };
+            assert!(raw.len() >= w * h * bytes);
+            let y = |x: usize, line: usize| {
+                let i = (line * w + x) * bytes;
+                if eight { raw[i] as u16 * 4 } else { u16::from_le_bytes([raw[i], raw[i + 1]]) }
+            };
             let v = y(20, 90);
             match codec {
-                // 8-bit keeps super-white too: 1000 / 4 = 250, back to 10-bit about 1000.
+                // 8-bit keeps super-white too: 1000 / 4 = 250 (100 % would be 235).
                 Codec::H264 => assert!(v > 960, "H.264 super-white {v}"),
                 Codec::H265 => assert!((990..=1010).contains(&v), "H.265 super-white {v}"),
             }
