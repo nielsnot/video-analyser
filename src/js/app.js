@@ -62,6 +62,8 @@ new SettingsUI(app, el, {
   toggleQualifier: () => app.selection.setQualifier({ enabled: !app.selection.qualifier.enabled }),
   library: click("library-toggle"),
   saveLayout: () => app.exporter.saveLayout(layout),
+  lutBypass: click("lut-bypass"),
+  toggleReadout: click("readout-toggle"),
   help: click("help-toggle"),
 });
 el("help-toggle").addEventListener("click", () => renderSignalPath(el("signal-path"), app));
@@ -143,6 +145,9 @@ el("refresh").addEventListener("click", loadSources);
 editBtn.addEventListener("click", () => {
   layout.setEditing(!layout.editing);
   editBtn.textContent = layout.editing ? "Done" : "Edit layout";
+  // Regions can't be drawn while panels are being moved: grey out those tools.
+  if (layout.editing) app.selection.setTool("none");
+  if (app.selection.sync) app.selection.sync();
 });
 for (const s of SCOPES) addSel.append(new Option(s.name, s.id));
 addSel.addEventListener("change", () => {

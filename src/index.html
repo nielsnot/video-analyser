@@ -55,6 +55,7 @@
         <button id="snapshot" title="Take a snapshot of the current frame and use it as the reference">Snapshot</button>
         <button id="library-toggle" title="Snapshots, reference and PNG export">Library</button>
         <button id="lut-toggle" aria-pressed="false" title="Apply a 3D LUT (.cube) to the picture or the measurements">LUT</button>
+        <button id="lut-bypass" aria-pressed="false" disabled hidden title="Bypass the LUT: switch it off without unloading it, to compare with and without">Bypass</button>
         <button id="record" class="record" title="Record the input to H.264 / H.265"><span class="rec-dot" aria-hidden="true"></span><span id="record-label">Record</span></button>
         <button id="record-settings-toggle" class="icon-button" title="Recording settings" aria-label="Recording settings">⚙</button>
       </div>
@@ -67,6 +68,7 @@
         </select>
         <button id="reset" class="edit-only">Reset layout</button>
         <button id="edit">Edit layout</button>
+        <button id="readout-toggle" class="tool" aria-pressed="true" aria-label="Side panel" title="Show or hide the side panel with the measurements"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.75" y="2.75" width="12.5" height="10.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10 3v10" stroke="currentColor" stroke-width="1.5"/></svg><span class="label-text">Side panel</span></button>
         <button id="settings-toggle" class="tool" aria-label="Settings" title="Settings and keyboard shortcuts"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h7M12 4h2M2 12h2M7 12h7" stroke="currentColor" stroke-width="1.5" fill="none"/><circle cx="10.5" cy="4" r="1.6" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="5.5" cy="12" r="1.6" fill="none" stroke="currentColor" stroke-width="1.5"/></svg><span class="label-text">Settings</span></button>
         <button id="help-toggle" class="tool" aria-label="Help" title="Help: signal path and keyboard shortcuts"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M6.2 6.3a1.9 1.9 0 1 1 2.6 1.8c-.5.2-.8.6-.8 1.1v.6" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="8" cy="11.6" r=".9" fill="currentColor"/></svg><span class="label-text">Help</span></button>
       </div>
@@ -185,6 +187,8 @@
         </select>
       </div>
       <p class="sheet-help">How often each scope updates is set in the scope's own settings (⚙ on the panel), as is saving or copying a single scope as an image.</p>
+      <div class="sheet-row"><strong>Side panel</strong><span class="hint-inline">Tick what to show; the arrows change the order.</span></div>
+      <div id="readout-list" class="readout-list"></div>
       <div class="sheet-row"><strong>Keyboard shortcuts</strong><span class="hint-inline">Click a key to change it.</span></div>
       <div id="shortcut-list" class="shortcut-list"></div>
       <div class="sheet-foot"><button id="save-layout-png">Save the whole layout as PNG</button><button id="settings-reset">Reset all settings</button></div>
@@ -207,7 +211,7 @@
       <section id="workspace" class="workspace" aria-label="Scopes"></section>
 
       <aside class="readout" aria-label="Measurements">
-        <section>
+        <section data-section="signal">
           <h2>Signal</h2>
           <dl>
             <dt>Measuring</dt><dd id="st-area">Whole picture</dd>
@@ -221,7 +225,7 @@
           </dl>
         </section>
 
-        <section>
+        <section data-section="luma">
           <h2>Luma</h2>
           <div class="range" id="range-y">
             <div class="range-head"><span class="range-name">Range</span><span class="range-value">–</span></div>
@@ -233,7 +237,7 @@
           </dl>
         </section>
 
-        <section>
+        <section data-section="rgb">
           <h2>RGB</h2>
           <div class="range" id="range-r">
             <div class="range-head"><span class="range-name">Red</span><span class="range-value">–</span></div>
@@ -252,7 +256,7 @@
           </dl>
         </section>
 
-        <section id="audio-section" hidden>
+        <section id="audio-section" data-section="audio" hidden>
           <h2>Audio</h2>
           <dl>
             <dt>Channels</dt><dd id="st-audio-ch">–</dd>
@@ -263,7 +267,7 @@
           </dl>
         </section>
 
-        <section id="rec-section" hidden>
+        <section id="rec-section" data-section="recording" hidden>
           <h2>Recording</h2>
           <dl>
             <dt>Duration</dt><dd id="st-rec-time">–</dd>
@@ -274,7 +278,7 @@
           <p id="st-rec-path" class="path"></p>
         </section>
 
-        <section id="lut-section" hidden>
+        <section id="lut-section" data-section="lut" hidden>
           <h2>LUT</h2>
           <dl>
             <dt>Name</dt><dd id="st-lut-name">–</dd>
@@ -282,7 +286,7 @@
           </dl>
         </section>
 
-        <section>
+        <section data-section="chroma">
           <h2>Chroma</h2>
           <dl>
             <dt>Cb codes</dt><dd id="st-cb">–</dd>

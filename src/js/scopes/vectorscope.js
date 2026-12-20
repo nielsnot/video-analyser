@@ -4,8 +4,8 @@
 // rectangle) are available in the settings.
 
 import { MASK } from "../frame.js";
-import { COLORS, fitCanvas, font, drawMessage, idleText, rgbToYcc, yccToRgb8, matrixIdFromName, Offscreen } from "./common.js";
-import { SAMPLE_MASK, getSamples, Density, drawDensity } from "../samples.js";
+import { COLORS, fitCanvas, font, drawMessage, idleText, rgbToYcc, yccToRgb8, matrixIdFromName, Offscreen, MATRICES } from "./common.js";
+import { SAMPLE_MASK, getSamples, Density, drawDensity, LineTrace } from "../samples.js";
 
 const BARS = [
   ["R", 1, 0, 0],
@@ -92,6 +92,8 @@ export default {
     projection: "cbcr",
     layout: "circle",
     showReference: true,
+    style: "dots",
+    hueRing: false,
   },
   options: [
     { key: "projection", label: "Projection", type: "select", choices: [["cbcr", "Cb / Cr (standard)"], ["hsv", "HSV hue and saturation"], ["opponent", "Opponent colours (R−G, Y−B)"]] },
@@ -100,7 +102,9 @@ export default {
     { key: "targets", label: "Bar targets", type: "select", choices: [["both", "75 % and 100 %"], ["75", "75 %"], ["100", "100 %"], ["none", "None"]] },
     { key: "zoom", label: "Zoom", type: "select", choices: [[1, "1×"], [2, "2×"], [4, "4×"]] },
     { key: "gain", label: "Trace brightness", type: "range", min: 0.3, max: 4, step: 0.1 },
-    { key: "colorize", label: "Colourise trace", type: "check" },
+    { key: "style", label: "Trace", type: "select", choices: [["dots", "Dots (one per pixel)"], ["lines", "Lines between neighbouring pixels, in their colours"]] },
+    { key: "colorize", label: "Colourise trace", type: "check", when: (s) => s.style !== "lines" },
+    { key: "hueRing", label: "Colour ring", type: "check", when: (s) => (s.layout || "circle") !== "rectangle" && (s.projection || "cbcr") !== "opponent" },
     { key: "showReference", label: "Show the reference snapshot in pink", type: "check", when: (s) => (s.projection || "cbcr") === "cbcr" },
     { key: "skinLine", label: "Skin tone line", type: "check" },
     { key: "degreeRing", label: "Degree ring", type: "check" },
@@ -136,11 +140,12 @@ export default {
   },
 
   needs(s) {
+    if (s.style === "lines") return SAMPLE_MASK | ((s.projection || "cbcr") === "cbcr" && s.alertRing ? MASK.VECTOR : 0);
     return (s.projection || "cbcr") === "cbcr" ? MASK.VECTOR : SAMPLE_MASK;
   },
 
   create() {
-    return { off: null, colorKey: null, density: new Density() };
+    return { off: null, colorKey: null, density: new Density(), lines: new LineTrace() };
   },
 
   draw(canvas, frame, s, state, _isNew, app) {
@@ -161,11 +166,28 @@ export default {
     ctx.rect(0, 0, w, h);
     ctx.clip();
 
+    if (s.hueRing && layout !== "rectangle" && projection !== "opponent") drawHueRing(ctx, cx, cy, R, dpr, projection, matrix);
+
     // Trace.
+    const lines = s.style === "lines";
     const vec = projection === "cbcr" ? frame && frame.vector : null;
-    const smp = projection !== "cbcr" ? getSamples(frame, matrix) : null;
+    const smp = projection !== "cbcr" || lines ? getSamples(frame, matrix) : null;
     let beyond = null;
-    if (smp && smp.n) {
+    if (lines && smp && smp.n) {
+      const span = 1024 / zoom;
+      const pos = projection === "cbcr"
+        ? (i, o) => { o.x = (smp.cb[i] - 512) / span + 0.5; o.y = (smp.cr[i] - 512) / span + 0.5; }
+        : (i, o) => { const [x, y] = project(projection, smp.r[i], smp.g[i], smp.b[i], full); o.x = x / span + 0.5; o.y = y / span + 0.5; };
+      const color = (i, c) => { c.r = Math.max(0, smp.r[i]); c.g = Math.max(0, smp.g[i]); c.b = Math.max(0, smp.b[i]); };
+      const size = Math.min((1024 * k) / dpr, 900);
+      const img = state.lines.render(size, size, smp, pos, color, s.gain);
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(img, cx - 512 * k, cy - 512 * k, 1024 * k, 1024 * k);
+      ctx.restore();
+      if (vec && s.alertRing) beyond = shareBeyond(vec, (full * s.alertLevel) / 100);
+    } else if (smp && smp.n) {
       const span = 1024 / zoom;
       const map = (i, o) => {
         const [x, y] = project(projection, smp.r[i], smp.g[i], smp.b[i], full);
@@ -178,7 +200,7 @@ export default {
       const img = state.density.render(Math.min(size, 1200), Math.min(size, 1200), smp.n, map, color, s.gain);
       drawDensity(ctx, img, cx - 512 * k, cy - 512 * k, 1024 * k, 1024 * k, dpr);
     }
-    if (vec) {
+    if (vec && !lines) {
       const img = traceImage(state, vec, s, matrix);
       // Draw a few slightly offset copies with "lighten" so single bins
       // (e.g. colour bars) show up as visible dots rather than sub-pixel specks.
@@ -353,6 +375,43 @@ export default {
 const fmtShare = (p) => (p === 0 ? "0" : p < 0.01 ? "< 0.01 %" : `${p.toFixed(2)} %`);
 
 /** Percentage of pixel pairs whose chroma magnitude exceeds `radius` codes. */
+/**
+ * A ring around the scope in the colour that belongs to each direction, so the
+ * hues can be read at a glance.
+ */
+function drawHueRing(ctx, cx, cy, R, dpr, projection, matrix) {
+  const [kr, kb] = MATRICES[matrix] || MATRICES[709];
+  const kg = 1 - kr - kb;
+  const width = 5 * dpr;
+  const radius = R - width / 2 - dpr;
+  ctx.save();
+  ctx.lineWidth = width;
+  const steps = 180;
+  for (let i = 0; i < steps; i++) {
+    const a0 = (i / steps) * Math.PI * 2, a1 = ((i + 1.15) / steps) * Math.PI * 2;
+    const a = (a0 + a1) / 2;
+    let r, g, b;
+    if (projection === "hsv") {
+      const hue = (((a * 180) / Math.PI - 103 + 360) % 360) / 60;
+      const x = 1 - Math.abs((hue % 2) - 1);
+      [r, g, b] = [[1, x, 0], [x, 1, 0], [0, 1, x], [0, x, 1], [x, 0, 1], [1, 0, x]][Math.floor(hue) % 6];
+    } else {
+      const pb = Math.cos(a) * 0.3, pr = Math.sin(a) * 0.3;
+      r = 0.5 + 2 * (1 - kr) * pr;
+      b = 0.5 + 2 * (1 - kb) * pb;
+      g = (0.5 - kr * r - kb * b) / kg;
+      const lo = Math.min(r, g, b), hi = Math.max(r, g, b) - lo || 1;
+      r = (r - lo) / hi; g = (g - lo) / hi; b = (b - lo) / hi;
+    }
+    ctx.strokeStyle = `rgb(${Math.round(r * 235)}, ${Math.round(g * 235)}, ${Math.round(b * 235)})`;
+    ctx.beginPath();
+    // Canvas angles run clockwise; the scope's run counter-clockwise.
+    ctx.arc(cx, cy, radius, -a1, -a0);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function shareBeyond(vec, radius) {
   const n = vec.size;
   let total = 0;

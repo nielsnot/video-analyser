@@ -181,12 +181,33 @@ export class Tools {
         this.el("lut-name").textContent = title;
         this.el("lut-remove").disabled = false;
         this.el("lut-toggle").setAttribute("aria-pressed", "true");
+        this.el("lut-bypass").disabled = false;
+        this.el("lut-bypass").hidden = false;
+        this.lutBypassed = false;
+        this.el("lut-bypass").setAttribute("aria-pressed", "false");
+        this.el("lut-bypass").textContent = "Bypass";
         this.app.notify(`LUT loaded: ${title}`);
       } catch (e) {
         this.app.notify(`Could not load the LUT: ${e}`);
       }
     });
-    const options = () => this.app.invoke("set_lut_options", { view: view.checked, measure: measure.checked }).catch(() => {});
+    const bypass = this.el("lut-bypass");
+    // Bypass switches the LUT off for the picture and the scopes, but keeps it
+    // loaded and remembers where it was applied.
+    this.lutBypassed = false;
+    const options = () =>
+      this.app
+        .invoke("set_lut_options", this.lutBypassed ? { view: false, measure: false } : { view: view.checked, measure: measure.checked })
+        .catch(() => {});
+    this.setLutBypass = (on) => {
+      if (bypass.disabled) return;
+      this.lutBypassed = on;
+      bypass.setAttribute("aria-pressed", String(on));
+      bypass.textContent = on ? "Bypassed" : "Bypass";
+      options();
+      this.app.notify(on ? "LUT bypassed" : "LUT on again");
+    };
+    bypass.addEventListener("click", () => this.setLutBypass(!this.lutBypassed));
     view.addEventListener("change", options);
     measure.addEventListener("change", options);
     this.el("lut-remove").addEventListener("click", async () => {
@@ -194,6 +215,11 @@ export class Tools {
       this.el("lut-name").textContent = "No LUT loaded";
       this.el("lut-remove").disabled = true;
       this.el("lut-toggle").setAttribute("aria-pressed", "false");
+      this.lutBypassed = false;
+      bypass.disabled = true;
+      bypass.hidden = true;
+      bypass.setAttribute("aria-pressed", "false");
+      bypass.textContent = "Bypass";
     });
   }
 
@@ -306,7 +332,8 @@ export class Tools {
     if (lut) {
       this.el("st-lut-name").textContent = lut.name;
       const where = [lut.view && "picture", lut.measure && "scopes"].filter(Boolean).join(" and ");
-      this.el("st-lut-where").textContent = where || "nothing";
+      this.el("st-lut-where").textContent = this.lutBypassed ? "bypassed" : where || "nothing";
+      this.el("st-lut-where").classList.toggle("warn", !!this.lutBypassed);
     }
   }
 }

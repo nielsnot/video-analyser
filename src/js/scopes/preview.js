@@ -222,6 +222,34 @@ export default {
 
     drawRegions(ctx, rect, app.selection, dpr);
 
+    // The face followed by the Faces scope.
+    const face = app.faceOutline;
+    if (face && performance.now() - face.at < 1000 && app.layout && app.layout.panels.some((q) => q.type === "faces")) {
+      const x = rect.x + face.x0 * rect.w, y = rect.y + face.y0 * rect.h;
+      const fw = (face.x1 - face.x0) * rect.w, fh = (face.y1 - face.y0) * rect.h;
+      ctx.save();
+      // Corner brackets rather than a full box, so the face itself stays visible.
+      const c = Math.min(fw, fh) * 0.22;
+      ctx.beginPath();
+      for (const [px, py, dx, dy] of [[x, y, 1, 1], [x + fw, y, -1, 1], [x, y + fh, 1, -1], [x + fw, y + fh, -1, -1]]) {
+        ctx.moveTo(px + dx * c, py);
+        ctx.lineTo(px, py);
+        ctx.lineTo(px, py + dy * c);
+      }
+      ctx.strokeStyle = "rgba(0,0,0,0.6)";
+      ctx.lineWidth = 3.5 * dpr;
+      ctx.stroke();
+      ctx.strokeStyle = "#f0f0ea";
+      ctx.lineWidth = 1.5 * dpr;
+      ctx.stroke();
+      ctx.font = font(dpr, 10);
+      ctx.fillStyle = "#f0f0ea";
+      ctx.textBaseline = "bottom";
+      ctx.textAlign = "left";
+      ctx.fillText("Face", x, y - 3 * dpr);
+      ctx.restore();
+    }
+
     // Line plot position.
     if (app.layout && app.layout.panels.some((q) => q.type === "lineplot") && app.probeLine != null) {
       const y = Math.round(rect.y + (app.probeLine / 100) * rect.h) + 0.5;

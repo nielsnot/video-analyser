@@ -1,11 +1,14 @@
 // Colour chart: place a grid over a chart in the picture (drag its corners)
 // and compare every patch with reference values: published ColorChecker
 // Classic values, or the same patches in the reference snapshot (another
-// camera, or the same camera before a change).
+// camera, or the same camera before a change). Snaps store the measured
+// patches, so the live chart can be compared with an earlier state (after a
+// change of light, white balance or camera settings).
 
 import { MASK } from "../frame.js";
 import { COLORS, fitCanvas, font, drawMessage, idleText } from "./common.js";
 import { rgbToLab, deltaE2000 } from "../colormath.js";
+import { SnapStrip, signed } from "./snapstrip.js";
 
 // ColorChecker Classic (post-2014 formulation), published sRGB values.
 const CC24 = [
@@ -55,7 +58,7 @@ const hue = ([, a, b]) => ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360;
 export default {
   id: "colorchart",
   name: "Colour chart",
-  help: "Drag the four corner handles onto the corners of the chart's patch area. ColorChecker Classic (24) is compared with published values: Delta E 2000 per patch, exposure and white balance from the grey patches, and saturation and hue of the six primaries. A grid of any size can be compared with the same patches in the reference snapshot, for example to match two cameras: take a snapshot of the chart on camera A, switch to camera B.",
+  help: "Drag the four corner handles onto the corners of the chart's patch area. ColorChecker Classic (24) is compared with published values: Delta E 2000 per patch, exposure and white balance from the grey patches, and saturation and hue of the six primaries. A grid of any size can be compared with the same patches in the reference snapshot, for example to match two cameras: take a snapshot of the chart on camera A, switch to camera B. Snap stores the measured patches: click a snap (A, B, ...) to compare the live chart with it (each patch then shows the snap's colour in its top-left corner and the Delta E between snap and now), click it again to stop, right-click to remove it.",
   defaults: { chart: "cc24", cols: 14, rows: 10, reference: "published", labels: "de", corners: DEFAULT_CORNERS },
   options: [
     { key: "chart", label: "Chart", type: "select", choices: [["cc24", "ColorChecker Classic (24)"], ["grid", "Grid (columns × rows)"]] },
@@ -63,6 +66,7 @@ export default {
     { key: "rows", label: "Rows", type: "range", min: 2, max: 20, step: 1, when: (s) => s.chart === "grid" },
     { key: "reference", label: "Compare with", type: "select", choices: [["published", "Published ColorChecker values"], ["snapshot", "Reference snapshot (another camera)"]] },
     { key: "labels", label: "Patch labels", type: "select", choices: [["de", "Delta E"], ["none", "None"]] },
+    { label: "Remove all snaps", type: "action", run: (p, app) => { p.state.strip.clear(); app.dirty = true; } },
     { label: "Reset grid position", type: "action", run: (p, app) => { p.settings.corners = DEFAULT_CORNERS.map((c) => [...c]); app.layout.settingsChanged(p); } },
   ],
 
@@ -71,11 +75,12 @@ export default {
   },
 
   create() {
-    return {};
+    return { strip: new SnapStrip() };
   },
 
   pointer(kind, e, panel, app) {
     const st = panel.state, s = panel.settings;
+    if (st.strip.pointer(kind, e, () => takeSnap(st, app))) return true;
     const r = st.rect;
     if (!r) return false;
     const nx = (e.x - r.x) / r.w, ny = (e.y - r.y) / r.h;
@@ -120,7 +125,8 @@ export default {
     ctx.drawImage(previewCanvas(state, p), rect.x, rect.y, rect.w, rect.h);
 
     // Measurements and reference values.
-    const measured = measure(p, corners, cols, rows).map(([r, g, b]) => rgbToLab(r, g, b));
+    const measuredRgb = measure(p, corners, cols, rows);
+    const measured = measuredRgb.map(([r, g, b]) => rgbToLab(r, g, b));
     let reference = null;
     if (s.reference === "snapshot") {
       const ref = app.reference && app.reference.preview;
@@ -129,6 +135,12 @@ export default {
       reference = CC24.map(([, r, g, b]) => rgbToLab(r / 255, g / 255, b / 255));
     }
     const de = reference ? measured.map((m, i) => deltaE2000(m, reference[i])) : null;
+    state.lastMeasure = { rgb: measuredRgb, lab: measured, cols, rows, cc };
+    // Comparison with a snap (only when it has the same grid).
+    const snapAll = state.strip.current;
+    const snap = snapAll && snapAll.cols === cols && snapAll.rows === rows ? snapAll : null;
+    const deSnap = snap ? measured.map((m, i) => deltaE2000(m, snap.lab[i])) : null;
+    const labelDe = deSnap || de;
 
     // Grid overlay.
     const S = ([x, y]) => [rect.x + x * rect.w, rect.y + y * rect.h];
@@ -141,15 +153,21 @@ export default {
         const inner = [[c + 0.3, r + 0.3], [c + 0.7, r + 0.3], [c + 0.7, r + 0.7], [c + 0.3, r + 0.7]].map(([u, v]) => S(quad(corners, u / cols, v / rows)));
         ctx.strokeStyle = "rgba(255,255,255,0.35)";
         ctx.beginPath(); pts.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); ctx.stroke();
-        const bad = de && de[i] > 5, warn = de && de[i] > 2;
+        if (snap) {
+          // The snap's colour in the top-left half of the patch.
+          const [sr, sg, sb] = snap.rgb[i].map((v) => Math.round(Math.max(0, Math.min(1, v)) * 255));
+          ctx.fillStyle = `rgb(${sr},${sg},${sb})`;
+          ctx.beginPath(); ctx.moveTo(...inner[0]); ctx.lineTo(...inner[1]); ctx.lineTo(...inner[3]); ctx.closePath(); ctx.fill();
+        }
+        const bad = labelDe && labelDe[i] > 5, warn = labelDe && labelDe[i] > 2;
         ctx.strokeStyle = bad ? COLORS.warn : warn ? "rgba(255,255,255,0.9)" : "rgba(255,255,255,0.6)";
         ctx.beginPath(); inner.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); ctx.stroke();
-        if (de && s.labels === "de") {
+        if (labelDe && s.labels === "de") {
           const [cx, cy] = S(quad(corners, (c + 0.5) / cols, (r + 0.5) / rows));
           ctx.font = font(dpr, cols > 10 ? 9 : 11);
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          const text = de[i].toFixed(1);
+          const text = labelDe[i].toFixed(1);
           const tw = ctx.measureText(text).width;
           ctx.fillStyle = "rgba(0,0,0,0.65)";
           ctx.fillRect(cx - tw / 2 - 3 * dpr, cy - 7 * dpr, tw + 6 * dpr, 14 * dpr);
@@ -171,7 +189,9 @@ export default {
     // Results.
     const x0 = w - side + 4 * dpr;
     let y = 16 * dpr;
+    // Results stop above the snap buttons.
     const line = (label, value, warn = false) => {
+      if (y > h - 42 * dpr) return;
       ctx.font = font(dpr, 11);
       ctx.textBaseline = "middle";
       ctx.textAlign = "left";
@@ -183,12 +203,36 @@ export default {
       y += 17 * dpr;
     };
     const heading = (t) => {
+      if (y > h - 42 * dpr) return;
       ctx.font = font(dpr, 11);
       ctx.fillStyle = "#ffffff";
       ctx.textAlign = "left";
       ctx.fillText(t, x0, y);
       y += 18 * dpr;
     };
+    // Snaps at the bottom of the results.
+    const stripY = h - 30 * dpr;
+    state.strip.draw(ctx, x0, stripY, w - x0 - 8 * dpr, dpr, true);
+    const toY = (L) => (L > 8 ? ((L + 16) / 116) ** 3 : L / 903.3);
+    if (snapAll && !snap) {
+      heading(`Snap ${snapAll.letter} has another grid`);
+    } else if (snap) {
+      heading(`Now vs. snap ${snap.letter} (${snap.time})`);
+      const avgS = deSnap.reduce((a, b) => a + b, 0) / deSnap.length;
+      const maxS = Math.max(...deSnap);
+      const worstS = deSnap.indexOf(maxS);
+      line("Average Delta E", avgS.toFixed(2), avgS > 2);
+      line("Maximum", `${maxS.toFixed(2)} (${cc ? CC24[worstS][0] : `row ${Math.floor(worstS / cols) + 1}, col ${(worstS % cols) + 1}`})`, maxS > 4);
+      if (cc) {
+        const stops = NEUTRALS.map((i) => Math.log2(toY(measured[i][0]) / toY(snap.lab[i][0]))).reduce((a, b) => a + b, 0) / NEUTRALS.length;
+        const mean = (arr, k) => NEUTRALS.reduce((t, i) => t + arr[i][k], 0) / NEUTRALS.length;
+        const db = mean(measured, 2) - mean(snap.lab, 2), da = mean(measured, 1) - mean(snap.lab, 1);
+        line("Exposure", `${signed(stops, 2)} stop`, Math.abs(stops) > 0.17);
+        line("Warmer / cooler", `b* ${signed(db)}${db > 0.5 ? " (warmer)" : db < -0.5 ? " (cooler)" : ""}`, Math.abs(db) > 2);
+        line("Tint", `a* ${signed(da)}${da > 0.5 ? " (magenta)" : da < -0.5 ? " (green)" : ""}`, Math.abs(da) > 2);
+      }
+      y += 8 * dpr;
+    }
     if (!de) {
       heading("No reference");
       ctx.font = font(dpr, 11);
@@ -210,7 +254,6 @@ export default {
       y += 6 * dpr;
       heading("Greys");
       // Exposure from the neutral patches' lightness, in stops (Y ~ L* ^ 3 near mid-grey).
-      const toY = (L) => (L > 8 ? ((L + 16) / 116) ** 3 : L / 903.3);
       const stops = NEUTRALS.map((i) => Math.log2(toY(measured[i][0]) / toY(reference[i][0]))).reduce((a, b) => a + b, 0) / NEUTRALS.length;
       line("Exposure", `${stops >= 0 ? "+" : "−"}${Math.abs(stops).toFixed(2)} stop`, Math.abs(stops) > 0.33);
       const a = NEUTRALS.reduce((s2, i) => s2 + measured[i][1], 0) / NEUTRALS.length;
@@ -231,6 +274,14 @@ export default {
     }
   },
 };
+
+/** Store the measured patches to compare with later. */
+function takeSnap(state, app) {
+  const m = state.lastMeasure;
+  if (!m) return;
+  const letter = state.strip.add({ rgb: m.rgb.map((c) => [...c]), lab: m.lab.map((c) => [...c]), cols: m.cols, rows: m.rows });
+  app.notify(`Snap ${letter} stored. The chart is now compared with it; click ${letter} again to stop.`);
+}
 
 function previewCanvas(state, p) {
   if (!state.canvas || state.canvas.width !== p.width || state.canvas.height !== p.height) {
