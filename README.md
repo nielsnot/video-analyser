@@ -124,7 +124,7 @@ All colour scopes use a 640 × 360 sample of the picture and respect the regions
 
 *A reference snapshot of the colour bars compared with the live skin tone pattern: wipe on the picture, pink reference traces on the waveform, vectorscope and histogram, the snapshot library, and a recording in progress.*
 
-- **Snapshot** keeps the current frame and uses it as the **reference**. Waveforms, vectorscopes and histograms draw the reference in pink on top of the live signal; picture panels compare with a **wipe** (drag the divider) or a **blend**.
+- **Snapshot** keeps the current frame and uses it as the **reference**. Waveforms, vectorscopes and histograms draw the reference in pink on top of the live signal; picture panels compare with a **wipe** (drag the divider) or a **blend**. The scopes name the reference at the top; **Ref ✕** next to Snapshot (or the C key) stops comparing, and the snapshot stays in the Library.
 - **Library:** all snapshots of the session with thumbnails; pick another reference, save a snapshot's picture as **PNG** (to Pictures/Video Analyser) or delete it.
 - **3D LUT:** load a `.cube` LUT and apply it to the picture, to the scopes and measurements, or both. The LUT is resampled once into a table over the 10-bit YCbCr codes, so it costs one interpolation per pixel. **Bypass** (next to LUT, or the U key) switches it off and on again without unloading it, to compare with and without.
 - **Record** the incoming signal with FFmpeg to an MP4 file:
@@ -284,7 +284,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 5. **Adjust a scope** with its ⚙ button: channels, arrangement, scale, targets, brightness and so on. On a picture panel this is where zebra, focus peaking, false colour and the gamut warning are.
 6. **Measure part of the picture:** click **Rectangle** or **Ellipse** and drag on a picture panel. Draw several to combine them, right-click one to remove it, or click **Clear**. Click **Qualifier** to limit the analysis to a hue, saturation and luma range.
 7. **Add markers:** double-click a waveform or vectorscope.
-8. **Compare:** click **Snapshot**; the frame becomes the pink reference. On a picture panel, set **Compare with the reference snapshot** to **Wipe** or **Blend**. **Library** lists the snapshots.
+8. **Compare:** click **Snapshot**; the frame becomes the pink reference. On a picture panel, set **Compare with the reference snapshot** to **Wipe** or **Blend**. **Library** lists the snapshots. **Ref ✕** removes the pink reference again.
 9. **Apply a LUT:** click **LUT**, load a `.cube` file and choose whether it applies to the picture, the scopes, or both.
 10. **Record:** set the format, quality and audio tracks under ⚙ next to **Record**, then click **Record**. Click again to stop; the notification shows where the file was saved.
 11. **Colour matrix:** leave on **Auto** unless your source uses a different matrix than its resolution suggests.

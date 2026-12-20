@@ -61,6 +61,7 @@ new SettingsUI(app, el, {
   clearRegions: click("clear-regions"),
   toggleQualifier: () => app.selection.setQualifier({ enabled: !app.selection.qualifier.enabled }),
   library: click("library-toggle"),
+  stopReference: click("reference-chip"),
   saveLayout: () => app.exporter.saveLayout(layout),
   lutBypass: click("lut-bypass"),
   toggleReadout: click("readout-toggle"),

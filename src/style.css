@@ -68,6 +68,7 @@ select, button {
 select:hover, button:hover { background: #424242; }
 button { cursor: pointer; }
 button:disabled { opacity: 0.5; cursor: default; }
+.reference-chip { color: rgb(255, 95, 200); border-color: rgba(255, 95, 200, 0.55); }
 
 /* ---------- toolbar ---------- */
 

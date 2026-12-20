@@ -4,7 +4,7 @@
 // rectangle) are available in the settings.
 
 import { MASK } from "../frame.js";
-import { COLORS, fitCanvas, font, drawMessage, idleText, rgbToYcc, yccToRgb8, matrixIdFromName, Offscreen, MATRICES } from "./common.js";
+import { COLORS, fitCanvas, font, drawMessage, idleText, rgbToYcc, yccToRgb8, matrixIdFromName, Offscreen, MATRICES, drawReferenceTag } from "./common.js";
 import { SAMPLE_MASK, getSamples, Density, drawDensity, LineTrace } from "../samples.js";
 
 const BARS = [
@@ -216,6 +216,7 @@ export default {
     }
     const refVec = projection === "cbcr" && s.showReference && app.reference && app.reference.vector;
     if (refVec) {
+      drawReferenceTag(ctx, w, dpr, app);
       const img = referenceImage(state, refVec, s);
       ctx.save();
       ctx.globalCompositeOperation = "lighter";

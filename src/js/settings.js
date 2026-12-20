@@ -26,6 +26,7 @@ export const ACTIONS = [
   ["clearRegions", "Clear regions", "x"],
   ["toggleQualifier", "Qualifier on / off", "q"],
   ["library", "Open the library", "l"],
+  ["stopReference", "Stop comparing with the reference", "c"],
   ["saveLayout", "Save the whole layout as PNG", "p"],
   ["lutBypass", "Bypass the LUT / LUT on", "u"],
   ["toggleReadout", "Show / hide the side panel", "i"],

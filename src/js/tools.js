@@ -93,6 +93,7 @@ export class Tools {
       this.pending = { after: this.app.lastSeq, at: new Date() };
     });
     this.el("reference-clear").addEventListener("click", () => this.setReference(null));
+    this.el("reference-chip").addEventListener("click", () => this.setReference(null));
   }
 
   /** Called by the frame loop with every new frame. */
@@ -111,7 +112,7 @@ export class Tools {
     this.snapshots.unshift(snap);
     if (this.snapshots.length > MAX_SNAPSHOTS) this.snapshots.pop();
     this.setReference(snap);
-    this.app.notify(`${snap.name} taken and used as the reference.`);
+    this.app.notify(`${snap.name} taken and shown in pink as the reference. Ref ✕ (or C) removes it.`);
   }
 
   setReference(snap) {
@@ -119,6 +120,10 @@ export class Tools {
     this.referenceSnap = snap;
     this.el("reference-name").textContent = snap ? `Reference: ${snap.name}` : "No reference";
     this.el("reference-clear").disabled = !snap;
+    this.app.referenceName = snap ? snap.name : null;
+    const chip = this.el("reference-chip");
+    chip.hidden = !snap;
+    if (snap) chip.title = `Stop comparing with ${snap.name} (removes the pink trace). It stays in the Library.`;
     this.renderLibrary();
     this.app.dirty = true;
   }

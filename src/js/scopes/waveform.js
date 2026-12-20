@@ -3,7 +3,7 @@
 import { CH, MASK, WF_MASK, CHANNEL_NAMES, histChannel } from "../frame.js";
 import {
   BLACK, WHITE, MIN_CODE, MAX_CODE, COLORS, SCALES, GRID_LEVELS, MAJOR_LEVELS,
-  pctToCode, codeY, fitCanvas, font, hline, drawMessage, idleText, Offscreen,
+  pctToCode, codeY, fitCanvas, font, hline, drawMessage, idleText, Offscreen, drawReferenceTag,
 } from "./common.js";
 
 const CHANNEL_SETS = {
@@ -158,6 +158,7 @@ export default {
         ctx.restore();
       });
     }
+    if (ref) drawReferenceTag(ctx, w, dpr, app);
     seen.clear();
     rects.forEach((r, i) => {
       const key = `${r.x},${r.y}`;
