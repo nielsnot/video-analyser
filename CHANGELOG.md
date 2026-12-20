@@ -14,14 +14,19 @@ for a release from the section with its version number.
 - **Waveform:** a pixel ruler along the top and an IRE scale (also on the histogram).
 - **Quick bar:** choices side by side on wide panels (e.g. Y | RGB | CbCr, % | IRE | mV).
 - **Panel settings** in tabs (Display, Look, Panel), with your own title per panel.
+- **Analysis time** per frame in the side panel (average and slowest recently), amber when it comes close to the time between frames.
 - **Recording works out of the box:** the installers ship FFmpeg with H.264 and H.265 (a static GPL build, run as a separate program; license and source notes are included). Check FFmpeg shows "Built in". Another FFmpeg can still be chosen in the recording settings.
 - **Quick controls:** hovering over a scope shows a bar with its most-used settings, such as Mark, Intensity, Grat (graticule brightness of that scope), Colors and Zoom. Sliders work by dragging up or down, scrolling, or double-clicking to reset.
 - **Full screen:** double-click a scope, or use the button in its quick bar. Double-click again or press Esc to go back.
 
 ### Fixed
+- Settings, Library and the other sheets now open below the view tabs and scroll when they are taller than the window (the bottom of Settings was out of reach on smaller screens).
 - Vectorscope at 2× and 4× zoom: the line trace and the HSV projection were drawn twice or four times too far from the centre compared with the targets.
 
 ### Changed
+- **Faster:** Colour inspector about 6× faster (hue histogram instead of comparing every pixel with every target), CIE diagram about 40 % faster (gamma lookup table), less garbage collection (sample arrays are reused between frames), and the frame data is sent to the interface without temporary copies (about half the time).
+- **Edit layout**, **Add scope** and **Reset layout** moved next to the view tabs, with **Layouts** and **Live**: everything that acts on the current view in one place.
+- The active view tab stands out more; Twin Peaks draws its halves in light and mid grey (orange means out of range in this app).
 - **Markers** are placed with **Mark** in the quick bar followed by a click (Shift keeps placing), because double-click now means full screen.
 - The 3D scopes reset their view with **Reset** in the quick bar instead of a double-click.
 

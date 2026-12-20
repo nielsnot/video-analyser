@@ -911,33 +911,74 @@ fn make_preview(
     }
 }
 
-fn u16s_to_bytes(v: &[u16]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(v.len() * 2);
-    for x in v {
-        out.extend_from_slice(&x.to_le_bytes());
-    }
-    out
-}
-
-fn push_section(out: &mut Vec<u8>, tag: u32, a: u32, b: u32, payload: &[u8]) {
-    for v in [tag, a, b, payload.len() as u32] {
+/// Section header (tag, a, b, byte length), the payload written by `write`, and
+/// padding to 4 bytes. Payloads are written straight into `out`, without a
+/// temporary copy (the preview planes are over a megabyte per frame).
+fn push_section_with(out: &mut Vec<u8>, tag: u32, a: u32, b: u32, len: usize, write: impl FnOnce(&mut Vec<u8>)) {
+    for v in [tag, a, b, len as u32] {
         out.extend_from_slice(&v.to_le_bytes());
     }
-    out.extend_from_slice(payload);
+    let start = out.len();
+    write(out);
+    debug_assert_eq!(out.len() - start, len);
     while out.len() % 4 != 0 {
         out.push(0);
     }
 }
 
-fn u32s_to_bytes(v: &[u32]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(v.len() * 4);
-    for x in v {
-        out.extend_from_slice(&x.to_le_bytes());
-    }
-    out
+fn push_section(out: &mut Vec<u8>, tag: u32, a: u32, b: u32, payload: &[u8]) {
+    push_section_with(out, tag, a, b, payload.len(), |o| o.extend_from_slice(payload));
+}
+
+fn push_u16_section(out: &mut Vec<u8>, tag: u32, a: u32, b: u32, parts: &[&[u16]]) {
+    let len = parts.iter().map(|p| p.len() * 2).sum();
+    push_section_with(out, tag, a, b, len, |o| {
+        for part in parts {
+            o.extend(part.iter().flat_map(|x| x.to_le_bytes()));
+        }
+    });
+}
+
+fn push_u32_section(out: &mut Vec<u8>, tag: u32, a: u32, b: u32, v: &[u32]) {
+    push_section_with(out, tag, a, b, v.len() * 4, |o| o.extend(v.iter().flat_map(|x| x.to_le_bytes())));
 }
 
 impl Products {
+    /// Upper bound of the encoded size for `want`, so `encode` allocates once.
+    fn encoded_len(&self, want: u32) -> usize {
+        let section = |bytes: usize| 16 + bytes + 3;
+        let mut n = 20;
+        if let Some(p) = &self.preview {
+            let parts: [(u32, Option<usize>); 5] = [
+                (mask::PREVIEW, p.rgb.as_ref().map(|v| v.len())),
+                (mask::PREVIEW_Y, p.y.as_ref().map(|v| v.len() * 2)),
+                (mask::PREVIEW_C, p.c.as_ref().map(|v| v.len() * 2)),
+                (mask::DETAIL, p.detail.as_ref().map(|v| v.len())),
+                (mask::PREVIEW_SEL, p.selected.as_ref().map(|v| v.len())),
+            ];
+            for (bit, len) in parts {
+                if let (true, Some(len)) = (want & bit != 0, len) {
+                    n += section(len);
+                }
+            }
+        }
+        if let (true, Some(l)) = (want & mask::LINE != 0, &self.line) {
+            n += section(l.y.len() * 6);
+        }
+        for c in 0..CHANNELS {
+            if want & mask::WF[c] != 0 && self.waveforms[c].is_some() {
+                n += section(WF_COLS * WF_ROWS);
+            }
+        }
+        if want & mask::VECTOR != 0 {
+            n += section(VEC_SIZE * VEC_SIZE * 4);
+        }
+        if want & mask::HISTOGRAM != 0 {
+            n += section(HIST_BINS * CHANNELS * 4);
+        }
+        n + section(CHANNELS * 12)
+    }
+
     /// Binary encoding sent to the UI.
     ///
     /// Header (u32 LE): magic "VAF1", seq, width, height, section count.
@@ -952,7 +993,7 @@ impl Products {
     /// - HISTOGRAM: a = HIST_BINS, b = CHANNELS, u32 counts
     /// - STATS: a = CHANNELS, per channel i32 present, min, max
     pub fn encode(&self, want: u32) -> Vec<u8> {
-        let mut out = Vec::new();
+        let mut out = Vec::with_capacity(self.encoded_len(want));
         for v in [FRAME_MAGIC, self.seq, self.width as u32, self.height as u32, 0] {
             out.extend_from_slice(&v.to_le_bytes());
         }
@@ -964,11 +1005,11 @@ impl Products {
                 count += 1;
             }
             if let (true, Some(y)) = (want & mask::PREVIEW_Y != 0, &p.y) {
-                push_section(&mut out, mask::PREVIEW_Y, pw, ph, &u16s_to_bytes(y));
+                push_u16_section(&mut out, mask::PREVIEW_Y, pw, ph, &[y.as_slice()]);
                 count += 1;
             }
             if let (true, Some(c)) = (want & mask::PREVIEW_C != 0, &p.c) {
-                push_section(&mut out, mask::PREVIEW_C, pw, ph, &u16s_to_bytes(c));
+                push_u16_section(&mut out, mask::PREVIEW_C, pw, ph, &[c.as_slice()]);
                 count += 1;
             }
             if let (true, Some(d)) = (want & mask::DETAIL != 0, &p.detail) {
@@ -981,11 +1022,7 @@ impl Products {
             }
         }
         if let (true, Some(l)) = (want & mask::LINE != 0, &self.line) {
-            let mut v = Vec::with_capacity(l.y.len() * 3);
-            v.extend_from_slice(&l.y);
-            v.extend_from_slice(&l.cb);
-            v.extend_from_slice(&l.cr);
-            push_section(&mut out, mask::LINE, l.y.len() as u32, l.row as u32, &u16s_to_bytes(&v));
+            push_u16_section(&mut out, mask::LINE, l.y.len() as u32, l.row as u32, &[l.y.as_slice(), l.cb.as_slice(), l.cr.as_slice()]);
             count += 1;
         }
         for c in 0..CHANNELS {
@@ -998,13 +1035,13 @@ impl Products {
         }
         if want & mask::VECTOR != 0 {
             if let Some(v) = &self.vectorscope {
-                push_section(&mut out, mask::VECTOR, VEC_SIZE as u32, VEC_SIZE as u32, &u32s_to_bytes(v));
+                push_u32_section(&mut out, mask::VECTOR, VEC_SIZE as u32, VEC_SIZE as u32, v);
                 count += 1;
             }
         }
         if want & mask::HISTOGRAM != 0 {
             if let Some(h) = &self.histogram {
-                push_section(&mut out, mask::HISTOGRAM, HIST_BINS as u32, CHANNELS as u32, &u32s_to_bytes(h));
+                push_u32_section(&mut out, mask::HISTOGRAM, HIST_BINS as u32, CHANNELS as u32, h);
                 count += 1;
             }
         }
@@ -1359,6 +1396,20 @@ mod tests {
         }
         assert_eq!(tags, ALL);
         assert_eq!(off, bytes.len());
+        // One allocation: the estimate covers the whole encoding.
+        assert!(bytes.len() <= p.encoded_len(ALL));
+        // u16 sections hold the values little endian, in order.
+        let ys = p.preview.as_ref().unwrap().y.as_ref().unwrap();
+        let mut off = 20;
+        loop {
+            if rd(off) == mask::PREVIEW_Y {
+                let first = u16::from_le_bytes([bytes[off + 16], bytes[off + 17]]);
+                assert_eq!(first, ys[0]);
+                assert_eq!(rd(off + 12) as usize, ys.len() * 2);
+                break;
+            }
+            off += 16 + (rd(off + 12) as usize).div_ceil(4) * 4;
+        }
         assert_eq!(encode_empty(3).len(), 20);
     }
 }

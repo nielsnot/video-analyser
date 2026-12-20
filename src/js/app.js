@@ -2,6 +2,7 @@
 
 import { parseFrame } from "./frame.js";
 import { Views, BUILT_IN_LAYOUTS } from "./views.js";
+import { recycleSamples } from "./samples.js";
 import { SCOPES } from "./scopes/index.js";
 import { Selection, bindSelectionControls } from "./selection.js";
 import { Tools } from "./tools.js";
@@ -168,6 +169,15 @@ addSel.addEventListener("change", () => {
 });
 el("reset").addEventListener("click", () => app.layout.reset());
 
+// Sheets open just below the toolbar and the view tabs, whatever their height.
+const placeSheets = () => {
+  const bottom = Math.max(el("views").getBoundingClientRect().bottom, document.querySelector(".toolbar").getBoundingClientRect().bottom);
+  document.documentElement.style.setProperty("--sheet-top", `${Math.round(bottom + 6)}px`);
+};
+new ResizeObserver(placeSheets).observe(document.querySelector(".toolbar"));
+window.addEventListener("resize", placeSheets);
+placeSheets();
+
 // ---------- live mode: only the scopes ----------
 
 function setLive(on) {
@@ -267,7 +277,10 @@ async function fetchFrame() {
     const result = await invoke("get_frame", { want: app.layout.neededMask() | tools.extraMask(), after: app.lastSeq });
     const frame = parseFrame(result);
     if (frame && !frame.empty) {
+      const previous = app.frame;
       app.frame = frame;
+      // The previous frame's sample arrays can be reused, unless a snapshot keeps it.
+      if (previous && previous !== frame && !tools.keepsFrame(previous)) recycleSamples(previous);
       app.lastSeq = frame.seq;
       tools.onFrame(frame);
       app.layout.drawAll(frame, true, app);
@@ -344,6 +357,12 @@ async function pollStatus() {
     el("st-depth").textContent = s.sourceBitDepth ? `${s.sourceBitDepth}-bit ${s.sourceIsRgb ? "RGB" : "YUV"}` : "–";
     el("st-matrix").textContent = s.matrix || "–";
     el("st-frames").textContent = s.framesReceived ? `${s.framesAnalyzed} of ${s.framesReceived}` : "–";
+    // Analysis time against the frame interval: amber above 80 % of it.
+    const budget = s.fps ? 1000 / s.fps : null;
+    el("st-analysis").textContent = s.analysisMs != null && s.framesAnalyzed
+      ? `${s.analysisMs.toFixed(1)} ms (max ${s.analysisPeakMs.toFixed(1)})`
+      : "–";
+    setWarn("st-analysis", budget != null && s.analysisPeakMs > budget * 0.8);
     setRange("range-y", s.minPct, s.maxPct);
     el("st-above").textContent = fmtShare(s.aboveWhitePct);
     el("st-below").textContent = fmtShare(s.belowBlackPct);

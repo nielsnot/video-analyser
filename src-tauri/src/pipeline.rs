@@ -30,6 +30,10 @@ pub struct Status {
     pub no_signal: bool,
     pub frames_received: u64,
     pub frames_analyzed: u64,
+    /// Time the analysis of a frame takes, in milliseconds (smoothed over about
+    /// a second), and the longest in the last second or so.
+    pub analysis_ms: f32,
+    pub analysis_peak_ms: f32,
     /// Embedded audio channels, 0 when the source has no audio.
     pub audio_channels: usize,
     pub stats: Option<FrameStats>,
@@ -283,13 +287,18 @@ fn run(slot: Arc<Slot>, shared: Arc<Shared>) {
             }
             _ => None,
         };
+        let started = std::time::Instant::now();
         let (stats, products) =
             analyzer.analyze(&frame.data, frame.width, frame.height, frame.row_bytes, want, matrix, &selection, probe, lut, seq);
+        let took = started.elapsed().as_secs_f32() * 1000.0;
         *shared.products.lock().unwrap() = Arc::new(products);
         *slot.spare.lock().unwrap() = Some(frame.data);
         let mut st = shared.status.lock().unwrap();
         st.frames_analyzed += 1;
         st.stats = Some(stats);
+        // Smoothed over ~25 frames; the peak decays so one slow frame fades out.
+        st.analysis_ms = if st.frames_analyzed == 1 { took } else { st.analysis_ms * 0.96 + took * 0.04 };
+        st.analysis_peak_ms = took.max(st.analysis_peak_ms * 0.96);
     }
 }
 

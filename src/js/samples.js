@@ -25,19 +25,21 @@ export function getSamples(frame, matrix) {
 
   const [kr, kb] = MATRICES[matrix] || MATRICES[709];
   const kg = 1 - kr - kb;
+  const buf = takeBuffers(n);
   const out = {
     matrix,
     n,
     total,
     width: frame.previewY.width,
     height: frame.previewY.height,
-    y: new Float32Array(n),
-    cb: new Float32Array(n),
-    cr: new Float32Array(n),
-    r: new Float32Array(n),
-    g: new Float32Array(n),
-    b: new Float32Array(n),
-    idx: new Uint32Array(n),
+    y: buf.y.subarray(0, n),
+    cb: buf.cb.subarray(0, n),
+    cr: buf.cr.subarray(0, n),
+    r: buf.r.subarray(0, n),
+    g: buf.g.subarray(0, n),
+    b: buf.b.subarray(0, n),
+    idx: buf.idx.subarray(0, n),
+    buf,
   };
   let j = 0;
   for (let i = 0; i < total; i++) {
@@ -57,6 +59,37 @@ export function getSamples(frame, matrix) {
   }
   frame._samples = out;
   return out;
+}
+
+// Sample arrays are about 6 MB per frame for a 640 x 360 preview. Instead of
+// allocating them for every frame (and leaving the rest to the garbage
+// collector, which shows as the odd stutter), the arrays of a frame that is no
+// longer used come back here (recycleSamples) and are filled again.
+const spare = [];
+
+function takeBuffers(n) {
+  const i = spare.findIndex((b) => b.y.length >= n);
+  if (i >= 0) return spare.splice(i, 1)[0];
+  return {
+    y: new Float32Array(n),
+    cb: new Float32Array(n),
+    cr: new Float32Array(n),
+    r: new Float32Array(n),
+    g: new Float32Array(n),
+    b: new Float32Array(n),
+    idx: new Uint32Array(n),
+  };
+}
+
+/**
+ * Give the sample arrays of a frame back for reuse. Only for a frame that
+ * nothing looks at any more (not the current frame, not a snapshot).
+ */
+export function recycleSamples(frame) {
+  const smp = frame && frame._samples;
+  if (!smp) return;
+  frame._samples = null;
+  if (spare.length < 2) spare.push(smp.buf);
 }
 
 /** Vectorscope angle (degrees, counter-clockwise from +Cb) of a chroma pair. */
@@ -148,8 +181,22 @@ export function drawDensity(ctx, img, x, y, w, h, dpr) {
   ctx.restore();
 }
 
-/** Clamp to 0..1 and apply BT.1886 (gamma 2.4) to get linear light. */
-export const toLinear = (v) => (v <= 0 ? 0 : Math.pow(Math.min(v, 1.2), 2.4));
+// BT.1886 as a table over 0..1.2 with linear interpolation: Math.pow for
+// three channels of every pixel was half the time of the CIE diagram. The
+// table is within 1e-5 of the exact curve.
+const LIN_STEPS = 4096;
+const LIN_MAX = 1.2;
+const LIN = new Float32Array(LIN_STEPS + 2);
+for (let i = 0; i <= LIN_STEPS + 1; i++) LIN[i] = Math.pow(Math.min(LIN_MAX, (i / LIN_STEPS) * LIN_MAX), 2.4);
+
+/** Clamp to 0..1.2 and apply BT.1886 (gamma 2.4) to get linear light. */
+export function toLinear(v) {
+  if (v <= 0) return 0;
+  if (v >= LIN_MAX) return LIN[LIN_STEPS];
+  const x = (v / LIN_MAX) * LIN_STEPS;
+  const i = x | 0;
+  return LIN[i] + (LIN[i + 1] - LIN[i]) * (x - i);
+}
 
 /**
  * "Line" trace: every pixel is connected to its right-hand neighbour in the

@@ -3,7 +3,7 @@
 // of the picture near each target.
 
 import { COLORS, fitCanvas, font, drawMessage, idleText, matrixIdFromName, rgbToYcc } from "./common.js";
-import { SAMPLE_MASK, getSamples, hueAngle, angleDiff, Density, drawDensity } from "../samples.js";
+import { SAMPLE_MASK, getSamples, hueAngle, Density, drawDensity } from "../samples.js";
 import { fullSaturation } from "./vectorscope.js";
 
 const BAR_RGB = { R: [1, 0, 0], Mg: [1, 0, 1], B: [0, 0, 1], Cy: [0, 1, 1], G: [0, 1, 0], Yl: [1, 1, 0] };
@@ -17,6 +17,53 @@ function targetAngles(matrix) {
     out[k] = hueAngle(c.cb, c.cr);
   }
   return out;
+}
+
+const HUE_BINS = 3600; // 0.1° each
+
+/**
+ * Per 0.1° of hue: pixel count, sum of hue and sum of saturation (% of the
+ * 100 % bars). Greys (below 5 % saturation) have no hue and are left out.
+ */
+function hueHistogram(smp, full, reuse) {
+  const h = reuse || { n: new Float64Array(HUE_BINS), hue: new Float64Array(HUE_BINS), sat: new Float64Array(HUE_BINS) };
+  h.n.fill(0);
+  h.hue.fill(0);
+  h.sat.fill(0);
+  const minSq = (0.05 * full) ** 2;
+  for (let i = 0; i < smp.n; i++) {
+    const dcb = smp.cb[i] - 512, dcr = smp.cr[i] - 512;
+    const sq = dcb * dcb + dcr * dcr;
+    if (sq < minSq) continue;
+    let a = (Math.atan2(dcr, dcb) * 180) / Math.PI;
+    if (a < 0) a += 360;
+    const bin = Math.min(HUE_BINS - 1, (a * (HUE_BINS / 360)) | 0);
+    h.n[bin]++;
+    h.hue[bin] += a;
+    h.sat[bin] += (Math.sqrt(sq) / full) * 100;
+  }
+  return h;
+}
+
+/** Count, summed hue error and summed saturation of the pixels within ±window of a target. */
+function windowStats(h, target, window) {
+  const st = { n: 0, dh: 0, sat: 0 };
+  const per = HUE_BINS / 360;
+  const first = Math.floor((target - window) * per), last = Math.floor((target + window) * per);
+  for (let b = first; b <= last; b++) {
+    const bin = ((b % HUE_BINS) + HUE_BINS) % HUE_BINS;
+    const c = h.n[bin];
+    if (!c) continue;
+    // The bin's hues relative to the target, unwrapped across 0°/360°.
+    const shift = b < 0 ? -360 : b >= HUE_BINS ? 360 : 0;
+    const dh = h.hue[bin] + c * (shift - target);
+    const mean = dh / c;
+    if (Math.abs(mean) > window) continue; // edge bin mostly outside the window
+    st.n += c;
+    st.dh += dh;
+    st.sat += h.sat[bin];
+  }
+  return st;
 }
 
 export default {
@@ -49,24 +96,15 @@ export default {
     const angles = targetAngles(matrix);
     const smp = getSamples(frame, matrix);
 
-    // Statistics per target.
-    const stats = {};
-    for (const k of Object.keys(NAMES)) stats[k] = { n: 0, dh: 0, sat: 0 };
-    if (smp) {
-      for (let i = 0; i < smp.n; i++) {
-        const dcb = smp.cb[i] - 512, dcr = smp.cr[i] - 512;
-        const sat = (Math.hypot(dcb, dcr) / full) * 100;
-        if (sat < 5) continue; // greys have no hue
-        const hue = hueAngle(smp.cb[i], smp.cr[i]);
-        for (const k in angles) {
-          const d = angleDiff(hue, angles[k]);
-          if (Math.abs(d) <= s.window) {
-            const st = stats[k];
-            st.n++; st.dh += d; st.sat += sat;
-          }
-        }
-      }
+    // Statistics per target, from a hue histogram (once per frame) instead of
+    // comparing every pixel with every target.
+    if (smp && (state.histFor !== smp || state.histMatrix !== matrix)) {
+      state.hist = hueHistogram(smp, full, state.hist);
+      state.histFor = smp;
+      state.histMatrix = matrix;
     }
+    const stats = {};
+    for (const k of Object.keys(NAMES)) stats[k] = smp ? windowStats(state.hist, angles[k], s.window) : { n: 0, dh: 0, sat: 0 };
 
     // Magnified view around the target direction, centred at 50 % saturation.
     const tableW = 230 * dpr;
