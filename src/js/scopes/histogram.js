@@ -1,7 +1,7 @@
 // Histogram: RGB, luma, YCbCr, hue or saturation; horizontal or vertical.
 
 import { CH, MASK, CHANNEL_NAMES, histChannel } from "../frame.js";
-import { BLACK, WHITE, COLORS, SCALES, MAJOR_LEVELS, pctToCode, fitCanvas, font, drawMessage, idleText, matrixIdFromName } from "./common.js";
+import { BLACK, WHITE, COLORS, SCALES, MAJOR_LEVELS, pctToCode, fitCanvas, font, drawMessage, idleText, matrixIdFromName, drawReferenceTag } from "./common.js";
 import { fullSaturation } from "./vectorscope.js";
 
 const CHANNEL_SETS = {
@@ -99,6 +99,7 @@ export default {
         refSeries = (CHANNEL_SETS[s.channels] || CHANNEL_SETS.rgb).map((c) => ({ counts: histChannel(ref, c) }));
       }
       for (const ser of refSeries || []) drawSeries(ctx, r, vertical, { counts: ser.counts, color: COLORS.reference, outline: true }, s.log, axis);
+      if (refSeries) drawReferenceTag(ctx, w, dpr, app);
     }
     axis.labels(ctx, r, vertical, dpr);
     if (!series) drawMessage(ctx, w, h, dpr, idleText(frame));

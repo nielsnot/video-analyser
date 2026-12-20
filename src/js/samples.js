@@ -150,3 +150,104 @@ export function drawDensity(ctx, img, x, y, w, h, dpr) {
 
 /** Clamp to 0..1 and apply BT.1886 (gamma 2.4) to get linear light. */
 export const toLinear = (v) => (v <= 0 ? 0 : Math.pow(Math.min(v, 1.2), 2.4));
+
+/**
+ * "Line" trace: every pixel is connected to its right-hand neighbour in the
+ * picture, and the segment is drawn in the colours of its two ends. Each
+ * segment carries the same weight whatever its length, so smooth areas give
+ * bright, dense strokes and edges thin streaks, which shows how the colours in
+ * the picture flow into each other. `pos(i, out)` puts sample i at out.x /
+ * out.y (0..1, y up); `color(i, out)` gives its colour.
+ */
+export class LineTrace {
+  render(w, h, smp, pos, color, gain = 1) {
+    w = Math.max(1, Math.round(w));
+    h = Math.max(1, Math.round(h));
+    if (!this.canvas || this.canvas.width !== w || this.canvas.height !== h) {
+      this.canvas = document.createElement("canvas");
+      this.canvas.width = w;
+      this.canvas.height = h;
+      this.ctx = this.canvas.getContext("2d");
+      this.image = this.ctx.createImageData(w, h);
+      this.acc = new Float32Array(w * h * 4);
+    }
+    const acc = this.acc.fill(0);
+    const n = smp.n;
+    if (!this.px || this.px.length < n) {
+      this.px = new Float32Array(n);
+      this.py = new Float32Array(n);
+      this.cr = new Float32Array(n * 3);
+    }
+    const PX = this.px, PY = this.py, CC = this.cr;
+    const p = { x: 0, y: 0 };
+    const c = { r: 0, g: 0, b: 0 };
+    const width = smp.width;
+    const idx = smp.idx;
+    for (let i = 0; i < n; i++) {
+      if (((idx[i] / width) | 0) & 1) continue; // odd rows are skipped below
+      pos(i, p);
+      PX[i] = p.x * w;
+      PY[i] = (1 - p.y) * h;
+      color(i, c);
+      const m = Math.max(c.r, c.g, c.b, 1e-3);
+      CC[i * 3] = c.r / m;
+      CC[i * 3 + 1] = c.g / m;
+      CC[i * 3 + 2] = c.b / m;
+    }
+    for (let i = 0; i + 1 < n; i++) {
+      const a = idx[i];
+      // Every other picture row is enough for the look and halves the work.
+      if (((a / width) | 0) & 1) continue;
+      const x0 = PX[i], y0 = PY[i];
+      const c3 = i * 3;
+      const r0 = CC[c3], g0 = CC[c3 + 1], b0 = CC[c3 + 2];
+      // Only real neighbours: the next sample in the same picture row.
+      if (idx[i + 1] !== a + 1 || (a + 1) % width === 0) {
+        const gx = x0 | 0, gy = y0 | 0;
+        if (gx >= 0 && gy >= 0 && gx < w && gy < h) {
+          const k = (gy * w + gx) * 4;
+          acc[k] += 1; acc[k + 1] += r0; acc[k + 2] += g0; acc[k + 3] += b0;
+        }
+        continue;
+      }
+      const dx = PX[i + 1] - x0, dy = PY[i + 1] - y0;
+      const adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
+      const steps = Math.max(1, Math.ceil(adx > ady ? adx : ady));
+      const wt = 1 / steps;
+      const dr = (CC[c3 + 3] - r0) * wt, dg = (CC[c3 + 4] - g0) * wt, db = (CC[c3 + 5] - b0) * wt;
+      const sx = dx * wt, sy = dy * wt;
+      let x = x0, y = y0, r = r0, g = g0, bb = b0;
+      for (let st = 0; st <= steps; st++) {
+        const gx = x | 0, gy = y | 0;
+        if (gx >= 0 && gy >= 0 && gx < w && gy < h) {
+          const k = (gy * w + gx) * 4;
+          acc[k] += wt; acc[k + 1] += wt * r; acc[k + 2] += wt * g; acc[k + 3] += wt * bb;
+        }
+        x += sx; y += sy; r += dr; g += dg; bb += db;
+      }
+    }
+    let max = 0;
+    for (let k = 0; k < acc.length; k += 4) if (acc[k] > max) max = acc[k];
+    // Log tone mapping with a gentle curve, so even a single thin line shows
+    // while dense areas glow without clipping to one flat colour.
+    const K = 40;
+    const lmax = Math.log1p(Math.max(1, max) * K);
+    const out = this.image.data;
+    for (let k = 0; k < acc.length; k += 4) {
+      const v = acc[k];
+      if (v <= 0) {
+        out[k + 3] = 0;
+        continue;
+      }
+      const level = Math.min(1, Math.pow(Math.log1p(v * K) / lmax, 0.55) * gain * 1.15);
+      // Dense areas also get lighter, towards white, as in a glowing trace.
+      const white = Math.max(0, level - 0.8) * 2.5;
+      out[k] = (30 + (acc[k + 1] / v) * 225) * (1 - white) + 255 * white;
+      out[k + 1] = (30 + (acc[k + 2] / v) * 225) * (1 - white) + 255 * white;
+      out[k + 2] = (30 + (acc[k + 3] / v) * 225) * (1 - white) + 255 * white;
+      out[k + 3] = 255 * level;
+    }
+    this.ctx.putImageData(this.image, 0, 0);
+    return this.canvas;
+  }
+}

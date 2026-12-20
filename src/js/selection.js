@@ -139,11 +139,16 @@ export function bindSelectionControls(sel, el) {
   const clearBtn = el("clear-regions");
   const qualBtn = el("qualifier-toggle");
   const sheet = el("qualifier-sheet");
+  for (const b of [rectBtn, ellipseBtn]) b.dataset.title = b.title;
 
   const sync = () => {
+    const editing = document.body.classList.contains("editing");
     rectBtn.setAttribute("aria-pressed", String(sel.tool === "rect"));
     ellipseBtn.setAttribute("aria-pressed", String(sel.tool === "ellipse"));
-    clearBtn.disabled = sel.shapes.length === 0;
+    rectBtn.disabled = editing;
+    ellipseBtn.disabled = editing;
+    for (const b of [rectBtn, ellipseBtn]) b.title = editing ? "Not available while editing the layout" : b.dataset.title || b.title;
+    clearBtn.disabled = editing || sel.shapes.length === 0;
     qualBtn.setAttribute("aria-pressed", String(sel.qualifier.enabled));
     for (const input of sheet.querySelectorAll("[data-q]")) {
       const key = input.dataset.q;

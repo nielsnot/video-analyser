@@ -68,6 +68,7 @@ select, button {
 select:hover, button:hover { background: #424242; }
 button { cursor: pointer; }
 button:disabled { opacity: 0.5; cursor: default; }
+.reference-chip { color: rgb(255, 95, 200); border-color: rgba(255, 95, 200, 0.55); }
 
 /* ---------- toolbar ---------- */
 
@@ -270,6 +271,27 @@ body.editing .panel-body { border-style: dashed; border-color: var(--rule-strong
 
 .readout section { padding: 12px 0; border-bottom: 1px solid var(--rule); }
 .readout section:last-of-type { border-bottom: none; }
+.readout section.user-hidden { display: none; }
+body.readout-hidden .readout { display: none; }
+.readout h2 .section-hide {
+  float: right;
+  margin: -3px -4px 0 0;
+  padding: 0 4px;
+  min-height: 0;
+  height: 18px;
+  border: none;
+  background: transparent;
+  color: var(--text-faint);
+  font-size: 11px;
+  line-height: 18px;
+  opacity: 0;
+}
+.readout section:hover .section-hide, .readout .section-hide:focus-visible { opacity: 1; }
+.readout .section-hide:hover { color: var(--text); }
+.readout-list { display: grid; grid-template-columns: 1fr auto auto; gap: 4px 6px; align-items: center; margin-bottom: 14px; }
+.readout-list label { display: flex; gap: 8px; align-items: center; }
+.readout-list .note { color: var(--text-faint); font-size: 11px; }
+.readout-list button { min-width: 28px; padding: 0 6px; }
 
 .readout h2 {
   margin: 0 0 8px;
@@ -499,7 +521,7 @@ body.drawing .panel-body canvas { cursor: crosshair; }
 body.large-buttons .toolbar button, body.large-buttons .toolbar select { min-height: 36px; font-size: 14px; padding: 6px 12px; }
 
 /* The window title already names the app; give the controls the room. */
-@media (max-width: 1840px) {
+@media (max-width: 2040px) {
   .brand, .group-label, .label-text { display: none; }
   .toolbar select { max-width: 170px; }
   .toolbar { gap: 10px; }
@@ -507,11 +529,19 @@ body.large-buttons .toolbar button, body.large-buttons .toolbar select { min-hei
   .group { gap: 6px; }
 }
 
-@media (max-width: 1400px) {
+@media (max-width: 1500px) {
   .toolbar select { max-width: 140px; }
   .toolbar { gap: 8px; padding: 8px 8px; }
   .group + .group { padding-left: 8px; }
   .toolbar button { padding: 4px 7px; }
+}
+
+@media (max-width: 1380px) {
+  .toolbar select { max-width: 116px; }
+  .toolbar { gap: 6px; padding: 8px 6px; }
+  .group + .group { padding-left: 6px; }
+  .group { gap: 4px; }
+  .toolbar button { padding: 4px 6px; }
 }
 
 @media (max-width: 900px) {
