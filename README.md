@@ -6,13 +6,13 @@
 
 *Built-in EBU colour bars with a strip of limit levels: picture, YRGB waveform parade, vectorscope with 75 % and 100 % targets, and RGB histogram. Everything outside 0–100% is highlighted and counted in the side panel.*
 
-Video Analyser is the standalone successor to [obs-video-analyser](https://github.com/nielsnot/obs-video-analyser), an OBS Studio plugin. Instead of running inside OBS, this app talks to the capture hardware directly through the Blackmagic SDK. It requests the raw 10-bit YCbCr frames (v210) and analyses the original code values, so out-of-range video shows up exactly as it arrives on the wire. The features of the OBS plugin are being rebuilt from scratch, phase by phase; see the [roadmap](ROADMAP.md).
+Video Analyser is the standalone successor to [obs-video-analyser](https://github.com/nielsnot/obs-video-analyser), an OBS Studio plugin. Instead of running inside OBS, this app talks to the capture hardware directly through the Blackmagic SDK. It requests the raw 10-bit YCbCr frames (v210) and analyses the original code values, so out-of-range video shows up exactly as it arrives on the wire. All features of the OBS plugin have been rebuilt from scratch, and the app goes further: audio with EBU R128 loudness, camera matching with a colour chart, face following and recording. See the [changelog](CHANGELOG.md) for what changed in each version.
 
 ![Zebra, focus peaking, false colour and markers](docs/overlays.png)
 
 *Picture with zebra (black-and-white stripes above 100 %, blue below 2 %) and focus peaking; false colour with the share per band; a level marker on the waveform and a hue/saturation marker on the vectorscope.*
 
-> **Status: v0.8.0, all seven phases of the [roadmap](ROADMAP.md).** The analysis, test patterns and UI work and are covered by tests. Capture from a real DeckLink/UltraStudio device is implemented, but has not yet been verified on hardware.
+> **Status: v0.8.0, the first release with [ready-made installers](../../releases).** All seven phases of the [roadmap](ROADMAP.md) are done. The analysis, test patterns and UI are covered by tests; capture from a DeckLink/UltraStudio device compiles on all three platforms but still has to be verified on hardware. Feedback is welcome in the [issues](../../issues).
 
 ---
 
@@ -146,6 +146,14 @@ All colour scopes use a 640 × 360 sample of the picture and respect the regions
 - **3D views:** a **3D waveform** (level against position, line by line), a **picture relief** (luma as height) and the **histogram over time** (the last few seconds as a stack of histograms).
 
 ### Skin and colour chart
+
+![Colour chart: camera B compared with a snap of camera A, with colour vectors, levels and instructions](docs/camera-matching.png)
+
+*Camera matching: the chart on camera B, found automatically and compared with a snap of camera A. Arrows show where each colour has to go, the levels plot compares the brightness of every patch, and the instructions start with the biggest differences.*
+
+![Face following with the vectorscope line trace](docs/vectorscope-and-faces.png)
+
+*The followed face, outlined on the picture and in close-up, with the vectorscope in line-trace style with its colour ring.*
 
 ![Skin analysis of the largest skin area, 3D waveform, Lab space and histogram over time](docs/faces-and-terrain.png)
 
@@ -443,7 +451,7 @@ video-analyser/
 
 - **Not yet verified on real hardware.** The capture code follows the SDK documentation and compiles against the real SDK headers on all three platforms, but it has not run against a device yet.
 - **Exclusive device access.** The app cannot share an input with OBS at the same time; this is a DeckLink limitation.
-- **Requires format detection.** Devices without automatic input format detection are refused.
+- **Requires format detection.** Devices without automatic input format detection (such as the older Intensity Shuttle) are refused; choosing the format by hand is not possible yet.
 - **8-bit sources** are captured as v210 too. The values are correct; the extra precision is just zero bits.
 - **The picture preview is downscaled** to 640 pixels wide and uses point sampling; the measurements always use every pixel. Zebra, false colour and the gamut warning are drawn on the preview's samples; focus peaking is measured at full resolution.
 - **The `.cube` export covers 0–100 % only**, because a normalised LUT cannot hold super-blacks and super-whites.
@@ -456,7 +464,8 @@ video-analyser/
 - **Snaps live in the scope:** they are kept while the app is open, not saved to disk.
 - **The timecode is the time of day,** not timecode embedded in the SDI signal (RP 188 / VITC).
 - **Copy image** depends on clipboard support in the system web view; if it isn't available, use Save as PNG.
-- **The colour chart** supports the ColorChecker 24 layout and comparison with a reference; the 140-patch chart is not built in.
+- **The colour chart is found when it faces the camera.** Strongly rotated or tilted charts are not recognised; drag the corners by hand in that case. Published reference values are built in for the ColorChecker Classic 24 only; any other chart is compared with a snap.
+- **Matching instructions are advice,** computed from the chart in the picture; camera menus name and scale these settings differently.
 - **Unsigned builds.** macOS Gatekeeper and Windows SmartScreen will warn about them.
 
 ---
@@ -472,6 +481,9 @@ GitHub Actions ([`.github/workflows/build.yml`](.github/workflows/build.yml)) ru
 GitHub's Mac runners are sometimes all busy; a job that gets no runner is re-run automatically ([`retry-macos.yml`](.github/workflows/retry-macos.yml)).
 
 ### Making a release
+
+Add a section for the new version to [CHANGELOG.md](CHANGELOG.md) first: it becomes the release notes.
+
 
 1. Raise the version in `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json` (all three the same), and merge that to `main`.
 2. Tag it and push the tag, for example `git tag v0.8.0 && git push origin v0.8.0`.

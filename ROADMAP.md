@@ -68,6 +68,22 @@ Each phase is released and tested before the next one starts.
 - [x] Configurable keyboard shortcuts
 - [x] Help button per scope and a signal-path panel
 
+## After the first test (v0.8.0) ✅
+
+- [x] Ready-made installers on the Releases page, with DeckLink support included (SDK headers shipped with the source)
+- [x] Camera matching with the colour chart: automatic chart finding (any grid), snaps, colour vectors, levels and written instructions
+- [x] Faces follows the face and outlines it on the picture; snaps to compare
+- [x] Vectorscope line trace and colour ring
+- [x] LUT bypass, customisable side panel, a visible way to remove the reference snapshot
+
+## Next
+
+- [ ] Verify capture, audio and recording on real hardware (UltraStudio Recorder 3G)
+- [ ] Choose the input format by hand, for devices without automatic format detection
+- [ ] Read embedded SDI timecode (RP 188) for the timecode display
+- [ ] Recognise rotated or tilted charts
+- [ ] Signed installers for macOS and Windows
+
 ## Not planned for now
 
 QC/MinMax with error log, HDR (HLG/PQ), data analyser, colour picker pins, shot evaluator, layout library, full-screen mode, safe-area guides, settings backup/reset, and sources other than DeckLink.

@@ -33,13 +33,24 @@ jobs:
             echo "::error::The tag must be v$version and all three version numbers must match."
             exit 1
           fi
+          if ! grep -q "^## \[$version\]" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no section for $version (a line starting with \"## [$version]\")."
+            exit 1
+          fi
 
       - name: Create the draft release
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cat > notes.md <<'NOTES'
+          # What's new: the section for this version from CHANGELOG.md.
+          version="${GITHUB_REF_NAME#v}"
+          {
+            echo "## What's new"
+            echo
+            awk -v v="$version" '/^## \[/ { p = index($0, "## [" v "]") == 1; next } p' CHANGELOG.md
+          } > notes.md
+          cat >> notes.md <<'NOTES'
           ## Downloads
 
           | | File |
