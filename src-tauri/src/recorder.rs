@@ -114,13 +114,30 @@ pub struct Recorder {
     started: Instant,
 }
 
-/// Find FFmpeg: the configured path, the PATH, then the usual install
-/// locations (apps started from the macOS Finder don't see Homebrew's PATH).
+/// File name of the FFmpeg that the installers ship next to the app (see
+/// `scripts/fetch-ffmpeg.sh`). It has its own name so it can't clash with an
+/// FFmpeg the system already has (on Linux both would go in /usr/bin).
+pub const BUNDLED_FFMPEG: &str = "video-analyser-ffmpeg";
+
+/// The FFmpeg shipped with the app, if this build has one.
+pub fn bundled_ffmpeg() -> Option<PathBuf> {
+    let name = if cfg!(windows) { format!("{BUNDLED_FFMPEG}.exe") } else { BUNDLED_FFMPEG.to_string() };
+    let exe = std::env::current_exe().ok()?;
+    let p = exe.parent()?.join(name);
+    p.is_file().then_some(p)
+}
+
+/// Find FFmpeg: the configured path, the one shipped with the app, the PATH,
+/// then the usual install locations (apps started from the macOS Finder
+/// don't see Homebrew's PATH).
 pub fn locate_ffmpeg(configured: &str) -> Option<PathBuf> {
     let exe = if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" };
     if !configured.trim().is_empty() {
         let p = PathBuf::from(configured.trim());
         return p.is_file().then_some(p);
+    }
+    if let Some(p) = bundled_ffmpeg() {
+        return Some(p);
     }
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
     if cfg!(target_os = "macos") {
@@ -179,18 +196,28 @@ pub fn ffmpeg_args(opts: &RecordOptions, width: usize, height: usize, fps: f64, 
     };
     let mut a: Vec<String> = [
         "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
-        "-f", "rawvideo", "-pix_fmt", "yuv422p10le",
+        "-f", "rawvideo", "-pix_fmt",
+        // H.264 gets 8-bit 4:2:0 that the recorder made itself (see
+        // `planar_to_420p8`): FFmpeg's own conversion clips super-whites
+        // in newer versions.
+        if opts.codec == Codec::H264 { "yuv420p" } else { "yuv422p10le" },
         "-s",
     ]
     .iter()
     .map(|s| s.to_string())
     .collect();
     a.push(format!("{width}x{height}"));
-    a.extend(["-r".into(), fps_rational(fps), "-color_range".into(), "tv".into(), "-i".into(), "-".into()]);
+    // Tag the input with the same colour properties as the output. If the input
+    // stays "unknown", FFmpeg 8 and newer insert a colour conversion through RGB
+    // to get to the output's bt709/bt2020, which clips super-whites and blacks.
+    let rate = fps_rational(fps);
+    a.extend(["-r", rate.as_str(), "-color_range", "tv", "-colorspace", matrix, "-color_primaries", primaries, "-color_trc", trc, "-i", "-"].map(String::from));
     let tracks = if audio_port.is_some() { opts.audio_tracks() } else { 0 };
     if let Some(port) = audio_port.filter(|_| tracks > 0) {
         a.extend(
-            ["-thread_queue_size", "1024", "-f", "s32le", "-ar", "48000", "-ac"].map(String::from),
+            // No -thread_queue_size: FFmpeg 7 and newer read every input on its own
+            // thread, and 9.x refuses the option here.
+            ["-f", "s32le", "-ar", "48000", "-ac"].map(String::from),
         );
         a.push(opts.audio_channels.to_string());
         a.extend(["-i".into(), format!("tcp://127.0.0.1:{port}")]);
@@ -232,6 +259,38 @@ pub fn ffmpeg_args(opts: &RecordOptions, width: usize, height: usize, fps: f64, 
     );
     a.push(opts.output.display().to_string());
     a
+}
+
+/// Planar yuv422p10le (from `v210_to_planar`) to 8-bit yuv420p, keeping
+/// super-whites and super-blacks: every code is divided by 4, never clipped to
+/// the legal range. Chroma lines are averaged in pairs; for interlaced video
+/// within each field (lines 0 and 2, 1 and 3), so the fields don't mix.
+pub fn planar_to_420p8(src: &[u8], width: usize, height: usize, interlaced: bool, out: &mut Vec<u8>) {
+    let cw = width.div_ceil(2);
+    let ch = height.div_ceil(2);
+    out.clear();
+    out.resize(width * height + 2 * cw * ch, 0);
+    let at = |i: usize| u16::from_le_bytes([src[i * 2], src[i * 2 + 1]]) as u32;
+    let (yp, rest) = out.split_at_mut(width * height);
+    for (i, y) in yp.iter_mut().enumerate() {
+        *y = ((at(i) + 2) >> 2).min(255) as u8;
+    }
+    let (cbp, crp) = rest.split_at_mut(cw * ch);
+    let last = height.saturating_sub(1);
+    for r in 0..ch {
+        let (a, b) = if interlaced {
+            let a = ((r / 2) * 4 + r % 2).min(last);
+            (a, if a + 2 <= last { a + 2 } else { a })
+        } else {
+            (2 * r, (2 * r + 1).min(last))
+        };
+        for (plane_in, plane_out) in [(width * height, &mut *cbp), (width * height + cw * height, &mut *crp)] {
+            for x in 0..cw {
+                let v = (at(plane_in + a * cw + x) + at(plane_in + b * cw + x) + 4) >> 3;
+                plane_out[r * cw + x] = v.min(255) as u8;
+            }
+        }
+    }
 }
 
 /// v210 to planar yuv422p10le (Y plane, then Cb, then Cr; 16-bit little endian).
@@ -286,7 +345,7 @@ impl Recorder {
     pub fn start(opts: RecordOptions, width: usize, height: usize, row_bytes: usize, fps: f64) -> Result<Self, String> {
         let ffmpeg = locate_ffmpeg(&opts.ffmpeg).ok_or_else(|| {
             if opts.ffmpeg.trim().is_empty() {
-                "FFmpeg was not found. Install it (Windows: winget install ffmpeg, macOS: brew install ffmpeg) or set its location in the recording settings.".to_string()
+                "FFmpeg was not found. This build doesn't include it: install it (Windows: winget install ffmpeg, macOS: brew install ffmpeg) or set its location in the recording settings.".to_string()
             } else {
                 format!("FFmpeg was not found at {}.", opts.ffmpeg)
             }
@@ -349,13 +408,19 @@ impl Recorder {
             }
             None => (None, None),
         };
+        let (to_8bit, interlaced) = (opts.codec == Codec::H264, opts.interlaced);
         let handle = std::thread::Builder::new()
             .name("recorder".into())
             .spawn(move || {
                 let mut planar = Vec::new();
+                let mut eight = Vec::new();
                 let mut write_error = None;
                 'frames: for frame in rx {
                     v210_to_planar(&frame, width, height, row_bytes, &mut planar);
+                    if to_8bit {
+                        planar_to_420p8(&planar, width, height, interlaced, &mut eight);
+                    }
+                    let out = if to_8bit { &eight } else { &planar };
                     buffers2.queued.fetch_sub(1, Ordering::Relaxed);
                     {
                         let mut free = buffers2.free.lock().unwrap();
@@ -366,7 +431,7 @@ impl Recorder {
                     // One write for the frame itself, plus one per dropped frame to make up for.
                     let repeats = stats2.owed.swap(0, Ordering::Relaxed);
                     for _ in 0..=repeats {
-                        if let Err(e) = stdin.write_all(&planar) {
+                        if let Err(e) = stdin.write_all(out) {
                             write_error = Some(e.to_string());
                             break 'frames;
                         }
@@ -535,6 +600,37 @@ mod tests {
         assert_eq!(cb0, 512);
     }
 
+    #[test]
+    fn eight_bit_conversion_keeps_superwhite_and_fields() {
+        // 4 x 4 picture: luma 1000 (super-white) and 40 (super-black).
+        let (w, h) = (4, 4);
+        let mut src = Vec::new();
+        let mut push = |v: u16| src.extend_from_slice(&v.to_le_bytes());
+        for i in 0..w * h {
+            push(if i % 2 == 0 { 1000 } else { 40 });
+        }
+        // Cb (2 wide): line n holds 100 * (n + 1); Cr all 512.
+        for line in 0..h {
+            for _ in 0..2 {
+                push(100 * (line as u16 + 1));
+            }
+        }
+        for _ in 0..2 * h {
+            push(512);
+        }
+        let mut out = Vec::new();
+        planar_to_420p8(&src, w, h, false, &mut out);
+        assert_eq!(out.len(), 16 + 4 + 4);
+        assert_eq!(out[0], 250);
+        assert_eq!(out[1], 10);
+        // Progressive: lines 0+1 and 2+3.
+        assert_eq!(&out[16..20], &[38, 38, 88, 88]); // (100+200)/8, (300+400)/8
+        assert_eq!(out[20], 128);
+        planar_to_420p8(&src, w, h, true, &mut out);
+        // Interlaced: lines 0+2 (top field) and 1+3 (bottom field).
+        assert_eq!(&out[16..20], &[50, 50, 75, 75]); // (100+300)/8, (200+400)/8
+    }
+
     /// Records a short clip with the real FFmpeg (skipped when FFmpeg isn't installed)
     /// and checks that super-whites survive in the 10-bit H.265 file.
     #[test]
@@ -575,19 +671,25 @@ mod tests {
             assert!(summary.frames >= 20, "{summary:?}");
             assert!(output.metadata().unwrap().len() > 1000);
 
-            // Decode back to 10-bit and look at the super-white quarter.
+            // Decode in the file's own bit depth (converting it would let
+            // FFmpeg clip again) and look at the super-white quarter.
+            let eight = codec == Codec::H264;
             let raw = command(&ffmpeg)
                 .args(["-v", "error", "-i"])
                 .arg(&output)
-                .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "yuv420p10le", "-"])
+                .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", if eight { "yuv420p" } else { "yuv420p10le" }, "-"])
                 .output()
                 .unwrap()
                 .stdout;
-            assert!(raw.len() >= w * h * 2);
-            let y = |x: usize, line: usize| u16::from_le_bytes([raw[(line * w + x) * 2], raw[(line * w + x) * 2 + 1]]);
+            let bytes = if eight { 1 } else { 2 };
+            assert!(raw.len() >= w * h * bytes);
+            let y = |x: usize, line: usize| {
+                let i = (line * w + x) * bytes;
+                if eight { raw[i] as u16 * 4 } else { u16::from_le_bytes([raw[i], raw[i + 1]]) }
+            };
             let v = y(20, 90);
             match codec {
-                // 8-bit keeps super-white too: 1000 / 4 = 250, back to 10-bit about 1000.
+                // 8-bit keeps super-white too: 1000 / 4 = 250 (100 % would be 235).
                 Codec::H264 => assert!(v > 960, "H.264 super-white {v}"),
                 Codec::H265 => assert!((990..=1010).contains(&v), "H.265 super-white {v}"),
             }

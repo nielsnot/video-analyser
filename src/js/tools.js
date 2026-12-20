@@ -255,7 +255,7 @@ export class Tools {
       info.textContent = "Checking…";
       try {
         const r = await this.app.invoke("check_ffmpeg", { path: ffmpeg.value });
-        info.textContent = `${r.version} (${r.path})`;
+        info.textContent = r.bundled ? `Built in: ${r.version}` : `${r.version} (${r.path})`;
       } catch (e) {
         info.textContent = String(e);
       }

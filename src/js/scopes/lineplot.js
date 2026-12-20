@@ -16,6 +16,7 @@ const SETS = {
 
 export default {
   id: "lineplot",
+  graticule: true,
   name: "Line plot",
   help: "R, G, B and/or luma along one line of the picture, at full resolution. The line is shown dotted on the picture panels; move it with the slider in the settings.",
   defaults: { channels: "yrgb", position: 50 },

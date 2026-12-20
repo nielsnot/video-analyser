@@ -10,6 +10,7 @@ const LATE_LIMIT = 60;
 
 export default {
   id: "avsync",
+  graticule: true,
   name: "A/V sync",
   help: "Measures how far the sound is ahead of or behind the picture. Send a signal with a white flash and a short beep at the same moment, once a second: for example this app's A/V sync test pattern played out through your chain, or a sync test clip. The flash is detected in the picture, the beep on the loudness channels. Positive values mean the sound is late. The grey band is the EBU R37 tolerance: sound at most 40 ms early or 60 ms late.",
   defaults: {},

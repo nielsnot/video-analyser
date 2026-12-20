@@ -14,6 +14,7 @@ const SPEAKERS = {
 
 export default {
   id: "surround",
+  graticule: true,
   name: "Surround (room)",
   help: "For 5.1 and 7.1 (channels in SMPTE order: L R C LFE Ls Rs, then Lrs Rrs). Each speaker is drawn at its place around the listener; the shape connects their levels, so you see at a glance where the sound comes from and whether a channel is missing. LFE has its own bar. The bars below show the phase correlation of the front and surround pairs.",
   defaults: { layout: "auto", floor: -60 },

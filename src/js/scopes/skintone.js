@@ -25,6 +25,7 @@ export const skinRange = (s) => ({
 
 export default {
   id: "skintone",
+  graticule: true,
   name: "Skin tone",
   help: "Skin-coloured pixels on a grey picture: green is on the skin tone line, red is redder, yellow is more yellow. \"Measure only skin\" sets the qualifier to the skin range, so all scopes measure skin only.",
   defaults: { tolerance: 5, window: 25, satLo: 8, satHi: 65, yLo: 15, yHi: 95, stats: true },

@@ -13,9 +13,11 @@ const level = (y) => (y - 64) / 876; // 0 = 0 %, 1 = 100 %
 
 export default {
   id: "terrain",
+  graticule: true,
+  resetView: true,
   name: "3D views",
   help: "3D waveform: the luma waveform of each picture row, stacked from the top of the picture (back) to the bottom (front). Picture relief: luma as height over the picture, drawn in the picture's colours. Histogram over time: the luma histogram of recent frames as a landscape, newest in front. " + HINT + ".",
-  hint: "Drag to rotate · scroll to zoom · double-click to reset the view",
+  hint: "Drag to rotate · scroll to zoom · double-click: full screen",
   defaults: { view: "waveform", gain: 1, autoRotate: false },
   options: [
     { key: "view", label: "View", type: "select", choices: [["waveform", "3D waveform"], ["relief", "Picture relief"], ["history", "Histogram over time"]] },

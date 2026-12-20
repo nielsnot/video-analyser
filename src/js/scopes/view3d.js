@@ -33,9 +33,11 @@ const SPACES = {
 
 export default {
   id: "view3d",
+  graticule: true,
+  resetView: true,
   name: "3D colour space",
   help: "Each sampled pixel is a point in a 3D colour space. RGB cube: the corners are black, white and the six primaries and secondaries; points outside the cube are illegal RGB. Y'CbCr (HectorScope): the vectorscope plane with luma as height. HSV: hue around, saturation outwards, value up. Lab: perceptual lightness up, a* and b* across. " + HINT + ".",
-  hint: "Drag to rotate · scroll to zoom · double-click to reset the view",
+  hint: "Drag to rotate · scroll to zoom · double-click: full screen",
   defaults: { space: "rgb", autoRotate: false, gain: 1, size: 2 },
   options: [
     { key: "space", label: "Colour space", type: "select", choices: [["rgb", "RGB cube"], ["ycbcr", "Y'CbCr (HectorScope)"], ["hsv", "HSV cylinder"], ["lab", "CIE Lab"]] },

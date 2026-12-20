@@ -3,6 +3,7 @@
 
 import { SCOPES, SCOPE_BY_ID } from "./scopes/index.js";
 import { MASK } from "./frame.js";
+import { GRAT } from "./scopes/common.js";
 
 const STORE_KEY = "videoAnalyser.layout.v1";
 export const GRID = { cols: 24, rows: 24 };
@@ -15,6 +16,14 @@ const DEFAULT_LAYOUT = [
 ];
 
 let nextId = 1;
+
+// Small line icons for the quick bar (stroke follows the text colour).
+const svg = (d) => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const ICONS = {
+  tag: svg('<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.4"/>'),
+  expand: svg('<path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/>'),
+  collapse: svg('<path d="M20 10h-6V4M14 10l7-7M4 14h6v6M10 14l-7 7"/>'),
+};
 
 function storageGet() {
   try {
@@ -44,10 +53,13 @@ export class Layout {
     this.editing = false;
     const saved = storageGet();
     this.load(Array.isArray(saved) && saved.length ? saved : DEFAULT_LAYOUT);
+    this.full = null; // panel shown full screen
     new ResizeObserver(() => this.redraw()).observe(root);
+    window.addEventListener("resize", () => this.redraw());
   }
 
   load(items) {
+    if (this.full) this.setFullscreen(null);
     for (const p of this.panels) p.el.remove();
     if (this.app && this.app.overlays) this.app.overlays.clear();
     this.panels = [];
@@ -72,6 +84,7 @@ export class Layout {
   }
 
   setEditing(on) {
+    if (on && this.full) this.setFullscreen(null);
     this.editing = on;
     document.body.classList.toggle("editing", on);
     if (!on) for (const p of this.panels) p.settingsEl.hidden = true;
@@ -88,6 +101,7 @@ export class Layout {
   }
 
   remove(panel) {
+    if (this.full === panel) this.setFullscreen(null);
     panel.el.remove();
     // Anything the panel drew on other panels goes with it.
     if (this.app && this.app.overlays) this.app.overlays.delete(panel.state);
@@ -131,6 +145,9 @@ export class Layout {
   }
 
   drawPanel(p, frame, isNew, app) {
+    // Full screen, only that panel is visible: skip drawing the others.
+    if (this.full && this.full !== p) return;
+    GRAT.level = p.settings.grat ?? 1;
     try {
       p.scope.draw(p.canvas, frame, p.settings, p.state, isNew, app);
     } catch (e) {
@@ -169,11 +186,13 @@ export class Layout {
         <canvas></canvas>
         <div class="panel-settings" hidden></div>
         <div class="panel-help-text" hidden></div>
+        <div class="quick" role="toolbar" aria-label="Quick controls"></div>
       </div>
       <div class="panel-resize edit-only" title="Resize"></div>`;
     p.el = el;
     p.canvas = el.querySelector("canvas");
     p.settingsEl = el.querySelector(".panel-settings");
+    p.quickEl = el.querySelector(".quick");
     p.titleEl = el.querySelector(".panel-title");
     this.enablePointer(p);
 
@@ -201,6 +220,13 @@ export class Layout {
     });
     p.helpEl.addEventListener("click", () => (p.helpEl.hidden = true));
     el.querySelector(".panel-close").addEventListener("click", () => this.remove(p));
+    // Double-click anywhere on the scope (not on its controls): full screen.
+    el.addEventListener("dblclick", (ev) => {
+      if (this.editing) return;
+      if (ev.target.closest("button, select, input, textarea, .quick, .panel-settings, .panel-help-text")) return;
+      ev.preventDefault();
+      this.setFullscreen(this.full === p ? null : p);
+    });
     this.enableDrag(p, el.querySelector(".panel-head"), "move");
     this.enableDrag(p, el.querySelector(".panel-resize"), "resize");
 
@@ -224,6 +250,7 @@ export class Layout {
     p.helpEl.textContent = (p.scope.help || "No help for this scope yet.") + " (Click to close.)";
     this.place(p);
     this.buildSettings(p);
+    this.buildQuick(p);
   }
 
   place(p) {
@@ -335,6 +362,7 @@ export class Layout {
   updateSetting(p, key, value) {
     p.settings[key] = value;
     this.updateVisibility(p);
+    this.syncQuick(p);
     this.changed();
     this.redraw();
   }
@@ -354,11 +382,17 @@ export class Layout {
       return handled;
     };
     c.addEventListener("pointerdown", (ev) => {
+      // Mark mode (Mark in the quick bar): a click places a marker.
+      if (p.marking && ev.button === 0 && !this.editing) {
+        ev.preventDefault();
+        send("mark", ev);
+        if (!ev.shiftKey) this.setMarking(p, false);
+        return;
+      }
       if (send("down", ev)) c.setPointerCapture(ev.pointerId);
     });
     c.addEventListener("pointermove", (ev) => send("move", ev));
     c.addEventListener("pointerup", (ev) => send("up", ev));
-    c.addEventListener("dblclick", (ev) => send("dblclick", ev));
     c.addEventListener("wheel", (ev) => {
       if (send("wheel", ev)) ev.preventDefault();
     }, { passive: false });
@@ -369,8 +403,237 @@ export class Layout {
 
   /** Save a panel's settings after a scope changed them itself (e.g. markers). */
   settingsChanged(p) {
+    this.syncQuick(p);
+    this.updateVisibility(p);
     this.changed();
     this.redraw();
+  }
+
+  // ---------- full screen ----------
+
+  /** Show one panel over the whole window (null: back to the layout). */
+  setFullscreen(p) {
+    const prev = this.full;
+    if (prev === p) return;
+    if (prev) prev.el.classList.remove("fullscreen");
+    this.full = p;
+    if (p) p.el.classList.add("fullscreen");
+    document.body.classList.toggle("scope-fullscreen", !!p);
+    for (const q of [prev, p]) if (q) this.syncQuick(q);
+    // Also take the whole screen in the desktop app; the browser preview
+    // just fills the window.
+    try {
+      const win = window.__TAURI__ && window.__TAURI__.window && window.__TAURI__.window.getCurrentWindow();
+      if (win) win.setFullscreen(!!p).catch(() => {});
+    } catch {
+      // Not available: the panel still fills the window.
+    }
+    this.redraw();
+  }
+
+  /** Escape: leave mark mode, then full screen. True if it did something. */
+  escape() {
+    const marking = this.panels.find((p) => p.marking);
+    if (marking) {
+      this.setMarking(marking, false);
+      return true;
+    }
+    if (this.full) {
+      this.setFullscreen(null);
+      return true;
+    }
+    return false;
+  }
+
+  setMarking(p, on) {
+    for (const q of this.panels) {
+      const want = q === p && on;
+      if (!!q.marking === want) continue;
+      q.marking = want;
+      q.el.classList.toggle("marking", want);
+      this.syncQuick(q);
+    }
+  }
+
+  // ---------- quick controls (shown while hovering a scope) ----------
+
+  /** The quick controls of a panel's scope, resolved against its options. */
+  quickSpecs(p) {
+    const sc = p.scope;
+    const opts = Object.fromEntries((sc.options || []).filter((o) => o.key).map((o) => [o.key, o]));
+    const list = sc.quick || [
+      sc.marks && "mark",
+      opts.gain && { key: "gain", label: "Intensity" },
+      sc.graticule && "grat",
+      opts.zoom && { key: "zoom" },
+      sc.resetView && "reset",
+    ];
+    const types = { range: "range", select: "cycle", check: "toggle" };
+    return list.filter(Boolean).map((it) => {
+      if (it === "grat") return { type: "range", key: "grat", label: "Grat", min: 0, max: 2, step: 0.05, title: "Graticule brightness" };
+      if (typeof it === "string") return { type: it };
+      const opt = opts[it.key] || {};
+      return { ...opt, ...it, type: it.type || types[opt.type], label: it.label || opt.label };
+    }).filter((q) => q.type);
+  }
+
+  buildQuick(p) {
+    const bar = p.quickEl;
+    bar.innerHTML = "";
+    p.quickSync = [];
+    for (const q of this.quickSpecs(p)) {
+      const item = document.createElement("div");
+      item.className = `q q-${q.type}`;
+      const label = document.createElement("span");
+      label.className = "q-label";
+      const control = this.quickControl(p, q, label);
+      if (!control) continue;
+      item.append(label, control);
+      bar.append(item);
+    }
+    const full = document.createElement("button");
+    full.className = "q-button q-full";
+    full.innerHTML = ICONS.expand;
+    full.addEventListener("click", () => this.setFullscreen(this.full === p ? null : p));
+    const item = document.createElement("div");
+    item.className = "q q-fullscreen";
+    item.append(full);
+    bar.append(item);
+    p.quickSync.push(() => {
+      const on = this.full === p;
+      full.innerHTML = on ? ICONS.collapse : ICONS.expand;
+      full.title = on ? "Back to the layout (Esc or double-click)" : "Full screen (or double-click the scope)";
+      full.setAttribute("aria-label", on ? "Exit full screen" : "Full screen");
+    });
+    this.syncQuick(p);
+  }
+
+  syncQuick(p) {
+    for (const f of p.quickSync || []) f();
+  }
+
+  quickControl(p, q, label) {
+    const set = (v) => this.updateSetting(p, q.key, v);
+    if (q.type === "mark") {
+      label.textContent = "Mark";
+      const b = document.createElement("button");
+      b.className = "q-button";
+      b.innerHTML = ICONS.tag;
+      b.title = "Click in the scope to place a marker (hold Shift to place several); right-click a marker to remove it";
+      b.setAttribute("aria-label", "Place a marker");
+      b.addEventListener("click", () => this.setMarking(p, !p.marking));
+      p.quickSync.push(() => {
+        b.classList.toggle("on", !!p.marking);
+        b.setAttribute("aria-pressed", String(!!p.marking));
+        b.closest(".q")?.toggleAttribute("hidden", q.when ? !q.when(p.settings) : false);
+      });
+      return b;
+    }
+    if (q.type === "reset") {
+      label.textContent = "View";
+      const b = document.createElement("button");
+      b.className = "q-button q-text";
+      b.textContent = "Reset";
+      b.title = "Back to the starting angle and zoom";
+      b.addEventListener("click", () => {
+        if (p.scope.pointer && p.scope.pointer("reset", {}, p, this.app)) this.redraw();
+      });
+      return b;
+    }
+    if (q.type === "toggle") {
+      label.textContent = q.label;
+      const b = document.createElement("button");
+      b.className = `q-button ${q.icon === "wheel" ? "q-wheel" : "q-text"}`;
+      b.title = q.title || q.label;
+      b.addEventListener("click", () => set(!p.settings[q.key]));
+      p.quickSync.push(() => {
+        const on = !!p.settings[q.key];
+        b.classList.toggle("on", on);
+        b.setAttribute("aria-pressed", String(on));
+        if (q.icon !== "wheel") b.textContent = on ? "On" : "Off";
+        b.closest(".q")?.toggleAttribute("hidden", q.when ? !q.when(p.settings) : false);
+      });
+      return b;
+    }
+    if (q.type === "cycle") {
+      label.textContent = q.label;
+      const choices = q.choices || [];
+      if (!choices.length) return null;
+      const short = q.short || {};
+      const b = document.createElement("button");
+      b.className = "q-button q-text";
+      b.title = `${q.title || q.label}: click for the next, Shift-click for the previous`;
+      b.addEventListener("click", (ev) => {
+        const i = choices.findIndex(([v]) => String(v) === String(p.settings[q.key]));
+        const n = (i + (ev.shiftKey ? -1 : 1) + choices.length) % choices.length;
+        set(choices[n][0]);
+      });
+      p.quickSync.push(() => {
+        const c = choices.find(([v]) => String(v) === String(p.settings[q.key])) || choices[0];
+        b.textContent = short[c[0]] ?? c[1];
+        b.closest(".q")?.toggleAttribute("hidden", q.when ? !q.when(p.settings) : false);
+      });
+      return b;
+    }
+    if (q.type === "range") {
+      label.textContent = q.label;
+      const def = q.key === "grat" ? 1 : p.scope.defaults[q.key] ?? q.min;
+      const el = document.createElement("div");
+      el.className = "q-slider";
+      el.tabIndex = 0;
+      el.setAttribute("role", "slider");
+      el.setAttribute("aria-label", q.title || q.label);
+      el.setAttribute("aria-valuemin", q.min);
+      el.setAttribute("aria-valuemax", q.max);
+      el.title = `${q.title || q.label}: drag up or down, scroll, or double-click to reset`;
+      el.innerHTML = `<div class="q-track"><div class="q-fill"></div><output></output></div>`;
+      const fill = el.querySelector(".q-fill"), out = el.querySelector("output");
+      const value = () => Number(p.settings[q.key] ?? def);
+      const snap = (v) => {
+        const stepped = Math.round((v - q.min) / q.step) * q.step + q.min;
+        return Number(Math.max(q.min, Math.min(q.max, stepped)).toFixed(4));
+      };
+      p.quickSync.push(() => {
+        const v = value();
+        fill.style.height = `${((v - q.min) / (q.max - q.min)) * 100}%`;
+        out.textContent = v.toFixed(q.step < 0.1 ? 2 : q.step < 1 ? 1 : 0);
+        el.setAttribute("aria-valuenow", v);
+        el.closest(".q")?.toggleAttribute("hidden", q.when ? !q.when(p.settings) : false);
+      });
+      el.addEventListener("pointerdown", (ev) => {
+        if (ev.button !== 0) return;
+        ev.preventDefault();
+        el.focus();
+        el.setPointerCapture(ev.pointerId);
+        el.classList.add("dragging");
+        const start = { y: ev.clientY, v: value() };
+        // 150 px of travel covers the whole range.
+        const move = (e) => set(snap(start.v + ((start.y - e.clientY) / 150) * (q.max - q.min)));
+        const up = () => {
+          el.classList.remove("dragging");
+          el.removeEventListener("pointermove", move);
+          el.removeEventListener("pointerup", up);
+          el.removeEventListener("pointercancel", up);
+        };
+        el.addEventListener("pointermove", move);
+        el.addEventListener("pointerup", up);
+        el.addEventListener("pointercancel", up);
+      });
+      el.addEventListener("wheel", (ev) => {
+        ev.preventDefault();
+        set(snap(value() + (ev.deltaY < 0 ? 1 : -1) * q.step * (ev.shiftKey ? 5 : 1)));
+      }, { passive: false });
+      el.addEventListener("keydown", (ev) => {
+        const d = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[ev.key];
+        if (!d) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        set(snap(value() + d * q.step));
+      });
+      el.addEventListener("dblclick", () => set(def));
+      return el;
+    }
+    return null;
   }
 
   enableDrag(p, handle, mode) {

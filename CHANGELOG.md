@@ -3,6 +3,17 @@
 All notable changes to Video Analyser. The release workflow takes the notes
 for a release from the section with its version number.
 
+## [Unreleased]
+
+### Added
+- **Recording works out of the box:** the installers ship FFmpeg with H.264 and H.265 (a static GPL build, run as a separate program; license and source notes are included). Check FFmpeg shows "Built in". Another FFmpeg can still be chosen in the recording settings.
+- **Quick controls:** hovering over a scope shows a bar with its most-used settings, such as Mark, Intensity, Grat (graticule brightness of that scope), Colors and Zoom. Sliders work by dragging up or down, scrolling, or double-clicking to reset.
+- **Full screen:** double-click a scope, or use the button in its quick bar. Double-click again or press Esc to go back.
+
+### Changed
+- **Markers** are placed with **Mark** in the quick bar followed by a click (Shift keeps placing), because double-click now means full screen.
+- The 3D scopes reset their view with **Reset** in the quick bar instead of a double-click.
+
 ## [0.8.0] - 2026-12-20
 
 The first release with ready-made installers for Windows, macOS (Apple Silicon and Intel) and Linux, with DeckLink capture support included.

@@ -21,6 +21,7 @@ function targetAngles(matrix) {
 
 export default {
   id: "colorinspector",
+  graticule: true,
   name: "Colour inspector",
   help: "A magnified vectorscope around skin or one of the six bar colours, plus a table with how much of the picture is near each colour, its average hue error and its saturation.",
   defaults: { target: "skin", window: 15, zoom: 3, gain: 1 },

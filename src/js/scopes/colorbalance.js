@@ -15,6 +15,7 @@ const ZONE_SHADE = { s: 110, m: 180, h: 255 };
 
 export default {
   id: "colorbalance",
+  graticule: true,
   name: "Colour balance",
   help: "The average colour cast of the shadows (S), mid-tones (M) and highlights (H) on a magnified vectorscope. Neutral is the centre; the dashed circle is the tolerance. Trails show where the casts have been.",
   defaults: { range: 10, tolerance: 2, trail: 30 },

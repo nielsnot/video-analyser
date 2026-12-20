@@ -99,7 +99,7 @@ jobs:
           ## Before you start
 
           - Install **Blackmagic Desktop Video** (the driver for the capture card). The app uses it to talk to the card; nothing else from Blackmagic is needed.
-          - For recording, install **FFmpeg** (`winget install ffmpeg`, `brew install ffmpeg` or `sudo apt install ffmpeg`).
+          - Recording works out of the box: FFmpeg (with H.264 and H.265) comes with the app.
           - The builds are not signed. **Windows:** click *More info* → *Run anyway*. **macOS:** right-click the app → *Open*, or run `xattr -cr "/Applications/Video Analyser.app"` once.
 
           NOTES
@@ -153,9 +153,13 @@ jobs:
       - name: Install Tauri CLI
         run: npm install
 
+      - name: FFmpeg for the installer
+        shell: bash
+        run: scripts/fetch-ffmpeg.sh
+
       - uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           releaseId: ${{ needs.create-release.outputs.id }}
-          args: ${{ matrix.args }}
+          args: --config src-tauri/tauri.ffmpeg.conf.json ${{ matrix.args }}

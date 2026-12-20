@@ -26,6 +26,7 @@ function visibleChannels(s, d) {
 
 export default {
   id: "audiometer",
+  graticule: true,
   name: "Audio meters",
   help: "A bar per audio channel. The bar shows the peak level (true peak by default: the level between the samples, as it will be after conversion), the small line above it the highest peak of the last two seconds. Grey lines: alignment level (−18 dBFS) and permitted maximum level (−9 dBFS). Red: above the true-peak limit set in Settings; the number on top counts these overs. On the right, loudness: momentary (M, 400 ms), short-term (S, 3 s) and integrated (I, since the start or the last reset), on the EBU +9 scale around the target set in Settings.",
   defaults: { show: "all", peak: "true", loudness: true, scale: "dbfs", floor: -60 },
