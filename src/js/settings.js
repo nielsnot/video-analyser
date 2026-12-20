@@ -1,7 +1,7 @@
 // App settings (status colours, graticule, button size), keyboard shortcuts
 // and the help sheet with the signal path.
 
-import { COLORS } from "./scopes/common.js";
+import { COLORS, TEXT } from "./scopes/common.js";
 
 const KEY = "videoAnalyser.settings.v1";
 
@@ -19,11 +19,13 @@ const GRATICULE = { white: [255, 255, 255], green: [120, 255, 150], amber: [255,
 export const ACTIONS = [
   ["toggleCapture", "Start / stop", " "],
   ["snapshot", "Snapshot", "s"],
-  ["record", "Record / stop recording", "r"],
+  // Actions that write a file or throw work away need Shift as well, so a
+  // stray key press can't start a recording or clear the regions.
+  ["record", "Record / stop recording", "shift+r"],
   ["editLayout", "Edit layout / done", "e"],
   ["rectTool", "Rectangle region tool", "b"],
   ["ellipseTool", "Ellipse region tool", "o"],
-  ["clearRegions", "Clear regions", "x"],
+  ["clearRegions", "Clear regions", "shift+x"],
   ["toggleQualifier", "Qualifier on / off", "q"],
   ["library", "Open the library", "l"],
   ["stopReference", "Stop comparing with the reference", "c"],
@@ -49,6 +51,7 @@ const DEFAULTS = {
   graticule: "white",
   graticuleLevel: 1,
   largeButtons: false,
+  textScale: 1,
   loudnessLayout: "stereo:0",
   loudnessTarget: -23,
   tpLimit: -1,
@@ -60,6 +63,9 @@ export function loadSettings() {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) || "{}");
     const readout = { ...DEFAULTS.readout, ...(saved.readout || {}) };
+    // Older versions used plain R and X for these.
+    if (saved.keys && saved.keys.record === "r") saved.keys.record = "shift+r";
+    if (saved.keys && saved.keys.clearRegions === "x") saved.keys.clearRegions = "shift+x";
     // Sections added in a later version go at the end.
     for (const [id] of READOUT_SECTIONS) if (!readout.order.includes(id)) readout.order = [...readout.order, id];
     return { ...DEFAULTS, ...saved, readout, keys: { ...DEFAULTS.keys, ...(saved.keys || {}) } };
@@ -94,6 +100,7 @@ export function applySettings(s) {
   COLORS.r103 = rgb(g, Math.min(1, 0.32 * k));
   document.documentElement.style.setProperty("--amber", rgb(pal.warn));
   document.body.classList.toggle("large-buttons", !!s.largeButtons);
+  TEXT.scale = Number(s.textScale) || 1;
   applyReadout(s.readout);
 }
 
@@ -113,7 +120,17 @@ function applyReadout(r) {
   }
 }
 
-const keyName = (k) => (k === " " ? "Space" : k.length === 1 ? k.toUpperCase() : k);
+const keyName = (k) => {
+  if (k.startsWith("shift+")) return `Shift+${keyName(k.slice(6))}`;
+  return k === " " ? "Space" : k.length === 1 ? k.toUpperCase() : k;
+};
+
+/** A key press as stored in the settings: "r", "shift+r", " ", "?" or "F5". */
+function keyOf(ev) {
+  const k = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
+  // Shift only counts for letters; for "?" and the like it is part of the key.
+  return ev.shiftKey && /^[a-z]$/.test(k) ? `shift+${k}` : k;
+}
 
 export class SettingsUI {
   constructor(app, el, actions) {
@@ -161,6 +178,10 @@ export class SettingsUI {
     grat.addEventListener("change", () => this.update({ graticule: grat.value }));
     level.addEventListener("input", () => this.update({ graticuleLevel: Number(level.value) }));
     large.addEventListener("change", () => this.update({ largeButtons: large.checked }));
+    const textScale = el("set-text-scale");
+    textScale.value = String(this.s.textScale);
+    textScale.addEventListener("change", () => this.update({ textScale: Number(textScale.value) }));
+    this.syncText = () => (textScale.value = String(this.s.textScale));
     const lLayout = el("set-loudness-layout"), lTarget = el("set-loudness-target"), tp = el("set-tp-limit");
     for (let i = 0; i < 8; i++) lLayout.append(new Option(`Channels ${i * 2 + 1}–${i * 2 + 2} (stereo)`, `stereo:${i}`));
     lLayout.append(new Option("5.1 on channels 1–6 (L R C LFE Ls Rs)", "5.1"));
@@ -199,6 +220,7 @@ export class SettingsUI {
       grat.value = this.s.graticule;
       level.value = this.s.graticuleLevel;
       large.checked = false;
+      this.syncText();
       this.renderReadoutList();
       this.syncAudio();
       this.applyAudio();
@@ -301,7 +323,12 @@ export class SettingsUI {
       const { id } = this.capturing;
       this.capturing = null;
       if (ev.key !== "Escape") {
-        const key = ev.key === "Backspace" ? "" : ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
+        if (["Shift", "Control", "Alt", "Meta"].includes(ev.key)) {
+          // Only a modifier so far: keep waiting for the key itself.
+          this.capturing = { id };
+          return;
+        }
+        const key = ev.key === "Backspace" ? "" : keyOf(ev);
         // A key can only do one thing.
         for (const k of Object.keys(this.s.keys)) if (key && this.s.keys[k] === key) this.s.keys[k] = "";
         this.s.keys[id] = key;
@@ -318,7 +345,7 @@ export class SettingsUI {
       if (this.app.selection.tool !== "none") this.app.selection.setTool("none");
       return;
     }
-    const key = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
+    const key = keyOf(ev);
     const action = Object.keys(this.s.keys).find((id) => this.s.keys[id] && this.s.keys[id] === key);
     if (action && this.actions[action]) {
       ev.preventDefault();

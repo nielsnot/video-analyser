@@ -1,9 +1,11 @@
-// A row of buttons drawn inside a scope: "Snap" stores the current values,
-// and every stored snap gets a chip (A, B, C, ...). Clicking a chip compares
+// A row of buttons drawn inside a scope: "Store" keeps the current values,
+// and every stored set gets a chip (A, B, C, ...). It is called "Store", not
+// "Snapshot", because the toolbar's Snapshot is a different thing (a whole
+// frame used as the pink reference in every scope). Clicking a chip compares
 // the live values with it, clicking it again stops comparing, right-clicking
 // removes it. Used by the faces and colour chart scopes.
 
-import { COLORS, font } from "./common.js";
+import { COLORS, font, TEXT } from "./common.js";
 
 const MAX_SNAPS = 8;
 
@@ -39,10 +41,10 @@ export class SnapStrip {
 
   /**
    * Draw the strip with its left edge at x and its top at y; returns its height.
-   * `extras` are buttons drawn before Snap: [{ id, label, active }].
+   * `extras` are buttons drawn before the Store button: [{ id, label, active }].
    */
-  draw(ctx, x, y, width, dpr, canSnap, extras = []) {
-    const h = 22 * dpr;
+  draw(ctx, x, y, width, dpr, canSnap, extras = [], storeLabel = "Store") {
+    const h = 22 * dpr * TEXT.scale;
     this.hits = [];
     ctx.save();
     ctx.font = font(dpr, 11);
@@ -66,7 +68,7 @@ export class SnapStrip {
       const w = ctx.measureText(ex.label).width + 16 * dpr;
       button(ex.label, w, `extra:${ex.id}`, -1, !!ex.active, false);
     }
-    button("Snap", 50 * dpr, "snap", -1, false, !canSnap);
+    button(storeLabel, ctx.measureText(storeLabel).width + 18 * dpr, "snap", -1, false, !canSnap);
     for (let i = 0; i < this.snaps.length; i++) {
       const s = this.snaps[i];
       const label = width - (cx - x) > 90 * dpr ? `${s.letter}  ${s.time}` : s.letter;
@@ -84,7 +86,7 @@ export class SnapStrip {
   }
 
   /**
-   * Handle a pointer event from the scope. `onSnap` is called for the Snap
+   * Handle a pointer event from the scope. `onSnap` is called for the Store
    * button. Returns true when the event was used.
    */
   pointer(kind, e, onSnap, onExtra = () => {}) {

@@ -78,6 +78,7 @@ export default {
   id: "vectorscope",
   name: "Vectorscope",
   help: "Colour only: the angle is the hue, the distance from the centre is the saturation; greys sit in the centre. Solid boxes are the 75 % colour-bar targets, dashed boxes 100 %. The dashed diagonal line is the skin tone line. Double-click to add a marker that shows its hue and saturation.",
+  hint: (s) => ((s.projection || "cbcr") === "cbcr" ? "Double-click: add a marker · right-click a marker: remove it" : ""),
   defaults: {
     standard: "auto",
     targets: "both",

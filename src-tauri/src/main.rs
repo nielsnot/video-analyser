@@ -88,9 +88,7 @@ async fn start(state: State<'_, AppState>, source: String, connection: String) -
     finish_recording(&state);
     let previous = state.session.lock().unwrap().take();
     drop(previous);
-    *state.shared.status.lock().unwrap() = Status::default();
-    *state.shared.products.lock().unwrap() = Default::default();
-    *state.shared.audio.lock().unwrap() = None;
+    state.shared.reset_for_new_source();
 
     let (analyzer, sink) = Analyzer::start(state.shared.clone());
     let (capture, label) = if source == "test" {
@@ -436,36 +434,70 @@ fn get_frame(state: State<'_, AppState>, want: u32, after: u32) -> Response {
 
 // ---------- audio ----------
 
+/// Where the spectrum comes from: `{"pair": n}` (mono sum of a pair) or `{"channel": n}`.
+#[derive(Deserialize, Clone, Copy)]
+#[serde(rename_all = "lowercase")]
+enum SpectrumSourceIn {
+    Pair(usize),
+    Channel(usize),
+}
+
 /// Audio measurements as raw little-endian f32 values (see `AudioMeter::snapshot`).
 /// Empty when the source has no audio. `after` is the last loudness block the
-/// UI has; `source` is the spectrum source: "pair:N" or "ch:N".
+/// UI has; `window_ms` is how far back the peaks go (about the polling interval).
 #[tauri::command]
-fn get_audio(state: State<'_, AppState>, after: f64, pair: usize, source: String, gonio: usize) -> Response {
-    let spectrum = match source.split_once(':') {
-        Some(("ch", n)) => audio::SpectrumSource::Channel(n.parse().unwrap_or(0)),
-        Some((_, n)) => audio::SpectrumSource::Pair(n.parse().unwrap_or(0)),
-        None => audio::SpectrumSource::Pair(0),
+fn get_audio(
+    state: State<'_, AppState>,
+    after: f64,
+    pair: usize,
+    source: SpectrumSourceIn,
+    gonio: usize,
+    window_ms: u32,
+) -> Response {
+    let source = match source {
+        SpectrumSourceIn::Pair(n) => audio::SpectrumSource::Pair(n),
+        SpectrumSourceIn::Channel(n) => audio::SpectrumSource::Channel(n),
     };
-    let mut guard = state.shared.audio.lock().unwrap();
-    let Some(meter) = guard.as_mut() else { return Response::new(Vec::new()) };
-    let values = meter.snapshot(after.max(0.0) as u64, pair, spectrum, gonio.min(4096));
+    // Take the reading under the lock; the spectrum is computed after releasing it,
+    // so the capture thread isn't kept waiting.
+    let snapshot = {
+        let guard = state.shared.audio.lock().unwrap();
+        let Some(meter) = guard.as_ref() else { return Response::new(Vec::new()) };
+        meter.snapshot(after.max(0.0) as u64, pair, source, gonio.min(4096), window_ms)
+    };
+    let values = snapshot.finish();
     Response::new(values.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>())
 }
 
-/// Which channels count for loudness: "stereo" (with `pair`), "5.1" or "7.1".
+/// Which channels count for loudness.
+#[derive(Deserialize, Clone, Copy)]
+enum LoudnessLayoutIn {
+    #[serde(rename = "stereo")]
+    Stereo,
+    #[serde(rename = "5.1")]
+    Surround51,
+    #[serde(rename = "7.1")]
+    Surround71,
+}
+
+/// Which channels count for loudness: a stereo pair (with `pair`), 5.1 or 7.1.
 /// Changing it starts a new integrated measurement.
 #[tauri::command]
-fn set_audio_options(state: State<'_, AppState>, layout: String, pair: usize) {
-    let layout = match layout.as_str() {
-        "5.1" => audio::Layout::Surround51,
-        "7.1" => audio::Layout::Surround71,
-        _ => audio::Layout::Stereo(pair.min(15)),
+fn set_audio_options(state: State<'_, AppState>, layout: LoudnessLayoutIn, pair: usize) -> Result<(), String> {
+    if pair > 7 {
+        return Err(format!("There is no stereo pair {}: pairs go from 0 to 7.", pair));
+    }
+    let layout = match layout {
+        LoudnessLayoutIn::Surround51 => audio::Layout::Surround51,
+        LoudnessLayoutIn::Surround71 => audio::Layout::Surround71,
+        LoudnessLayoutIn::Stereo => audio::Layout::Stereo(pair),
     };
     let options = audio::AudioOptions { layout };
     *state.shared.audio_options.lock().unwrap() = options;
     if let Some(m) = state.shared.audio.lock().unwrap().as_mut() {
         m.set_options(options);
     }
+    Ok(())
 }
 
 /// Start a new integrated loudness, loudness range and maximum measurement.

@@ -6,7 +6,7 @@
 // Snaps store the values (and a picture of the face) to compare later.
 
 import { MASK } from "../frame.js";
-import { COLORS, fitCanvas, font, drawMessage, idleText, matrixIdFromName } from "./common.js";
+import { COLORS, fitCanvas, font, drawMessage, idleText, matrixIdFromName, previewCanvasOf, wrapText, TEXT } from "./common.js";
 import { hueAngle, angleDiff } from "../samples.js";
 import { fullSaturation } from "./vectorscope.js";
 import { SnapStrip, signed } from "./snapstrip.js";
@@ -132,14 +132,15 @@ function advice(face, scene) {
 export default {
   id: "faces",
   name: "Faces",
-  help: "Follows a face: a skin-coloured area, tracked from frame to frame (click another area in the small picture to follow that one instead). It can also use the largest skin area or the first region you drew. Shows a close-up, the face's luma (median and P10–P90), clipping on the skin, hue against the skin tone line, saturation, levels of the whole scene and written advice. Snap stores the values and a picture of the face; click a snap (A, B, ...) to compare the live face with it side by side, click it again to stop, right-click to remove it. The followed face is also outlined on the Picture panel.",
+  help: "Follows a face: a skin-coloured area, tracked from frame to frame (click another area in the small picture to follow that one instead). It can also use the largest skin area or the first region you drew. Shows a close-up, the face's luma (median and P10–P90), clipping on the skin, hue against the skin tone line, saturation, levels of the whole scene and written advice. Store keeps the values and a picture of the face as A, B, ...: click one to compare the live face with it side by side, click it again to stop, right-click to remove it. The followed face is also outlined on the Picture panel.",
+  hint: (s) => (s.source === "follow" ? "Click a dashed skin area in the small picture to follow it · Store face: keep the values to compare" : "Store face: keep the values to compare"),
   defaults: { source: "follow", advice: true, outline: true },
   options: [
     { key: "source", label: "Face", type: "select", choices: [["follow", "Follow the face (click another one to switch)"], ["auto", "Largest skin area, every frame"], ["region", "First drawn region"]] },
     { key: "outline", label: "Outline the face on the Picture panel", type: "check" },
     { key: "advice", label: "Show advice", type: "check" },
-    { label: "Snap stores the face values and its picture; click a snap to compare with it.", type: "heading" },
-    { label: "Remove all snaps", type: "action", run: (p, app) => { p.state.strip.clear(); app.dirty = true; } },
+    { label: "Store keeps the face values and its picture as A, B, ...; click one to compare with it.", type: "heading" },
+    { label: "Remove all stored faces", type: "action", run: (p, app) => { p.state.strip.clear(); app.dirty = true; } },
   ],
 
   pointer(kind, e, panel, app) {
@@ -171,96 +172,33 @@ export default {
     return { last: null, track: null, lost: 0, strip: new SnapStrip() };
   },
 
+  /**
+   * Runs for every new frame, however often the scope is drawn, so the face
+   * is followed (and outlined on the picture) at the full frame rate.
+   */
+  onFrame(frame, s, state, app) {
+    analyse(frame, s, state, app);
+  },
+
   draw(canvas, frame, s, state, _isNew, app) {
     const { ctx, w, h, dpr } = fitCanvas(canvas);
     ctx.fillStyle = "#000";
     ctx.fillRect(0, 0, w, h);
-    const p = frame && frame.preview, Yv = frame && frame.previewY, Cv = frame && frame.previewC;
-    if (!p || !Yv || !Cv) {
+    const p = frame && frame.preview;
+    if (!p || !frame.previewY || !frame.previewC) {
       drawMessage(ctx, w, h, dpr, idleText(frame));
       return;
     }
-    const W = Yv.width, H = Yv.height, Y = Yv.values, C = Cv.values;
-    const matrix = matrixIdFromName(app.status && app.status.matrix);
-    const full = fullSaturation(matrix);
-
-    // Skin classification per preview pixel.
-    const isSkin = new Uint8Array(W * H);
-    for (let i = 0; i < W * H; i++) {
-      const l = pct(Y[i]);
-      if (l < 15 || l > 95) continue;
-      const cb = C[i * 2], cr = C[i * 2 + 1];
-      const sat = (Math.hypot(cb - 512, cr - 512) / full) * 100;
-      if (sat < 8 || sat > 65) continue;
-      if (Math.abs(angleDiff(hueAngle(cb, cr), SKIN_ANGLE)) <= 25) isSkin[i] = 1;
-    }
-
-    let box = null;
-    if (s.source === "region") {
-      const sh = app.selection.shapes[0];
-      if (sh) box = { x0: Math.min(sh.x0, sh.x1) * W, x1: Math.max(sh.x0, sh.x1) * W, y0: Math.min(sh.y0, sh.y1) * H, y1: Math.max(sh.y0, sh.y1) * H };
-    } else {
-      const areas = skinAreas(isSkin, W, H);
-      state.areas = areas;
-      if (s.source === "follow") {
-        const t = follow(state, areas, W);
-        box = t && { x0: Math.max(0, t.x0), y0: Math.max(0, t.y0), x1: Math.min(W, t.x1), y1: Math.min(H, t.y1) };
-      } else {
-        box = areas[0] || null;
-      }
-    }
-    // For the outline on the Picture panel.
-    app.faceOutline = box && s.outline !== false
-      ? { x0: box.x0 / W, y0: box.y0 / H, x1: box.x1 / W, y1: box.y1 / H, at: performance.now() }
-      : null;
-
-    // Scene levels.
-    const all = Float32Array.from(Y, pct).sort();
-    const scene = {
-      median: percentile(all, 50), p10: percentile(all, 10), p90: percentile(all, 90), p99: percentile(all, 99),
-      black: (all.filter((v) => v < 5).length / all.length) * 100,
-      clip: (all.filter((v) => v > 95).length / all.length) * 100,
-    };
-
-    // Face statistics (skin pixels inside the box; all pixels if none are skin).
-    let face = null;
-    if (box) {
-      const xs = Math.floor(box.x0), xe = Math.ceil(box.x1), ys = Math.floor(box.y0), ye = Math.ceil(box.y1);
-      const levels = [], all2 = [];
-      let dh = 0, sat = 0, n = 0;
-      for (let y = ys; y < ye; y++) {
-        for (let x = xs; x < xe; x++) {
-          const i = y * W + x;
-          all2.push(pct(Y[i]));
-          if (!isSkin[i]) continue;
-          const cb = C[i * 2], cr = C[i * 2 + 1];
-          levels.push(pct(Y[i]));
-          dh += angleDiff(hueAngle(cb, cr), SKIN_ANGLE);
-          sat += (Math.hypot(cb - 512, cr - 512) / full) * 100;
-          n++;
-        }
-      }
-      const base = levels.length ? levels : all2;
-      base.sort((a, b) => a - b);
-      face = {
-        median: percentile(base, 50), p10: percentile(base, 10), p90: percentile(base, 90),
-        clip: (all2.filter((v) => v > 95).length / Math.max(1, all2.length)) * 100,
-        hueError: n ? dh / n : 0, sat: n ? sat / n : 0,
-        skinShare: (n / Math.max(1, all2.length)) * 100,
-      };
-    }
-    state.last = face;
-    state.scene = scene;
-    state.box = box;
-    state.W = W;
-    state.H = H;
-    state.aspectFix = frame.width / frame.height / (W / H);
+    if (state.analysed !== frame) analyse(frame, s, state, app);
+    const { W, H, box } = state;
+    const face = state.last, scene = state.scene;
 
     // Layout: close-up on the left, scene thumbnail and numbers on the right.
     const right = Math.min(300 * dpr, w * 0.45);
-    const stripH = 22 * dpr;
+    const L = TEXT.scale; // line spacing follows the text size
+    const stripH = 22 * dpr * L;
     const area = { x: 8 * dpr, y: 8 * dpr, w: w - right - 16 * dpr, h: h - 24 * dpr - stripH };
-    const src = previewCanvas(state, p);
+    const src = previewCanvasOf(frame);
     state.src = src;
     const snap = state.strip.current;
     const fit = (img, sx, sy, sw, sh, aspect, a) => {
@@ -285,7 +223,7 @@ export default {
       ctx.font = font(dpr, 11);
       ctx.textBaseline = "top";
       ctx.textAlign = "left";
-      for (const [label, a] of [[`Snap ${snap.letter}, ${snap.time}`, halves[0]], ["Now", halves[1]]]) {
+      for (const [label, a] of [[`Stored ${snap.letter}, ${snap.time}`, halves[0]], ["Now", halves[1]]]) {
         const tw = ctx.measureText(label).width;
         ctx.fillStyle = "rgba(0,0,0,0.6)";
         ctx.fillRect(a.x, a.y, tw + 10 * dpr, 17 * dpr);
@@ -293,7 +231,7 @@ export default {
         ctx.fillText(label, a.x + 5 * dpr, a.y + 3 * dpr);
       }
     }
-    state.strip.draw(ctx, area.x, h - 8 * dpr - stripH, area.w, dpr, !!face);
+    state.strip.draw(ctx, area.x, h - 8 * dpr - stripH, area.w, dpr, !!face, [], "Store face");
 
     // Thumbnail with the face box.
     const tx = w - right, tw = right - 8 * dpr, th = tw / (frame.width / frame.height || W / H);
@@ -317,9 +255,12 @@ export default {
     }
 
     // Numbers.
-    let y = 8 * dpr + th + 16 * dpr;
+    let y = 8 * dpr + th + 16 * dpr * L;
     const kept = snap && snap.face;
+    // Everything below stops above the bottom edge instead of running off the panel.
+    const bottom = h - 8 * dpr;
     const row = (label, value, warn = false, delta = null) => {
+      if (y > bottom) return;
       ctx.font = font(dpr, 11);
       ctx.textBaseline = "middle";
       ctx.textAlign = "left";
@@ -332,15 +273,19 @@ export default {
         ctx.fillStyle = COLORS.label;
         ctx.fillText(signed(delta), tx + tw, y);
       }
-      y += 16 * dpr;
+      y += 16 * dpr * L;
     };
     const heading = (text) => {
+      if (y + 17 * dpr * L > bottom) {
+        y = bottom + 1;
+        return;
+      }
       ctx.font = font(dpr, 11);
       ctx.textBaseline = "middle";
       ctx.fillStyle = "#ffffff";
       ctx.textAlign = "left";
       ctx.fillText(text, tx, y);
-      y += 17 * dpr;
+      y += 17 * dpr * L;
     };
     heading(`${s.source === "region" ? "Face (drawn region)" : s.source === "follow" ? "Face (followed)" : "Face (largest skin area)"}${kept ? `   vs. ${snap.letter}` : ""}`);
     if (face) {
@@ -362,22 +307,122 @@ export default {
     row("Above 95%", `${scene.clip.toFixed(1)}%`, scene.clip > 2, ks && scene.clip - ks.clip);
 
     if (s.advice) {
-      y += 6 * dpr;
-      heading("Advice");
-      ctx.font = font(dpr, 11);
-      ctx.fillStyle = "#cfcfcf";
-      ctx.textAlign = "left";
-      for (const text of advice(face, scene)) {
-        for (const line of wrap(ctx, text, tw)) {
-          if (y > h - 8 * dpr) break;
-          ctx.fillText(line, tx, y);
-          y += 15 * dpr;
+      const items = advice(face, scene);
+      if (y + 60 * dpr * L < bottom) {
+        // Room in the right-hand column.
+        y += 6 * dpr;
+        heading("Advice");
+        ctx.font = font(dpr, 11);
+        ctx.fillStyle = "#cfcfcf";
+        ctx.textAlign = "left";
+        for (const text of items) {
+          for (const line of wrapText(ctx, text, tw)) {
+            if (y > bottom) break;
+            ctx.fillText(line, tx, y);
+            y += 15 * dpr * L;
+          }
+          y += 4 * dpr;
         }
-        y += 4 * dpr;
+      } else {
+        // No room there: the most important advice in a band over the bottom of the close-up.
+        ctx.font = font(dpr, 11);
+        const lines = items.flatMap((t) => wrapText(ctx, t, area.w - 16 * dpr)).slice(0, 3);
+        const bandH = lines.length * 15 * dpr * L + 10 * dpr;
+        const by = area.y + area.h - bandH;
+        ctx.fillStyle = "rgba(0,0,0,0.7)";
+        ctx.fillRect(area.x, by, area.w, bandH);
+        ctx.fillStyle = "#e6e6df";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        lines.forEach((l, k) => ctx.fillText(l, area.x + 8 * dpr, by + 12 * dpr * L + k * 15 * dpr * L));
       }
     }
   },
 };
+
+/** Find and follow the face, and measure it and the whole scene. */
+function analyse(frame, s, state, app) {
+  const Yv = frame && frame.previewY, Cv = frame && frame.previewC;
+  if (!frame || !frame.preview || !Yv || !Cv) return;
+  const W = Yv.width, H = Yv.height, Y = Yv.values, C = Cv.values;
+  const matrix = matrixIdFromName(app.status && app.status.matrix);
+  const full = fullSaturation(matrix);
+
+  // Skin classification per preview pixel.
+  const isSkin = new Uint8Array(W * H);
+  for (let i = 0; i < W * H; i++) {
+    const l = pct(Y[i]);
+    if (l < 15 || l > 95) continue;
+    const cb = C[i * 2], cr = C[i * 2 + 1];
+    const sat = (Math.hypot(cb - 512, cr - 512) / full) * 100;
+    if (sat < 8 || sat > 65) continue;
+    if (Math.abs(angleDiff(hueAngle(cb, cr), SKIN_ANGLE)) <= 25) isSkin[i] = 1;
+  }
+
+  let box = null;
+  if (s.source === "region") {
+    const sh = app.selection.shapes[0];
+    if (sh) box = { x0: Math.min(sh.x0, sh.x1) * W, x1: Math.max(sh.x0, sh.x1) * W, y0: Math.min(sh.y0, sh.y1) * H, y1: Math.max(sh.y0, sh.y1) * H };
+  } else {
+    const areas = skinAreas(isSkin, W, H);
+    state.areas = areas;
+    if (s.source === "follow") {
+      const t = follow(state, areas, W);
+      box = t && { x0: Math.max(0, t.x0), y0: Math.max(0, t.y0), x1: Math.min(W, t.x1), y1: Math.min(H, t.y1) };
+    } else {
+      box = areas[0] || null;
+    }
+  }
+  // The outline on the Picture panel.
+  if (box && s.outline !== false) {
+    app.overlays.set(state, { label: "Face", x0: box.x0 / W, y0: box.y0 / H, x1: box.x1 / W, y1: box.y1 / H, at: performance.now() });
+  } else {
+    app.overlays.delete(state);
+  }
+
+  // Scene levels.
+  const all = Float32Array.from(Y, pct).sort();
+  const scene = {
+    median: percentile(all, 50), p10: percentile(all, 10), p90: percentile(all, 90), p99: percentile(all, 99),
+    black: (all.filter((v) => v < 5).length / all.length) * 100,
+    clip: (all.filter((v) => v > 95).length / all.length) * 100,
+  };
+
+  // Face statistics (skin pixels inside the box; all pixels if none are skin).
+  let face = null;
+  if (box) {
+    const xs = Math.floor(box.x0), xe = Math.ceil(box.x1), ys = Math.floor(box.y0), ye = Math.ceil(box.y1);
+    const levels = [], all2 = [];
+    let dh = 0, sat = 0, n = 0;
+    for (let y = ys; y < ye; y++) {
+      for (let x = xs; x < xe; x++) {
+        const i = y * W + x;
+        all2.push(pct(Y[i]));
+        if (!isSkin[i]) continue;
+        const cb = C[i * 2], cr = C[i * 2 + 1];
+        levels.push(pct(Y[i]));
+        dh += angleDiff(hueAngle(cb, cr), SKIN_ANGLE);
+        sat += (Math.hypot(cb - 512, cr - 512) / full) * 100;
+        n++;
+      }
+    }
+    const base = levels.length ? levels : all2;
+    base.sort((a, b) => a - b);
+    face = {
+      median: percentile(base, 50), p10: percentile(base, 10), p90: percentile(base, 90),
+      clip: (all2.filter((v) => v > 95).length / Math.max(1, all2.length)) * 100,
+      hueError: n ? dh / n : 0, sat: n ? sat / n : 0,
+      skinShare: (n / Math.max(1, all2.length)) * 100,
+    };
+  }
+  state.last = face;
+  state.scene = scene;
+  state.box = box;
+  state.W = W;
+  state.H = H;
+  state.aspectFix = frame.width / frame.height / (W / H);
+  state.analysed = frame;
+}
 
 /** Store the current face values and a copy of its close-up. */
 function takeSnap(state, app) {
@@ -389,35 +434,7 @@ function takeSnap(state, app) {
   image.height = sh;
   image.getContext("2d").drawImage(state.src, box.x0, box.y0, sw, sh, 0, 0, sw, sh);
   const letter = state.strip.add({ face: { ...state.last }, scene: { ...state.scene }, image, aspect: state.aspectFix });
-  app.notify(`Snap ${letter} stored. The face is now compared with it; click ${letter} again to stop.`);
+  app.notify(`Face stored as ${letter}. The live face is now compared with it; click ${letter} again to stop.`);
 }
 
-function wrap(ctx, text, width) {
-  const words = text.split(" ");
-  const lines = [];
-  let line = "";
-  for (const word of words) {
-    const test = line ? `${line} ${word}` : word;
-    if (ctx.measureText(test).width > width && line) {
-      lines.push(line);
-      line = word;
-    } else line = test;
-  }
-  if (line) lines.push(line);
-  return lines;
-}
 
-function previewCanvas(state, p) {
-  if (!state.canvas || state.canvas.width !== p.width || state.canvas.height !== p.height) {
-    state.canvas = document.createElement("canvas");
-    state.canvas.width = p.width;
-    state.canvas.height = p.height;
-  }
-  const c = state.canvas.getContext("2d");
-  const img = c.createImageData(p.width, p.height);
-  for (let i = 0, o = 0; i < p.width * p.height * 3; i += 3, o += 4) {
-    img.data[o] = p.rgb[i]; img.data[o + 1] = p.rgb[i + 1]; img.data[o + 2] = p.rgb[i + 2]; img.data[o + 3] = 255;
-  }
-  c.putImageData(img, 0, 0);
-  return state.canvas;
-}

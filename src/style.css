@@ -68,7 +68,7 @@ select, button {
 select:hover, button:hover { background: #424242; }
 button { cursor: pointer; }
 button:disabled { opacity: 0.5; cursor: default; }
-.reference-chip { color: rgb(255, 95, 200); border-color: rgba(255, 95, 200, 0.55); }
+.reference-chip:not(:disabled) { color: rgb(255, 95, 200); border-color: rgba(255, 95, 200, 0.55); }
 
 /* ---------- toolbar ---------- */
 
@@ -521,7 +521,7 @@ body.drawing .panel-body canvas { cursor: crosshair; }
 body.large-buttons .toolbar button, body.large-buttons .toolbar select { min-height: 36px; font-size: 14px; padding: 6px 12px; }
 
 /* The window title already names the app; give the controls the room. */
-@media (max-width: 2040px) {
+@media (max-width: 2240px) {
   .brand, .group-label, .label-text { display: none; }
   .toolbar select { max-width: 170px; }
   .toolbar { gap: 10px; }
@@ -529,19 +529,19 @@ body.large-buttons .toolbar button, body.large-buttons .toolbar select { min-hei
   .group { gap: 6px; }
 }
 
-@media (max-width: 1500px) {
+@media (max-width: 1580px) {
   .toolbar select { max-width: 140px; }
   .toolbar { gap: 8px; padding: 8px 8px; }
   .group + .group { padding-left: 8px; }
   .toolbar button { padding: 4px 7px; }
 }
 
-@media (max-width: 1380px) {
-  .toolbar select { max-width: 116px; }
+@media (max-width: 1460px) {
+  .toolbar select { max-width: 100px; }
   .toolbar { gap: 6px; padding: 8px 6px; }
   .group + .group { padding-left: 6px; }
   .group { gap: 4px; }
-  .toolbar button { padding: 4px 6px; }
+  .toolbar button { padding: 4px 5px; }
 }
 
 @media (max-width: 900px) {
@@ -551,3 +551,20 @@ body.large-buttons .toolbar button, body.large-buttons .toolbar select { min-hei
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
 }
+
+/* Hover hint in the title bar: what the mouse can do in this scope */
+.panel-hint {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: right;
+  padding-right: 4px;
+  color: var(--text-faint);
+  font-size: 11px;
+  opacity: 0;
+  transition: opacity 120ms ease 300ms;
+}
+.panel:hover .panel-hint.has-text { opacity: 1; }
+body.editing .panel-hint { visibility: hidden; }

@@ -121,7 +121,8 @@ export default {
       ctx.font = font(dpr, slot > 34 * dpr ? 10 : 8);
       ctx.fillStyle = m.overs > 0 ? OVER : COLORS.label;
       const topText = m.overs > 0 ? `${m.overs > 99 ? "99+" : m.overs} over` : hold > FLOOR + 1 ? num(hold) : "";
-      if (slot > 22 * dpr) ctx.fillText(topText, x + bw / 2, top - 12 * dpr);
+      // Only when it fits above its bar.
+      if (ctx.measureText(topText).width < slot - 2 * dpr) ctx.fillText(topText, x + bw / 2, top - 12 * dpr);
       ctx.fillStyle = "#d8d8d2";
       ctx.font = font(dpr, 10);
       ctx.fillText(audio.channelName(c), x + bw / 2, bottom + 11 * dpr);
