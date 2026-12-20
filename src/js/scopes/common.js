@@ -50,6 +50,8 @@ export const COLORS = {
 /** Level scales for waveform and histogram labels. */
 export const SCALES = {
   pct: { name: "%", fmt: (p) => `${signed(p)}%` },
+  // IRE: percent of the 700 mV range, as on analogue scopes (no 7.5 setup).
+  ire: { name: "IRE", fmt: (p) => signed(p) },
   mv: { name: "mV", fmt: (p) => signed(Math.round(p * 7)) },
   b8: { name: "8-bit", fmt: (p) => `${Math.round(pctToCode(p) / 4)}` },
   b10: { name: "10-bit", fmt: (p) => `${Math.round(pctToCode(p))}` },

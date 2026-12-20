@@ -22,9 +22,9 @@ export default {
     "mark",
     { key: "gain", label: "Intensity" },
     "grat",
-    { key: "channels", label: "Show", short: { luma: "Y", rgb: "RGB", chroma: "CbCr", yuv: "YCbCr", yrgb: "YRGB" } },
+    { key: "channels", label: "Show", seg: true, short: { luma: "Y", rgb: "RGB", chroma: "CbCr", yuv: "YCbCr", yrgb: "YRGB" } },
     { key: "arrangement", label: "Layout", when: (s) => s.channels !== "luma" },
-    { key: "scale", label: "Scale", short: { pct: "%", mv: "mV", b8: "8-bit", b10: "10-bit" } },
+    { key: "scale", label: "Scale", seg: true, short: { pct: "%", ire: "IRE", mv: "mV", b8: "8-bit", b10: "10-bit" } },
   ],
   name: "Waveform",
   help: "Signal level (vertical) against horizontal position in the picture. 0 % is black (code 64), 100 % is white (code 940); the tinted zones above and below are super-whites and super-blacks, drawn in the warning colour. Dashed lines: EBU R103 tolerance (−5 % / 105 %) and the absolute limits (−7 % / 109 %). Mark (in the bar that appears while hovering) places a level marker; right-click a marker to remove it. Double-click for full screen.",
@@ -33,6 +33,7 @@ export default {
     channels: "luma",
     arrangement: "parade",
     scale: "pct",
+    ruler: true,
     gain: 1,
     persistence: 0,
     highlight: true,
@@ -45,7 +46,8 @@ export default {
   options: [
     { key: "channels", label: "Channels", type: "select", choices: [["luma", "Luma (Y)"], ["rgb", "RGB"], ["chroma", "Chroma (Cb/Cr)"], ["yuv", "YCbCr"], ["yrgb", "YRGB"]] },
     { key: "arrangement", label: "Arrangement", type: "select", choices: [["parade", "Parade"], ["overlay", "Overlay"], ["stack", "Stack"]] },
-    { key: "scale", label: "Scale", type: "select", choices: [["pct", "Percent"], ["mv", "Millivolts"], ["b8", "8-bit codes"], ["b10", "10-bit codes"]] },
+    { key: "scale", label: "Scale", type: "select", choices: [["pct", "Percent"], ["ire", "IRE"], ["mv", "Millivolts"], ["b8", "8-bit codes"], ["b10", "10-bit codes"]] },
+    { key: "ruler", label: "Pixel ruler along the top", type: "check" },
     { key: "gain", label: "Trace brightness", type: "range", min: 0.3, max: 4, step: 0.1 },
     { key: "persistence", label: "Persistence", type: "range", min: 0, max: 0.95, step: 0.05 },
     { key: "highlight", label: "Highlight out-of-range trace", type: "check" },
@@ -96,7 +98,8 @@ export default {
     const channels = CHANNEL_SETS[s.channels] || CHANNEL_SETS.luma;
     const arrangement = channels.length === 1 ? "overlay" : s.arrangement;
     const edge = s.edgeHistogram ? 34 * dpr : 0;
-    const plot = { x: 46 * dpr, y: 8 * dpr, w: w - 46 * dpr - 8 * dpr - edge, h: h - 16 * dpr };
+    const top = (s.ruler ? 24 : 8) * dpr;
+    const plot = { x: 46 * dpr, y: top, w: w - 46 * dpr - 8 * dpr - edge, h: h - top - 8 * dpr };
     if (plot.w < 20 || plot.h < 20) return;
 
     // Sub-areas, one per channel (or one shared for overlay).
@@ -196,6 +199,16 @@ export default {
       });
     }
 
+    if (s.ruler) {
+      const width = (frame && frame.width) || (app.status && app.status.width) || 1920;
+      const seenX = new Set();
+      for (const r of rects) {
+        if (seenX.has(r.x)) continue;
+        seenX.add(r.x);
+        drawRuler(ctx, r, width, dpr);
+      }
+    }
+
     state.geom = { rects, dpr };
     drawMarkers(ctx, rects, s, dpr);
 
@@ -206,6 +219,38 @@ export default {
 };
 
 const clampCode = (c) => Math.max(0, Math.min(1023, c));
+
+/**
+ * Picture positions above a waveform area: labels in source pixels (0, 192,
+ * 384 … 1920 for HD), at a spacing that keeps them readable.
+ */
+function drawRuler(ctx, r, width, dpr) {
+  const minGap = 46 * dpr;
+  const steps = [width / 40, width / 20, width / 10, width / 8, width / 5, width / 4, width / 2, width];
+  const step = steps.find((st) => (st / width) * r.w >= minGap) || width;
+  const fine = step / 4;
+  const y = r.y - 4 * dpr;
+  ctx.save();
+  ctx.strokeStyle = COLORS.gridMajor;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let px = 0; px <= width + 0.5; px += fine) {
+    const x = Math.round(r.x + (px / width) * r.w) + 0.5;
+    const major = Math.abs(px / step - Math.round(px / step)) < 1e-6;
+    ctx.moveTo(x, y);
+    ctx.lineTo(x, y - (major ? 5 : 2.5) * dpr);
+  }
+  ctx.stroke();
+  ctx.fillStyle = COLORS.label;
+  ctx.font = font(dpr, 9);
+  ctx.textBaseline = "bottom";
+  for (let px = 0; px <= width + 0.5; px += step) {
+    const x = r.x + (px / width) * r.w;
+    ctx.textAlign = px === 0 ? "left" : px >= width - 0.5 ? "right" : "center";
+    ctx.fillText(String(Math.round(px)), x, y - 6 * dpr);
+  }
+  ctx.restore();
+}
 
 /** 10-bit code at a y position inside one of the waveform rects, or null. */
 function codeAt(state, x, y) {

@@ -83,6 +83,7 @@ export default {
     { key: "gain", label: "Intensity" },
     "grat",
     { key: "hueRing", label: "Colors", icon: "wheel", title: "Colour ring" },
+    { key: "background", label: "Backdrop", short: { black: "Off", tint: "Tint", wheel: "Wheel" }, when: (s) => (s.projection || "cbcr") !== "opponent" },
     { key: "colorize", label: "Trace", type: "toggle", title: "Colourise the trace", when: (s) => s.style !== "lines" },
     { key: "style", label: "Style", short: { dots: "Dots", lines: "Lines" } },
     { key: "zoom", label: "Zoom", short: { 1: "1×", 2: "2×", 4: "4×" } },
@@ -106,6 +107,9 @@ export default {
     showReference: true,
     style: "dots",
     hueRing: false,
+    background: "black",
+    backgroundLevel: 40,
+    percentRings: false,
   },
   options: [
     { key: "projection", label: "Projection", type: "select", choices: [["cbcr", "Cb / Cr (standard)"], ["hsv", "HSV hue and saturation"], ["opponent", "Opponent colours (R−G, Y−B)"]] },
@@ -117,6 +121,9 @@ export default {
     { key: "style", label: "Trace", type: "select", choices: [["dots", "Dots (one per pixel)"], ["lines", "Lines between neighbouring pixels, in their colours"]] },
     { key: "colorize", label: "Colourise trace", type: "check", when: (s) => s.style !== "lines" },
     { key: "hueRing", label: "Colour ring", type: "check", when: (s) => (s.layout || "circle") !== "rectangle" && (s.projection || "cbcr") !== "opponent" },
+    { key: "background", label: "Background", type: "select", when: (s) => (s.projection || "cbcr") !== "opponent", choices: [["black", "Black"], ["tint", "Soft colour tint"], ["wheel", "Colour wheel"]] },
+    { key: "backgroundLevel", label: "Background brightness (%)", type: "range", min: 5, max: 100, step: 5, when: (s) => s.background && s.background !== "black" && (s.projection || "cbcr") !== "opponent" },
+    { key: "percentRings", label: "Rings at 25, 50, 75 and 100 % with labels", type: "check", when: (s) => (s.layout || "circle") !== "rectangle" },
     { key: "showReference", label: "Show the reference snapshot in pink", type: "check", when: (s) => (s.projection || "cbcr") === "cbcr" },
     { key: "skinLine", label: "Skin tone line", type: "check" },
     { key: "degreeRing", label: "Degree ring", type: "check" },
@@ -178,6 +185,9 @@ export default {
     ctx.rect(0, 0, w, h);
     ctx.clip();
 
+    if (s.background && s.background !== "black" && projection !== "opponent") {
+      drawBackdrop(ctx, state, cx, cy, full * k, layout === "rectangle" ? 1.3 : 1.12, s, projection, matrix);
+    }
     if (s.hueRing && layout !== "rectangle" && projection !== "opponent") drawHueRing(ctx, cx, cy, R, dpr, projection, matrix);
 
     // Trace.
@@ -186,7 +196,7 @@ export default {
     const smp = projection !== "cbcr" || lines ? getSamples(frame, matrix) : null;
     let beyond = null;
     if (lines && smp && smp.n) {
-      const span = 1024 / zoom;
+      const span = 1024; // the image spans all codes; k (pixels per code) holds the zoom
       const pos = projection === "cbcr"
         ? (i, o) => { o.x = (smp.cb[i] - 512) / span + 0.5; o.y = (smp.cr[i] - 512) / span + 0.5; }
         : (i, o) => { const [x, y] = project(projection, smp.r[i], smp.g[i], smp.b[i], full); o.x = x / span + 0.5; o.y = y / span + 0.5; };
@@ -200,7 +210,7 @@ export default {
       ctx.restore();
       if (vec && s.alertRing) beyond = shareBeyond(vec, (full * s.alertLevel) / 100);
     } else if (smp && smp.n) {
-      const span = 1024 / zoom;
+      const span = 1024; // the image spans all codes; k (pixels per code) holds the zoom
       const map = (i, o) => {
         const [x, y] = project(projection, smp.r[i], smp.g[i], smp.b[i], full);
         o.x = x / span + 0.5;
@@ -263,9 +273,24 @@ export default {
       ctx.arc(cx, cy, full * k, 0, Math.PI * 2);
       ctx.stroke();
       ctx.strokeStyle = COLORS.grid;
-      ctx.beginPath();
-      ctx.arc(cx, cy, full * 0.75 * k, 0, Math.PI * 2);
-      ctx.stroke();
+      for (const f of s.percentRings ? [0.25, 0.5, 0.75] : [0.75]) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, full * f * k, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      if (s.percentRings) {
+        // Labels along the upper-right diagonal, between the R and Mg targets.
+        ctx.fillStyle = COLORS.label;
+        ctx.font = font(dpr, 9);
+        ctx.textAlign = "left";
+        ctx.textBaseline = "bottom";
+        const t = Math.PI / 4;
+        for (const f of [0.25, 0.5, 0.75, 1]) {
+          const r = full * f * k;
+          if (r < 18 * dpr) continue;
+          ctx.fillText(`${f * 100}%`, cx + Math.cos(t) * r + 3 * dpr, cy - Math.sin(t) * r - 1 * dpr);
+        }
+      }
     }
 
     if (s.degreeRing && layout !== "rectangle" && projection !== "opponent") {
@@ -389,12 +414,77 @@ const fmtShare = (p) => (p === 0 ? "0" : p < 0.01 ? "< 0.01 %" : `${p.toFixed(2)
 
 /** Percentage of pixel pairs whose chroma magnitude exceeds `radius` codes. */
 /**
+ * The fully saturated colour that belongs to direction `a` (radians,
+ * counter-clockwise from +Cb) in a projection, as [r, g, b] in 0..1.
+ */
+export function hueAt(a, projection, kr, kb) {
+  if (projection === "hsv") {
+    const hue = (((a * 180) / Math.PI - 103 + 360) % 360) / 60;
+    const x = 1 - Math.abs((hue % 2) - 1);
+    return [[1, x, 0], [x, 1, 0], [0, 1, x], [0, x, 1], [x, 0, 1], [1, 0, x]][Math.floor(hue) % 6];
+  }
+  const kg = 1 - kr - kb;
+  const pb = Math.cos(a) * 0.3, pr = Math.sin(a) * 0.3;
+  let r = 0.5 + 2 * (1 - kr) * pr;
+  let b = 0.5 + 2 * (1 - kb) * pb;
+  let g = (0.5 - kr * r - kb * b) / kg;
+  const lo = Math.min(r, g, b), hi = Math.max(r, g, b) - lo || 1;
+  return [(r - lo) / hi, (g - lo) / hi, (b - lo) / hi];
+}
+
+/**
+ * Coloured background behind the trace: each direction in its own hue, so
+ * you can read colours off the scope.
+ *  - tint: dark at the centre, stronger towards the 100 % ring
+ *  - wheel: the same at every distance, like a colour wheel
+ * Rendered once per size and setting; the trace is drawn over it with
+ * "lighten", so it never hides or changes the measurement.
+ */
+function drawBackdrop(ctx, state, cx, cy, ringPx, extent, s, projection, matrix) {
+  const size = Math.max(16, Math.min(700, Math.round(2 * ringPx * extent)));
+  const key = `${size}|${s.background}|${s.backgroundLevel}|${projection}|${matrix}`;
+  if (state.backdropKey !== key) {
+    const [kr, kb] = MATRICES[matrix] || MATRICES[709];
+    const off = state.backdrop || document.createElement("canvas");
+    off.width = off.height = size;
+    const c = off.getContext("2d");
+    const img = c.createImageData(size, size);
+    const half = size / 2, ring = half / extent;
+    const level = (s.backgroundLevel ?? 40) / 100;
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const dx = x + 0.5 - half, dy = half - (y + 0.5);
+        const d = Math.hypot(dx, dy) / ring; // 1 at the 100 % ring
+        if (d > extent) continue;
+        // Fade out just beyond the ring so the edge isn't hard.
+        const edge = Math.min(1, (extent - d) / (extent - 1));
+        const strength = (s.background === "wheel" ? 0.55 : 0.5 * Math.min(1, d) ** 0.7) * level * edge;
+        const [r, g, b] = hueAt(Math.atan2(dy, dx), projection, kr, kb);
+        const o = (y * size + x) * 4;
+        img.data[o] = r * 255 * strength;
+        img.data[o + 1] = g * 255 * strength;
+        img.data[o + 2] = b * 255 * strength;
+        img.data[o + 3] = 255;
+      }
+    }
+    c.putImageData(img, 0, 0);
+    state.backdrop = off;
+    state.backdropKey = key;
+  }
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.globalCompositeOperation = "lighten";
+  const r = ringPx * extent;
+  ctx.drawImage(state.backdrop, cx - r, cy - r, 2 * r, 2 * r);
+  ctx.restore();
+}
+
+/**
  * A ring around the scope in the colour that belongs to each direction, so the
  * hues can be read at a glance.
  */
-function drawHueRing(ctx, cx, cy, R, dpr, projection, matrix) {
+export function drawHueRing(ctx, cx, cy, R, dpr, projection, matrix) {
   const [kr, kb] = MATRICES[matrix] || MATRICES[709];
-  const kg = 1 - kr - kb;
   const width = 5 * dpr;
   const radius = R - width / 2 - dpr;
   ctx.save();
@@ -402,20 +492,7 @@ function drawHueRing(ctx, cx, cy, R, dpr, projection, matrix) {
   const steps = 180;
   for (let i = 0; i < steps; i++) {
     const a0 = (i / steps) * Math.PI * 2, a1 = ((i + 1.15) / steps) * Math.PI * 2;
-    const a = (a0 + a1) / 2;
-    let r, g, b;
-    if (projection === "hsv") {
-      const hue = (((a * 180) / Math.PI - 103 + 360) % 360) / 60;
-      const x = 1 - Math.abs((hue % 2) - 1);
-      [r, g, b] = [[1, x, 0], [x, 1, 0], [0, 1, x], [0, x, 1], [x, 0, 1], [1, 0, x]][Math.floor(hue) % 6];
-    } else {
-      const pb = Math.cos(a) * 0.3, pr = Math.sin(a) * 0.3;
-      r = 0.5 + 2 * (1 - kr) * pr;
-      b = 0.5 + 2 * (1 - kb) * pb;
-      g = (0.5 - kr * r - kb * b) / kg;
-      const lo = Math.min(r, g, b), hi = Math.max(r, g, b) - lo || 1;
-      r = (r - lo) / hi; g = (g - lo) / hi; b = (b - lo) / hi;
-    }
+    const [r, g, b] = hueAt((a0 + a1) / 2, projection, kr, kb);
     ctx.strokeStyle = `rgb(${Math.round(r * 235)}, ${Math.round(g * 235)}, ${Math.round(b * 235)})`;
     ctx.beginPath();
     // Canvas angles run clockwise; the scope's run counter-clockwise.

@@ -20,7 +20,7 @@ export default {
   options: [
     { key: "channels", label: "Channels", type: "select", choices: [["rgb", "RGB"], ["luma", "Luma (Y)"], ["yuv", "YCbCr"], ["hue", "Hue"], ["sat", "Saturation"]] },
     { key: "orientation", label: "Orientation", type: "select", choices: [["horizontal", "Horizontal"], ["vertical", "Vertical"]] },
-    { key: "scale", label: "Scale", type: "select", choices: [["pct", "Percent"], ["mv", "Millivolts"], ["b8", "8-bit codes"], ["b10", "10-bit codes"]] },
+    { key: "scale", label: "Scale", type: "select", choices: [["pct", "Percent"], ["ire", "IRE"], ["mv", "Millivolts"], ["b8", "8-bit codes"], ["b10", "10-bit codes"]] },
     { key: "log", label: "Logarithmic counts", type: "check" },
     { key: "showReference", label: "Show the reference snapshot in pink", type: "check" },
     { label: "In hue or saturation mode, drag across the histogram to measure only that range (sets the qualifier).", type: "heading", when: (s) => s.channels === "hue" || s.channels === "sat" },

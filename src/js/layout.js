@@ -16,6 +16,14 @@ export const DEFAULT_LAYOUT = [
 
 let nextId = 1;
 
+const SETTINGS_TABS = ["Display", "Look", "Panel"];
+/** Options about how a trace looks rather than what it measures (the Look tab). */
+const LOOK_KEYS = new Set([
+  "gain", "style", "colorize", "hueRing", "background", "backgroundLevel", "percentRings", "degreeRing",
+  "skinLine", "alertRing", "alertLevel", "persistence", "lineWidth", "trail", "fill", "smooth", "peaks", "ruler",
+  "edgeHistogram", "showReference", "targets", "info", "fit",
+]);
+
 // Small line icons for the quick bar (stroke follows the text colour).
 const svg = (d) => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const ICONS = {
@@ -233,7 +241,7 @@ export class Layout {
   }
 
   refreshPanel(p) {
-    p.titleEl.textContent = p.scope.name;
+    p.titleEl.textContent = p.settings.title || p.scope.name;
     p.helpEl.textContent = (p.scope.help || "No help for this scope yet.") + " (Click to close.)";
     this.place(p);
     this.buildSettings(p);
@@ -252,6 +260,23 @@ export class Layout {
     const box = p.settingsEl;
     box.innerHTML = "";
     p.optionRows = [];
+    // Tabs: what is measured and shown (Display), how it looks (Look), and
+    // the panel itself (Panel: title, update rate, export).
+    const pages = {};
+    const tabBar = document.createElement("div");
+    tabBar.className = "settings-tabs";
+    tabBar.setAttribute("role", "tablist");
+    box.append(tabBar);
+    const page = (name) => {
+      if (!pages[name]) {
+        const el = document.createElement("div");
+        el.className = "settings-page";
+        el.dataset.tab = name;
+        pages[name] = el;
+      }
+      return pages[name];
+    };
+    for (const name of SETTINGS_TABS) page(name);
     for (const opt of p.scope.options) {
       const row = document.createElement(opt.type === "action" ? "div" : "label");
       row.className = `setting setting-${opt.type}`;
@@ -308,9 +333,26 @@ export class Layout {
         input.addEventListener("change", () => this.updateSetting(p, opt.key, input.checked));
         row.append(input, name);
       }
-      box.append(row);
+      page(opt.tab || (LOOK_KEYS.has(opt.key) ? "Look" : "Display")).append(row);
       p.optionRows.push({ opt, row });
     }
+    // The panel's own title.
+    const title = document.createElement("label");
+    title.className = "setting setting-text";
+    const titleName = document.createElement("span");
+    titleName.textContent = "Title";
+    const titleInput = document.createElement("input");
+    titleInput.type = "text";
+    titleInput.maxLength = 40;
+    titleInput.placeholder = p.scope.name;
+    titleInput.value = p.settings.title || "";
+    titleInput.addEventListener("keydown", (ev) => ev.stopPropagation());
+    titleInput.addEventListener("input", () => {
+      p.titleEl.textContent = titleInput.value.trim() || p.scope.name;
+    });
+    titleInput.addEventListener("change", () => this.updateSetting(p, "title", titleInput.value.trim()));
+    title.append(titleName, titleInput);
+    page("Panel").append(title);
     // Options every panel has: update rate and image export.
     const rate = document.createElement("label");
     rate.className = "setting setting-select";
@@ -321,7 +363,7 @@ export class Layout {
     rateSel.value = String(p.settings.rate || 1);
     rateSel.addEventListener("change", () => this.updateSetting(p, "rate", Number(rateSel.value)));
     rate.append(rateName, rateSel);
-    box.append(rate);
+    page("Panel").append(rate);
     const exportRow = document.createElement("div");
     exportRow.className = "setting-buttons";
     for (const [label, fn] of [["Save as PNG", () => this.app.exporter.savePanel(p)], ["Copy image", () => this.app.exporter.copyPanel(p)]]) {
@@ -330,13 +372,35 @@ export class Layout {
       b.addEventListener("click", fn);
       exportRow.append(b);
     }
-    box.append(exportRow);
+    page("Panel").append(exportRow);
+    for (const name of SETTINGS_TABS) {
+      if (!pages[name].childElementCount) continue;
+      const t = document.createElement("button");
+      t.className = "settings-tab";
+      t.textContent = name;
+      t.setAttribute("role", "tab");
+      t.addEventListener("click", () => this.showSettingsTab(p, name));
+      tabBar.append(t);
+      box.append(pages[name]);
+    }
+    p.settingsPages = pages;
+    this.showSettingsTab(p, p.settingsTab && pages[p.settingsTab].childElementCount ? p.settingsTab : tabBar.firstChild.textContent);
     this.updateVisibility(p);
     const close = document.createElement("button");
     close.textContent = "Close";
     close.className = "settings-close";
     close.addEventListener("click", () => (box.hidden = true));
     box.append(close);
+  }
+
+  showSettingsTab(p, name) {
+    p.settingsTab = name;
+    for (const [n, el] of Object.entries(p.settingsPages)) el.hidden = n !== name;
+    for (const t of p.settingsEl.querySelectorAll(".settings-tab")) {
+      const on = t.textContent === name;
+      t.classList.toggle("on", on);
+      t.setAttribute("aria-selected", String(on));
+    }
   }
 
   /** Hide options that don't apply to the current settings (`when`). */
@@ -560,7 +624,35 @@ export class Layout {
         b.textContent = short[c[0]] ?? c[1];
         b.closest(".q")?.toggleAttribute("hidden", q.when ? !q.when(p.settings) : false);
       });
-      return b;
+      if (!q.seg) return b;
+      // Wide panels show every choice side by side; narrow ones fall back to
+      // the single button that steps through them (see style.css).
+      const wrap = document.createElement("div");
+      wrap.className = "q-segwrap";
+      const seg = document.createElement("div");
+      seg.className = "q-seg";
+      seg.setAttribute("role", "radiogroup");
+      seg.setAttribute("aria-label", q.title || q.label);
+      const items = choices.map(([v, name]) => {
+        const it = document.createElement("button");
+        it.className = "q-seg-item";
+        it.textContent = short[v] ?? name;
+        it.title = name;
+        it.setAttribute("role", "radio");
+        it.addEventListener("click", () => set(v));
+        seg.append(it);
+        return [v, it];
+      });
+      p.quickSync.push(() => {
+        for (const [v, it] of items) {
+          const on = String(v) === String(p.settings[q.key]);
+          it.classList.toggle("on", on);
+          it.setAttribute("aria-checked", String(on));
+        }
+      });
+      b.classList.add("q-seg-fallback");
+      wrap.append(seg, b);
+      return wrap;
     }
     if (q.type === "range") {
       label.textContent = q.label;

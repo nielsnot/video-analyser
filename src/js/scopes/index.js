@@ -3,6 +3,7 @@
 import preview from "./preview.js";
 import waveform from "./waveform.js";
 import vectorscope from "./vectorscope.js";
+import tonevector from "./tonevector.js";
 import histogram from "./histogram.js";
 import cie from "./cie.js";
 import diamond from "./diamond.js";
@@ -11,6 +12,8 @@ import lineplot from "./lineplot.js";
 import channelplot from "./channelplot.js";
 import skintone from "./skintone.js";
 import colorbalance from "./colorbalance.js";
+import neutral from "./neutral.js";
+import twinpeaks from "./twinpeaks.js";
 import quadbalance from "./quadbalance.js";
 import colorinspector from "./colorinspector.js";
 import faces from "./faces.js";
@@ -26,9 +29,9 @@ import spectrum from "./spectrum.js";
 import avsync from "./avsync.js";
 
 export const SCOPES = [
-  preview, waveform, vectorscope, histogram,
+  preview, waveform, vectorscope, tonevector, histogram,
   cie, diamond, satlum, channelplot, lineplot,
-  skintone, colorbalance, quadbalance, colorinspector,
+  skintone, colorbalance, neutral, twinpeaks, quadbalance, colorinspector,
   faces, colorchart, view3d, terrain, info,
   audiometer, loudness, goniometer, surround, spectrum, avsync,
 ];
