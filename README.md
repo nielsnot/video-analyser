@@ -12,7 +12,7 @@ Video Analyser is the standalone successor to [obs-video-analyser](https://githu
 
 *Picture with zebra (black-and-white stripes above 100 %, blue below 2 %) and focus peaking; false colour with the share per band; a level marker on the waveform and a hue/saturation marker on the vectorscope.*
 
-> **Status: v0.8.0, the first release with [ready-made installers](../../releases).** All seven phases of the [roadmap](ROADMAP.md) are done. The analysis, test patterns and UI are covered by tests; capture from a DeckLink/UltraStudio device compiles on all three platforms but still has to be verified on hardware. Feedback is welcome in the [issues](../../issues).
+> **Status: v0.9.0.** [Ready-made installers](../../releases) for Windows, macOS and Linux, with FFmpeg included for recording. Capture and the scopes have been checked with an UltraStudio Recorder 3G; recording on real hardware is next. The analysis, test patterns and UI are covered by tests. Feedback is welcome in the [issues](../../issues).
 
 ---
 
@@ -71,7 +71,8 @@ Video Analyser is the standalone successor to [obs-video-analyser](https://githu
 ### Quick controls, full screen and markers
 - **Quick controls:** hovering over a scope shows a bar along its bottom with the settings you change most, without opening ⚙. For example **Mark**, **Intensity** (trace brightness), **Grat** (graticule brightness of that scope), **Colors** (colour ring), **Backdrop**, trace style and zoom on the vectorscope; channels, arrangement and scale on the waveform; **Reset** view on the 3D scopes. Drag a slider up or down, scroll on it, or double-click it to reset it. On wide panels choices such as **Y | RGB | CbCr** or **% | IRE | mV** sit side by side; narrow panels get one button that steps through them.
 - **Panel settings** (⚙) are split into **Display** (what is measured and shown), **Look** (trace and graticule) and **Panel** (your own title for the panel, update rate, image export).
-- **Full screen:** double-click a scope, or click the arrows at the right of its quick bar. Double-click again or press **Esc** to go back to the layout.
+- **Large in the window:** double-click a scope (or the window button at the right of its quick bar) and it fills the scope area; the toolbar, view tabs and side panel stay, so the source and tools remain at hand. Double-click again or press **Esc** to go back.
+- **Full screen:** the arrows at the right of the quick bar put the scope on the whole screen. **Esc** goes back.
 - **Markers:** click **Mark**, then click in the scope (hold Shift to place several).
   - **Waveform:** a level marker, labelled in the current scale.
   - **Vectorscope:** a marker that shows its hue angle and saturation.
@@ -313,7 +314,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 4. **Arrange the scopes.** Pick a layout under **Layouts**, or click **Edit layout**, then drag panels by their title bar, resize them from the bottom-right corner, change their type with the dropdown, add panels with **+ Add scope**, or remove them with **✕**. Click **Done** when finished.
 5. **Adjust a scope** with its ⚙ button: channels, arrangement, scale, targets, brightness and so on. On a picture panel this is where zebra, focus peaking, false colour and the gamut warning are.
 6. **Measure part of the picture:** click **Rectangle** or **Ellipse** and drag on a picture panel. Draw several to combine them, right-click one to remove it, or click **Clear**. Click **Qualifier** to limit the analysis to a hue, saturation and luma range.
-7. **Hover over a scope** for its quick controls; click **Mark** and then click in a waveform or vectorscope to add a marker. **Double-click** a scope for full screen; **Esc** goes back.
+7. **Hover over a scope** for its quick controls; click **Mark** and then click in a waveform or vectorscope to add a marker. **Double-click** a scope to fill the window, or use the arrows in its quick bar for full screen; **Esc** goes back.
 8. **Compare:** click **Snapshot**; the frame becomes the pink reference. On a picture panel, set **Compare with the reference snapshot** to **Wipe** or **Blend**. **Library** lists the snapshots. **Ref ✕** removes the pink reference again.
 9. **Apply a LUT:** click **LUT**, load a `.cube` file and choose whether it applies to the picture, the scopes, or both.
 10. **Record:** set the format, quality and audio tracks under ⚙ next to **Record**, then click **Record**. Click again to stop; the notification shows where the file was saved.

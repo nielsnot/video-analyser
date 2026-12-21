@@ -21,7 +21,7 @@ export default {
   id: "tonevector",
   graticule: true,
   name: "Vectorscope by tone",
-  hint: "Lows, mids and highs each in their own vectorscope · double-click: full screen",
+  hint: "Lows, mids and highs each in their own vectorscope · double-click: fill the window",
   help: "Three vectorscopes: pixels darker than the first split (Lows), between the splits (Mids) and brighter than the second split (Highs). A cast that only lives in one tonal range shows as a trace that leaves the centre in that circle only. The share of the picture in each range is shown under its name.",
   quick: [
     { key: "gain", label: "Intensity" },
