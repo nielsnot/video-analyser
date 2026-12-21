@@ -1,8 +1,9 @@
 // Face and skin analysis: close-up, face levels, hue against the skin tone
-// line, scene levels and written advice. The face is a skin-coloured area that
-// is followed from frame to frame (or the largest one, or a drawn region).
-// This is skin detection, not face recognition: in close-ups and interviews
-// the largest skin area is normally the face; click another one to follow it.
+// line, scene levels and written advice. Faces come from the face detector
+// in the backend (YuNet, see facetrack.js): the one you clicked is followed,
+// here or in the Picture panel. Only the skin is measured: inside the face's
+// oval, skin-coloured pixels, without the eyes and the mouth. Without face
+// detection (the browser preview) it falls back to skin-coloured areas.
 // Snaps store the values (and a picture of the face) to compare later.
 
 import { MASK } from "../frame.js";
@@ -112,9 +113,40 @@ function follow(state, areas, W) {
   return state.track;
 }
 
-function advice(face, scene) {
+/** Whether the detector's faces are used (else skin-coloured areas). */
+function usesDetector(s, app) {
+  return (s.source === "follow" || s.source === "auto") && !!(app.faces && app.faces.available);
+}
+
+/**
+ * Test for the skin of a detected face: inside the oval of its box, not on
+ * the eyes (circles around them) and not on the mouth (an oval between its
+ * corners). Coordinates in preview pixels.
+ */
+function skinAreaTest(box, lm) {
+  const cx = (box.x0 + box.x1) / 2, cy = (box.y0 + box.y1) / 2;
+  const rx = (box.x1 - box.x0) / 2, ry = (box.y1 - box.y0) / 2;
+  const fw = box.x1 - box.x0, fh = box.y1 - box.y0;
+  const eyeR2 = (fw * 0.13) ** 2;
+  const [eye1, eye2, , m1, m2] = lm;
+  const mx = (m1[0] + m2[0]) / 2, my = (m1[1] + m2[1]) / 2;
+  const mrx = Math.hypot(m2[0] - m1[0], m2[1] - m1[1]) / 2 + fw * 0.06, mry = fh * 0.08;
+  return (x, y) => {
+    if (((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 > 1) return false;
+    if ((x - eye1[0]) ** 2 + (y - eye1[1]) ** 2 < eyeR2) return false;
+    if ((x - eye2[0]) ** 2 + (y - eye2[1]) ** 2 < eyeR2) return false;
+    if (((x - mx) / mrx) ** 2 + ((y - my) / mry) ** 2 < 1) return false;
+    return true;
+  };
+}
+
+function advice(face, scene, detected) {
   const out = [];
-  if (!face) return ["No skin-coloured area found. Draw a region around the face and choose \"Drawn region\"."];
+  if (!face) {
+    return [detected
+      ? "No face found. Faces are found from about 10 pixels in the preview; for a face seen from the side or far away, draw a region around it and choose \"First drawn region\"."
+      : "No skin-coloured area found. Draw a region around the face and choose \"First drawn region\"."];
+  }
   if (face.median < 35) out.push(`The face is dark (median ${face.median.toFixed(0)}%). Most presenters sit around 45–65%; consider more light or about ${Math.log2(55 / Math.max(face.median, 5)).toFixed(1)} stop more exposure.`);
   else if (face.median > 75) out.push(`The face is bright (median ${face.median.toFixed(0)}%). Consider about ${Math.log2(Math.max(face.median, 1) / 60).toFixed(1)} stop less exposure.`);
   else out.push(`Face exposure looks good (median ${face.median.toFixed(0)}%).`);
@@ -132,11 +164,13 @@ function advice(face, scene) {
 export default {
   id: "faces",
   name: "Faces",
-  help: "Follows a face: a skin-coloured area, tracked from frame to frame (click another area in the small picture to follow that one instead). It can also use the largest skin area or the first region you drew. Shows a close-up, the face's luma (median and P10–P90), clipping on the skin, hue against the skin tone line, saturation, levels of the whole scene and written advice. Store keeps the values and a picture of the face as A, B, ...: click one to compare the live face with it side by side, click it again to stop, right-click to remove it. The followed face is also outlined on the Picture panel.",
-  hint: (s) => (s.source === "follow" ? "Click a dashed skin area in the small picture to follow it · Store face: keep the values to compare" : "Store face: keep the values to compare"),
+  help: "Follows a face found by the face detector: click a head in the small picture or in the Picture panel to follow that one. Only the skin is measured: skin-coloured pixels inside the face's oval, without the eyes and the mouth. It can also use the largest face, the first region you drew, or (without face detection) a skin-coloured area. Shows a close-up, the face's luma (median and P10–P90), clipping on the skin, hue against the skin tone line, saturation, levels of the whole scene and written advice. Store keeps the values and a picture of the face as A, B, ...: click one to compare the live face with it side by side, click it again to stop, right-click to remove it. The followed face is also outlined on the Picture panel.",
+  hint: (s) => (s.source === "follow" || s.source === "skin" ? "Click a head (here or in the Picture panel) to follow it · Store face: keep the values to compare" : "Store face: keep the values to compare"),
+  // Face detection runs while this scope looks for faces.
+  usesFaces: (s) => s.source === "follow" || s.source === "auto" || s.source === undefined,
   defaults: { source: "follow", advice: true, outline: true },
   options: [
-    { key: "source", label: "Face", type: "select", choices: [["follow", "Follow the face (click another one to switch)"], ["auto", "Largest skin area, every frame"], ["region", "First drawn region"]] },
+    { key: "source", label: "Face", type: "select", choices: [["follow", "Follow a face (click a head to switch)"], ["auto", "Largest face, every frame"], ["region", "First drawn region"], ["skin", "Skin-coloured area (no face detection)"]] },
     { key: "outline", label: "Outline the face on the Picture panel", type: "check" },
     { key: "advice", label: "Show advice", type: "check" },
     { label: "Store keeps the face values and its picture as A, B, ...; click one to compare with it.", type: "heading" },
@@ -150,6 +184,15 @@ export default {
     const t = st.thumb;
     if (kind === "down" && e.button === 0 && t && e.x >= t.x && e.x <= t.x + t.w && e.y >= t.y && e.y <= t.y + t.h) {
       const px = ((e.x - t.x) / t.w) * t.W, py = ((e.y - t.y) / t.h) * t.H;
+      if (st.detected) {
+        if (!app.faces.followAt(px / t.W, py / t.H)) return false;
+        if (panel.settings.source !== "follow") {
+          panel.settings.source = "follow";
+          app.layout.settingsChanged(panel);
+        }
+        app.dirty = true;
+        return true;
+      }
       const hit = (st.areas || []).find((a) => px >= a.x0 && px <= a.x1 && py >= a.y0 && py <= a.y1);
       if (hit) {
         st.track = { x0: hit.x0, y0: hit.y0, x1: hit.x1, y1: hit.y1 };
@@ -237,7 +280,17 @@ export default {
     const tx = w - right, tw = right - 8 * dpr, th = tw / (frame.width / frame.height || W / H);
     ctx.drawImage(src, tx, 8 * dpr, tw, th);
     state.thumb = { x: tx, y: 8 * dpr, w: tw, h: th, W, H };
-    if (s.source === "follow") {
+    if (state.detected) {
+      // The other faces, dashed: click one to follow it.
+      ctx.strokeStyle = "rgba(255,255,255,0.45)";
+      ctx.lineWidth = dpr;
+      ctx.setLineDash([3 * dpr, 3 * dpr]);
+      for (const f of app.faces.list) {
+        if (f.id === state.faceId) continue;
+        ctx.strokeRect(tx + f.x * tw, 8 * dpr + f.y * th, f.w * tw, f.h * th);
+      }
+      ctx.setLineDash([]);
+    } else if (s.source === "follow" || s.source === "skin") {
       // The other skin areas, dashed: click one to follow it.
       ctx.strokeStyle = "rgba(255,255,255,0.45)";
       ctx.lineWidth = dpr;
@@ -307,7 +360,7 @@ export default {
     row("Above 95%", `${scene.clip.toFixed(1)}%`, scene.clip > 2, ks && scene.clip - ks.clip);
 
     if (s.advice) {
-      const items = advice(face, scene);
+      const items = advice(face, scene, state.detected);
       if (y + 60 * dpr * L < bottom) {
         // Room in the right-hand column.
         y += 6 * dpr;
@@ -359,22 +412,32 @@ function analyse(frame, s, state, app) {
     if (Math.abs(angleDiff(hueAngle(cb, cr), SKIN_ANGLE)) <= 25) isSkin[i] = 1;
   }
 
-  let box = null;
+  let box = null, landmarks = null;
+  state.detected = usesDetector(s, app);
   if (s.source === "region") {
     const sh = app.selection.shapes[0];
     if (sh) box = { x0: Math.min(sh.x0, sh.x1) * W, x1: Math.max(sh.x0, sh.x1) * W, y0: Math.min(sh.y0, sh.y1) * H, y1: Math.max(sh.y0, sh.y1) * H };
+  } else if (state.detected) {
+    // Faces from the detector: the followed one, or the largest.
+    const f = s.source === "auto" ? app.faces.list[0] : app.faces.current();
+    state.areas = [];
+    if (f) {
+      box = { x0: Math.max(0, f.x * W), y0: Math.max(0, f.y * H), x1: Math.min(W, (f.x + f.w) * W), y1: Math.min(H, (f.y + f.h) * H) };
+      landmarks = f.landmarks.map(([x, y]) => [x * W, y * H]);
+      state.faceId = f.id;
+    }
   } else {
     const areas = skinAreas(isSkin, W, H);
     state.areas = areas;
-    if (s.source === "follow") {
+    if (s.source === "follow" || s.source === "skin") {
       const t = follow(state, areas, W);
       box = t && { x0: Math.max(0, t.x0), y0: Math.max(0, t.y0), x1: Math.min(W, t.x1), y1: Math.min(H, t.y1) };
     } else {
       box = areas[0] || null;
     }
   }
-  // The outline on the Picture panel.
-  if (box && s.outline !== false) {
+  // The outline on the Picture panel (detected faces are drawn there already).
+  if (box && s.outline !== false && !state.detected) {
     app.overlays.set(state, { label: "Face", x0: box.x0 / W, y0: box.y0 / H, x1: box.x1 / W, y1: box.y1 / H, at: performance.now() });
   } else {
     app.overlays.delete(state);
@@ -389,14 +452,17 @@ function analyse(frame, s, state, app) {
   };
 
   // Face statistics (skin pixels inside the box; all pixels if none are skin).
+  // With landmarks: only inside the face's oval, without the eyes and mouth.
   let face = null;
   if (box) {
     const xs = Math.floor(box.x0), xe = Math.ceil(box.x1), ys = Math.floor(box.y0), ye = Math.ceil(box.y1);
     const levels = [], all2 = [];
     let dh = 0, sat = 0, n = 0;
+    const inSkinArea = landmarks ? skinAreaTest(box, landmarks) : null;
     for (let y = ys; y < ye; y++) {
       for (let x = xs; x < xe; x++) {
         const i = y * W + x;
+        if (inSkinArea && !inSkinArea(x + 0.5, y + 0.5)) continue;
         all2.push(pct(Y[i]));
         if (!isSkin[i]) continue;
         const cb = C[i * 2], cr = C[i * 2 + 1];

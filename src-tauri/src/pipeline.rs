@@ -9,7 +9,8 @@ use crate::audio::{AudioMeter, AudioOptions};
 use crate::analysis::{code_to_percent, mask, resolve_matrix, FrameAnalyzer, FrameStats, LutUse, Matrix, Products};
 use crate::lut::{Cube, YccLut};
 use crate::recorder::Recorder;
-use crate::selection::Selection;
+use crate::faces::{Face, FaceDetector, ModelSize};
+use crate::selection::{Selection, Shape};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
@@ -72,6 +73,25 @@ pub struct Shared {
     pub audio: Mutex<Option<AudioMeter>>,
     /// Audio settings, kept when the meter is recreated.
     pub audio_options: Mutex<AudioOptions>,
+    /// Faces found in the latest preview (see `start_face_detection`).
+    pub faces: Mutex<FaceState>,
+    /// Look for faces (a scope or the picture shows them).
+    pub face_detection: AtomicBool,
+    /// Measure only the faces: they replace the drawn regions in every scope.
+    pub faces_only: AtomicBool,
+    /// Use the larger, slower model that also finds small faces.
+    pub small_faces: AtomicBool,
+}
+
+#[derive(Clone, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FaceState {
+    pub faces: Vec<Face>,
+    /// Analysis sequence number of the preview the faces were found in.
+    pub seq: u32,
+    /// Time one detection takes, in milliseconds (smoothed).
+    pub ms: f32,
+    pub error: Option<String>,
 }
 
 #[derive(Clone)]
@@ -92,6 +112,85 @@ impl Shared {
         *self.status.lock().unwrap() = Status::default();
         *self.products.lock().unwrap() = Default::default();
         *self.audio.lock().unwrap() = None;
+        *self.faces.lock().unwrap() = FaceState::default();
+    }
+
+    /// Whether faces are being looked for at all.
+    pub fn faces_wanted(&self) -> bool {
+        self.face_detection.load(Ordering::Relaxed) || self.faces_only.load(Ordering::Relaxed)
+    }
+}
+
+/// The faces as measuring regions (ellipses inside their boxes). With no
+/// face in the picture nothing is measured: one region outside the picture.
+pub fn face_regions(faces: &[Face]) -> Vec<Shape> {
+    if faces.is_empty() {
+        return vec![Shape { ellipse: false, x0: -1.0, y0: -1.0, x1: -1.0, y1: -1.0 }];
+    }
+    faces
+        .iter()
+        .map(|f| Shape { ellipse: true, x0: f.x, y0: f.y, x1: f.x + f.w, y1: f.y + f.h })
+        .collect()
+}
+
+/// Looks for faces in the latest preview on its own thread, a few times a
+/// second, while they are wanted. The detector (YuNet) is loaded the first
+/// time it is needed. Detection never holds up the analysis: it works on the
+/// preview of a frame that has already been analysed.
+pub fn start_face_detection(shared: Arc<Shared>) {
+    let spawned = std::thread::Builder::new().name("faces".into()).spawn(move || {
+        let mut detector: Option<FaceDetector> = None;
+        let mut last_seq = 0u32;
+        loop {
+            if !shared.faces_wanted() {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                continue;
+            }
+            let products = shared.products.lock().unwrap().clone();
+            let picture = products.preview.as_ref().and_then(|p| p.rgb.as_ref().map(|rgb| (rgb, p.width, p.height)));
+            let Some((rgb, w, h)) = picture.filter(|_| products.seq != last_seq) else {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                continue;
+            };
+            let model = if shared.small_faces.load(Ordering::Relaxed) { ModelSize::SmallFaces } else { ModelSize::Fast };
+            if detector.as_ref().is_some_and(|d| d.model != model) {
+                detector = None;
+            }
+            if detector.is_none() {
+                match FaceDetector::new(model) {
+                    Ok(d) => detector = Some(d),
+                    Err(e) => {
+                        shared.faces.lock().unwrap().error = Some(e);
+                        std::thread::sleep(std::time::Duration::from_secs(2));
+                        continue;
+                    }
+                }
+            }
+            let started = std::time::Instant::now();
+            let result = detector.as_mut().map(|d| d.detect(rgb, w, h)).unwrap_or_else(|| Ok(Vec::new()));
+            let took = started.elapsed();
+            {
+                let mut st = shared.faces.lock().unwrap();
+                match result {
+                    Ok(faces) => {
+                        st.faces = faces;
+                        st.error = None;
+                    }
+                    Err(e) => st.error = Some(e),
+                }
+                st.seq = products.seq;
+                let ms = took.as_secs_f32() * 1000.0;
+                st.ms = if st.ms == 0.0 { ms } else { st.ms * 0.8 + ms * 0.2 };
+            }
+            last_seq = products.seq;
+            // At most about 8 times a second, and never more than half the
+            // time of one core.
+            let rest = std::time::Duration::from_millis(125).saturating_sub(took).max(took);
+            std::thread::sleep(rest);
+        }
+    });
+    if let Err(e) = spawned {
+        eprintln!("Video Analyser: face detection could not start: {e}");
     }
 }
 
@@ -109,6 +208,10 @@ impl Default for Shared {
             recorder: Mutex::new(None),
             audio: Mutex::new(None),
             audio_options: Mutex::default(),
+            faces: Mutex::default(),
+            face_detection: AtomicBool::new(false),
+            faces_only: AtomicBool::new(false),
+            small_faces: AtomicBool::new(false),
         }
     }
 }
@@ -272,9 +375,13 @@ fn run(slot: Arc<Slot>, shared: Arc<Shared>) {
             }
         };
         seq = seq.wrapping_add(1).max(1);
-        let want = shared.want.load(Ordering::Relaxed) | mask::STATS;
+        // Face detection works on the preview picture, so it is made then too.
+        let want = shared.want.load(Ordering::Relaxed) | mask::STATS | if shared.faces_wanted() { mask::PREVIEW } else { 0 };
         let matrix = resolve_matrix(shared.matrix.load(Ordering::Relaxed), frame.height);
-        let selection = shared.selection.lock().unwrap().clone();
+        let mut selection = shared.selection.lock().unwrap().clone();
+        if shared.faces_only.load(Ordering::Relaxed) {
+            selection.shapes = face_regions(&shared.faces.lock().unwrap().faces);
+        }
         let probe = f32::from_bits(shared.probe_line.load(Ordering::Relaxed));
         let lut_setting = shared.lut.lock().unwrap().clone();
         let lut = match lut_setting {
@@ -306,6 +413,21 @@ fn run(slot: Arc<Slot>, shared: Arc<Shared>) {
 mod tests {
     use super::*;
     use crate::testsignal::{Generator, Pattern, HEIGHT, WIDTH};
+
+    #[test]
+    fn faces_become_measuring_ellipses_and_no_face_measures_nothing() {
+        let face = Face { x: 0.25, y: 0.1, w: 0.2, h: 0.3, landmarks: [[0.0; 2]; 5], score: 0.9 };
+        let regions = face_regions(&[face]);
+        assert_eq!(regions.len(), 1);
+        let r = regions[0];
+        assert!(r.ellipse);
+        for (got, want) in [(r.x0, 0.25), (r.y0, 0.1), (r.x1, 0.45), (r.y1, 0.4)] {
+            assert!((got - want).abs() < 1e-6, "{r:?}");
+        }
+        let none = face_regions(&[]);
+        assert_eq!(none.len(), 1);
+        assert!(none[0].x1 < 0.0 && none[0].y1 < 0.0, "outside the picture");
+    }
 
     #[test]
     fn end_to_end_with_test_signal() {

@@ -4,6 +4,7 @@ mod analysis;
 mod audio;
 #[cfg(has_decklink)]
 mod decklink;
+mod faces;
 mod files;
 mod lut;
 mod pipeline;
@@ -511,10 +512,27 @@ fn reset_loudness(state: State<'_, AppState>) {
     }
 }
 
+/// Look for faces (`detect`), measure only the faces (`only`), and use the
+/// slower model that also finds small faces (`small`).
+#[tauri::command]
+fn set_face_detection(state: State<'_, AppState>, detect: bool, only: bool, small: bool) {
+    state.shared.face_detection.store(detect, Ordering::Relaxed);
+    state.shared.faces_only.store(only, Ordering::Relaxed);
+    state.shared.small_faces.store(small, Ordering::Relaxed);
+}
+
+/// The faces found in the latest preview, in fractions of the picture.
+#[tauri::command]
+fn get_faces(state: State<'_, AppState>) -> pipeline::FaceState {
+    state.shared.faces.lock().unwrap().clone()
+}
+
 fn main() {
+    let shared = Arc::new(Shared::default());
+    pipeline::start_face_detection(shared.clone());
     tauri::Builder::default()
         .manage(AppState {
-            shared: Arc::new(Shared::default()),
+            shared,
             session: Mutex::new(None),
             last_recording: Mutex::new(None),
             lut_generation: std::sync::atomic::AtomicU64::new(0),
@@ -541,7 +559,9 @@ fn main() {
             get_frame,
             get_audio,
             set_audio_options,
-            reset_loudness
+            reset_loudness,
+            set_face_detection,
+            get_faces
         ])
         .run(tauri::generate_context!())
         .expect("error while running Video Analyser");

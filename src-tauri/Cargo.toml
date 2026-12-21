@@ -14,10 +14,17 @@ cc = "1"
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Face detection (YuNet, an ONNX model of 230 KB) in pure Rust.
+tract-onnx = "0.21"
 
 # The per-pixel analysis is too slow unoptimised; keep `tauri dev` usable.
 [profile.dev]
 opt-level = 1
+
+# Libraries fully optimised in development and tests too: face detection
+# (tract) is about ten times slower at opt-level 1. They are built once.
+[profile.dev.package."*"]
+opt-level = 3
 
 [profile.release]
 lto = true

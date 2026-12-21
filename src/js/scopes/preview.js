@@ -16,12 +16,33 @@ const PEAKING_COLORS = {
 
 const isFalse = (s) => s.view === "false";
 
+/** Corner brackets around a box: what's inside stays visible. */
+function drawBrackets(ctx, x, y, fw, fh, dpr, strength = 1) {
+  const c = Math.min(fw, fh) * 0.22;
+  ctx.save();
+  ctx.beginPath();
+  for (const [px, py, dx, dy] of [[x, y, 1, 1], [x + fw, y, -1, 1], [x, y + fh, 1, -1], [x + fw, y + fh, -1, -1]]) {
+    ctx.moveTo(px + dx * c, py);
+    ctx.lineTo(px, py);
+    ctx.lineTo(px, py + dy * c);
+  }
+  ctx.globalAlpha = strength;
+  ctx.strokeStyle = "rgba(0,0,0,0.6)";
+  ctx.lineWidth = 3.5 * dpr;
+  ctx.stroke();
+  ctx.strokeStyle = "#f0f0ea";
+  ctx.lineWidth = (strength >= 1 ? 1.5 : 1) * dpr;
+  ctx.stroke();
+  ctx.restore();
+}
+
 export default {
   id: "preview",
   name: "Picture",
   help: "The incoming picture (640 pixels wide). In the settings: zebra for over- and underexposure, focus peaking, false colour with a share per band and .cube export, a gamut warning, and comparison with the reference snapshot (wipe or blend). Draw regions here with the Rectangle and Ellipse tools; right-click a region to remove it.",
   hint: (s, app) => (app && app.selection && app.selection.tool !== "none" ? "Drag to draw a region (Shift: square / circle) · right-click a region: remove it" : s.compare === "wipe" ? "Drag the divider to wipe between the reference and live · right-click a region: remove it" : "Right-click a region to remove it · Rectangle / Ellipse in the toolbar draw new ones"),
   defaults: {
+    faces: true,
     fit: "contain",
     info: true,
     view: "picture",
@@ -54,6 +75,7 @@ export default {
     { key: "falseOpacity", label: "False colour opacity", type: "range", min: 0.1, max: 1, step: 0.05, when: isFalse },
     { key: "falseTable", label: "Show share per band", type: "check", when: (s) => isFalse(s) && s.falsePreset !== "spectrum" },
     { label: "Export false colour as .cube", type: "action", when: isFalse, run: exportCube },
+    { key: "faces", label: "Show detected faces (click one to follow it)", type: "check" },
     { key: "zebraHigh", label: "Zebra: overexposure", type: "check" },
     { key: "zebraHighLevel", label: "Overexposure from (%)", type: "range", min: 50, max: 109, step: 1, when: (s) => s.zebraHigh },
     { key: "zebraLow", label: "Zebra: underexposure", type: "check" },
@@ -223,6 +245,27 @@ export default {
 
     drawRegions(ctx, rect, app.selection, dpr);
 
+    // Detected faces (while face detection runs): the followed or measured one
+    // bright with its label, the others dim. A click on a head follows it.
+    if (s.faces !== false && app.faces && app.faces.list.length) {
+      const current = app.faces.current();
+      for (const f of app.faces.list) {
+        const main = current && f.id === current.id;
+        drawBrackets(ctx, rect.x + f.x * rect.w, rect.y + f.y * rect.h, f.w * rect.w, f.h * rect.h, dpr, main ? 1 : 0.45);
+        if (main) {
+          const label = app.facesOnly ? "Measured" : app.faces.isFollowed(f) ? "Following" : "Face";
+          ctx.font = font(dpr, 10);
+          ctx.fillStyle = "#f0f0ea";
+          ctx.textBaseline = "bottom";
+          ctx.textAlign = "left";
+          ctx.fillText(app.facesOnly && app.faces.list.length > 1 ? `Measured (${app.faces.list.length} faces)` : label, rect.x + f.x * rect.w, rect.y + f.y * rect.h - 3 * dpr);
+        }
+      }
+    }
+    if (app.facesOnly && app.faces && app.faces.available && !app.faces.list.length && frame && frame.preview) {
+      drawMessage(ctx, w, h, dpr, "Faces only: no face in the picture, so nothing is measured");
+    }
+
     // Outlines from other scopes, such as the face followed by Faces.
     for (const o of app.overlays ? app.overlays.values() : []) {
       if (performance.now() - o.at > 1000) continue;
@@ -291,6 +334,11 @@ export default {
     const ny = Math.max(0, Math.min(1, (e.y - r.y) / r.h));
     if (kind === "contextmenu") return sel.removeShapeAt(nx, ny);
     if (sel.tool === "none") {
+      // A click on a detected face follows that face (Faces scope, outline).
+      if (kind === "down" && e.button === 0 && app.faces && app.faces.followAt(nx, ny)) {
+        app.dirty = true;
+        return true;
+      }
       // Drag the wipe divider.
       const s = panel.settings;
       if (s.compare !== "wipe" || !app.reference) return false;

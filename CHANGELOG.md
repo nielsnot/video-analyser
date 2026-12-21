@@ -3,6 +3,18 @@
 All notable changes to Video Analyser. The release workflow takes the notes
 for a release from the section with its version number.
 
+## [Unreleased]
+
+### Added
+- **Face detection** with YuNet (built in, BSD-licensed): real faces instead of skin-coloured areas, several at once, with eyes, nose and mouth. Faces measures only the skin: inside the face's oval, without the eyes and the mouth.
+- **Face detection setting** (Settings): fast (faces from about 60 pixels tall in HD, about 30 ms) or also small faces for wide shots (about 140 ms).
+- **Click a head** in the Picture panel (or in the Faces scope) to follow that face.
+- **Faces only** (toolbar, Shift+F): every scope measures only the faces and ignores the rest of the picture.
+- **Diamond:** outline of everything legal YCbCr can reach, next to the legal RGB outline.
+
+### Changed
+- *Twin Peaks* is renamed *Split compare*: OmniScope's Twin Peaks is a diamond-style gamut scope, which our Diamond now covers.
+
 ## [0.9.0] - 2026-12-21
 
 ### Added

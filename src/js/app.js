@@ -2,6 +2,7 @@
 
 import { parseFrame } from "./frame.js";
 import { Views, BUILT_IN_LAYOUTS } from "./views.js";
+import { FaceTracker } from "./facetrack.js";
 import { recycleSamples } from "./samples.js";
 import { SCOPES } from "./scopes/index.js";
 import { Selection, bindSelectionControls } from "./selection.js";
@@ -36,6 +37,9 @@ app.audio = new AudioState(app);
 // Outlines that one scope draws on the Picture panels (the followed face),
 // keyed by the panel state of the scope that owns them.
 app.overlays = new Map();
+// Faces found by the backend, shared by the Picture panel and the Faces scope.
+app.faces = new FaceTracker();
+app.facesOnly = false;
 
 app.selection = new Selection(invoke, () => {
   app.dirty = true;
@@ -72,6 +76,7 @@ new SettingsUI(app, el, {
   stopReference: click("reference-chip"),
   saveLayout: () => app.exporter.saveLayout(app.layout),
   liveMode: () => setLive(!document.body.classList.contains("live")),
+  facesOnly: () => setFacesOnly(!app.facesOnly),
   lutBypass: click("lut-bypass"),
   toggleReadout: click("readout-toggle"),
   help: click("help-toggle"),
@@ -177,6 +182,58 @@ const placeSheets = () => {
 new ResizeObserver(placeSheets).observe(document.querySelector(".toolbar"));
 window.addEventListener("resize", placeSheets);
 placeSheets();
+
+// ---------- faces ----------
+
+/** Faces are looked for while measuring faces only, or while a scope shows them. */
+function facesWanted() {
+  if (app.facesOnly) return true;
+  return app.layout.panels.some((p) => typeof p.scope.usesFaces === "function" ? p.scope.usesFaces(p.settings) : !!p.scope.usesFaces);
+}
+
+let faceSetting = "";
+async function pollFaces() {
+  try {
+    const detect = facesWanted();
+    const small = !!(app.smallFaces && app.smallFaces());
+    const key = `${detect}|${app.facesOnly}|${small}`;
+    if (key !== faceSetting) {
+      await invoke("set_face_detection", { detect, only: app.facesOnly, small });
+      faceSetting = key;
+      if (!detect) {
+        app.faces.clear();
+        app.dirty = true;
+      }
+    }
+    if (detect) {
+      const st = await invoke("get_faces");
+      app.faces.available = true;
+      if (app.faces.update(st)) app.dirty = true;
+    }
+  } catch {
+    // No face detection in this build (the browser preview): Faces falls back to skin areas.
+    app.faces.available = false;
+  }
+  setTimeout(pollFaces, 120);
+}
+pollFaces();
+
+function setFacesOnly(on) {
+  app.facesOnly = on;
+  document.body.classList.toggle("faces-only", on);
+  el("faces-only").setAttribute("aria-pressed", String(on));
+  if (on) app.selection.setTool("none");
+  if (app.selection.sync) app.selection.sync();
+  if (on) {
+    app.notify(
+      app.faces.available
+        ? "Measuring faces only: every scope ignores the rest of the picture. Drawn regions are kept for later."
+        : "Faces only needs face detection, which this build doesn't have.",
+    );
+  }
+  app.dirty = true;
+}
+el("faces-only").addEventListener("click", () => setFacesOnly(!app.facesOnly));
 
 // ---------- live mode: only the scopes ----------
 
@@ -382,7 +439,12 @@ async function pollStatus() {
     }
     el("st-r103").textContent = fmtShare(s.rgbOutsideR103Pct);
     const area = el("st-area");
-    area.textContent = s.selectedPct == null ? "Whole picture" : `${fmtShare(s.selectedPct)} of the picture`;
+    if (app.facesOnly) {
+      const n = app.faces.list.length;
+      area.textContent = n ? `${n === 1 ? "1 face" : `${n} faces`}${s.selectedPct == null ? "" : `, ${fmtShare(s.selectedPct)}`}` : "Faces only: none found";
+    } else {
+      area.textContent = s.selectedPct == null ? "Whole picture" : `${fmtShare(s.selectedPct)} of the picture`;
+    }
     setWarn("st-area", s.selectedPct != null && s.selectedPct === 0);
     setWarn("st-r103", s.rgbOutsideR103Pct > 0);
     updateAudioReadout(s);
