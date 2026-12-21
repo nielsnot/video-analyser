@@ -208,7 +208,8 @@ async function pollFaces() {
     if (detect) {
       const st = await invoke("get_faces");
       app.faces.available = true;
-      if (app.faces.update(st)) app.dirty = true;
+      const hadError = app.faces.error;
+      if (app.faces.update(st) || app.faces.error !== hadError) app.dirty = true;
     }
   } catch {
     // No face detection in this build (the browser preview): Faces falls back to skin areas.

@@ -158,7 +158,11 @@ jobs:
           workspaces: src-tauri
 
       - name: Install Tauri CLI
-        run: npm install
+        run: npm ci
+
+      # The installers are built from exactly the versions in Cargo.lock.
+      - name: Check the Rust dependencies against Cargo.lock
+        run: cargo fetch --locked --manifest-path src-tauri/Cargo.toml
 
       - name: FFmpeg for the installer
         shell: bash
