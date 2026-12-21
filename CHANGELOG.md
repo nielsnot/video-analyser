@@ -13,6 +13,8 @@ for a release from the section with its version number.
 - **Diamond:** outline of everything legal YCbCr can reach, next to the legal RGB outline.
 
 ### Changed
+- **Locked dependencies:** `Cargo.lock` and `package-lock.json` are in the repository; CI and the release build use exactly those versions (`--locked`, `npm ci`), so a release can be rebuilt as it was.
+- If face detection fails, Faces and Faces only say so (with the reason) instead of reporting no face.
 - *Twin Peaks* is renamed *Split compare*: OmniScope's Twin Peaks is a diamond-style gamut scope, which our Diamond now covers.
 
 ## [0.9.0] - 2026-12-21

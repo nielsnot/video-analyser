@@ -118,11 +118,15 @@ export function drawMessage(ctx, w, h, dpr, text) {
   ctx.font = font(dpr, 12);
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  const tw = ctx.measureText(text).width;
+  // Long messages wrap to the panel's width.
+  const lines = wrapText(ctx, text, Math.max(60 * dpr, w - 40 * dpr));
+  const lh = 17 * dpr;
+  const tw = Math.max(...lines.map((l) => ctx.measureText(l).width));
+  const bh = lines.length * lh + 6 * dpr;
   ctx.fillStyle = "rgba(0, 0, 0, 0.85)";
-  ctx.fillRect(w / 2 - tw / 2 - 10 * dpr, h / 2 - 11 * dpr, tw + 20 * dpr, 22 * dpr);
+  ctx.fillRect(w / 2 - tw / 2 - 10 * dpr, h / 2 - bh / 2, tw + 20 * dpr, bh);
   ctx.fillStyle = "#8f8f8f";
-  ctx.fillText(text, w / 2, h / 2);
+  lines.forEach((l, i) => ctx.fillText(l, w / 2, h / 2 + (i - (lines.length - 1) / 2) * lh));
   ctx.restore();
 }
 

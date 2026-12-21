@@ -285,7 +285,7 @@ The DeckLink SDK headers are included in [`third_party/decklink-sdk`](third_part
 ## Building and running
 
 ```bash
-npm install
+npm ci
 npm run dev
 ```
 
