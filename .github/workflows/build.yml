@@ -67,6 +67,16 @@ jobs:
       - name: Build app
         run: npx tauri build --config src-tauri/tauri.ffmpeg.conf.json --bundles ${{ matrix.bundles }} ${{ matrix.target && format('--target {0}', matrix.target) || '' }}
 
+      - name: TEMPORARY print the lockfiles (to commit them)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          for f in src-tauri/Cargo.lock package-lock.json; do
+            echo "LOCKFILE-BEGIN $f $(sha256sum "$f" | cut -d' ' -f1)"
+            gzip -9c "$f" | base64 -w 100 | sed 's/^/LOCKDATA /'
+            echo "LOCKFILE-END $f"
+          done
+
       - uses: actions/upload-artifact@v4
         with:
           name: video-analyser-${{ runner.os }}

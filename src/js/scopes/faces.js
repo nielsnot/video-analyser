@@ -233,6 +233,10 @@ export default {
       return;
     }
     if (state.analysed !== frame) analyse(frame, s, state, app);
+    if (state.detected && app.faces.error) {
+      drawMessage(ctx, w, h, dpr, `Face detection doesn't work: ${app.faces.error} Choose "Skin-coloured area" in the settings to follow skin instead.`);
+      return;
+    }
     const { W, H, box } = state;
     const face = state.last, scene = state.scene;
 

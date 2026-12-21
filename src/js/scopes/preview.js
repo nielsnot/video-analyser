@@ -263,7 +263,9 @@ export default {
       }
     }
     if (app.facesOnly && app.faces && app.faces.available && !app.faces.list.length && frame && frame.preview) {
-      drawMessage(ctx, w, h, dpr, "Faces only: no face in the picture, so nothing is measured");
+      drawMessage(ctx, w, h, dpr, app.faces.error
+        ? `Faces only: face detection doesn't work (${app.faces.error}), so nothing is measured`
+        : "Faces only: no face in the picture, so nothing is measured");
     }
 
     // Outlines from other scopes, such as the face followed by Faces.
