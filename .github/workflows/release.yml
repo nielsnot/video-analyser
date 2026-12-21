@@ -73,8 +73,15 @@ jobs:
           # A release made on the Releases page already exists: add the installers to it.
           existing=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq ".[] | select(.tag_name == \"$TAG\") | .id" | head -n 1)
           if [ -z "$existing" ]; then
-            existing=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .id 2>/dev/null || true)
+            # Not Found is printed as an error body: only use the answer if the call worked.
+            if by_tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .id 2>/dev/null); then
+              existing=$by_tag
+            fi
           fi
+          # A release id is a number; anything else means there is none.
+          case "$existing" in
+            '' | *[!0-9]*) existing="" ;;
+          esac
           if [ -n "$existing" ]; then
             echo "Release for $TAG exists ($existing); adding the installers to it."
             echo "id=$existing" >> "$GITHUB_OUTPUT"
