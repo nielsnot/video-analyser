@@ -1,4 +1,4 @@
-// Twin Peaks: the histograms of two halves of the picture against each other,
+// Split compare: the histograms of two halves of the picture against each other,
 // one pointing up and one pointing down on the same level axis. Handy for a
 // split screen (two cameras side by side on a multiviewer) or to compare the
 // left and right of one shot.
@@ -15,7 +15,9 @@ const B_COLOR = [150, 150, 146];
 export default {
   id: "twinpeaks",
   graticule: true,
-  name: "Twin Peaks",
+  // The id stays "twinpeaks" so saved layouts keep working; the name was
+  // wrong: OmniScope's Twin Peaks is a diamond-style gamut scope (see Diamond).
+  name: "Split compare",
   hint: "Histogram of one half pointing up, the other pointing down",
   help: "The picture is split in two halves (left and right, or top and bottom). The histogram of the first half points up, the second points down, on the same level axis, so you can see at a glance whether two cameras on a split screen expose and balance the same. The text gives the average level of each half and the difference; in RGB mode per channel.",
   quick: [

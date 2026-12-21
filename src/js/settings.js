@@ -33,6 +33,7 @@ export const ACTIONS = [
   ["lutBypass", "Bypass the LUT / LUT on", "u"],
   ["toggleReadout", "Show / hide the side panel", "i"],
   ["liveMode", "Live mode: only the scopes", "shift+v"],
+  ["facesOnly", "Measure only the faces on / off", "shift+f"],
   ["help", "Help", "?"],
 ];
 
@@ -56,6 +57,7 @@ const DEFAULTS = {
   loudnessLayout: "stereo:0",
   loudnessTarget: -23,
   tpLimit: -1,
+  faceSize: "fast",
   readout: { visible: true, hidden: [], order: READOUT_SECTIONS.map(([id]) => id) },
   keys: Object.fromEntries(ACTIONS.map(([id, , key]) => [id, key])),
 };
@@ -177,6 +179,10 @@ export class SettingsUI {
     grat.addEventListener("change", () => this.update({ graticule: grat.value }));
     level.addEventListener("input", () => this.update({ graticuleLevel: Number(level.value) }));
     large.addEventListener("change", () => this.update({ largeButtons: large.checked }));
+    const faceSize = el("set-face-size");
+    faceSize.value = this.s.faceSize || "fast";
+    faceSize.addEventListener("change", () => this.update({ faceSize: faceSize.value }));
+    this.app.smallFaces = () => this.s.faceSize === "small";
     const textScale = el("set-text-scale");
     textScale.value = String(this.s.textScale);
     textScale.addEventListener("change", () => this.update({ textScale: Number(textScale.value) }));
@@ -375,7 +381,7 @@ export function renderSignalPath(container, app) {
     ["Capture", "10-bit Y'CbCr 4:2:2 (v210), untouched code values"],
     ["Recording", s.recording ? `Recording the untouched signal to ${s.recording.path}` : "Not recording"],
     ["LUT for measurements", lut && lut.measure ? lut.name : "None"],
-    ["Measured area", sel && sel.active ? `${sel.shapes.length} region(s)${sel.qualifier.enabled ? " and the qualifier" : ""}` : "Whole picture"],
+    ["Measured area", app.facesOnly ? "Faces only" : sel && sel.active ? `${sel.shapes.length} region(s)${sel.qualifier.enabled ? " and the qualifier" : ""}` : "Whole picture"],
     ["Colour matrix", s.matrix || "–"],
     ["Scopes", "Waveform, vectorscope and histograms at full resolution; colour scopes on a 640 × 360 sample"],
     ["Picture", lut && lut.view ? `Preview with LUT ${lut.name}` : "Preview without LUT"],

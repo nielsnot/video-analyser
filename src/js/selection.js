@@ -143,12 +143,19 @@ export function bindSelectionControls(sel, el) {
 
   const sync = () => {
     const editing = document.body.classList.contains("editing");
+    const facesOnly = document.body.classList.contains("faces-only");
     rectBtn.setAttribute("aria-pressed", String(sel.tool === "rect"));
     ellipseBtn.setAttribute("aria-pressed", String(sel.tool === "ellipse"));
-    rectBtn.disabled = editing;
-    ellipseBtn.disabled = editing;
-    for (const b of [rectBtn, ellipseBtn]) b.title = editing ? "Not available while editing the layout" : b.dataset.title || b.title;
-    clearBtn.disabled = editing || sel.shapes.length === 0;
+    rectBtn.disabled = editing || facesOnly;
+    ellipseBtn.disabled = editing || facesOnly;
+    for (const b of [rectBtn, ellipseBtn]) {
+      b.title = editing
+        ? "Not available while editing the layout"
+        : facesOnly
+          ? "Not used while measuring faces only"
+          : b.dataset.title || b.title;
+    }
+    clearBtn.disabled = editing || facesOnly || sel.shapes.length === 0;
     qualBtn.setAttribute("aria-pressed", String(sel.qualifier.enabled));
     for (const input of sheet.querySelectorAll("[data-q]")) {
       const key = input.dataset.q;

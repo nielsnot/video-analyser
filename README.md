@@ -113,12 +113,12 @@ Video Analyser is the standalone successor to [obs-video-analyser](https://githu
 *Colour bars in the CIE diagram, diamond, Sat/Lum and channel plot, plus a line plot of the line marked on the picture.*
 
 - **CIE diagram:** the picture's colours in CIE 1931 xy or CIE 1976 u'v', with the spectral locus, D65, the Planckian locus (2000–10000 K) and gamut triangles for Rec. 709, DCI-P3, Rec. 2020, ACES AP0 / AP1, ProPhoto RGB and Adobe RGB.
-- **Diamond:** B against G (upper) and R against G (lower), with the legal RGB gamut and the EBU R103 tolerance as outlines.
+- **Diamond:** B against G (upper) and R against G (lower), with the legal RGB gamut and the EBU R103 tolerance as outlines, and a dotted outline of everything legal YCbCr can reach: trace between the two outlines is valid YCbCr that turns into illegal RGB (the gamut check of "diamond style" scopes such as OmniScope's Twin Peaks).
 - **Sat/Lum:** saturation against luma, with an adjustable saturation limit.
 - **Channel plot:** R/G, R/B, G/B, Y/Cb, Y/Cr or Cr/Cb, with the legal range and the R103 tolerance as boxes.
 - **Line plot:** luma, RGB or YCbCr along one picture line at full resolution; the line is shown on the picture panels.
 - **Neutral:** how far the greys are from neutral, from black to white. Only near-grey pixels count; R − G and B − G are plotted per luma level, with a tolerance band and the cast of the shadows, mid-tones and highlights in words (for example "cool, R −2.8 B +3.5").
-- **Twin Peaks:** the histograms of two halves of the picture (left/right or top/bottom), one pointing up and one down, with the average of each half and the difference. Handy for two cameras side by side on a split screen.
+- **Split compare:** the histograms of two halves of the picture (left/right or top/bottom), one pointing up and one down, with the average of each half and the difference. Handy for two cameras side by side on a split screen.
 - **Vectorscope line trace:** instead of one dot per pixel, every pixel can be connected to its neighbour with a line in their own colours. Smooth areas glow, edges between colours show as thin streaks, so you see how the colours in the picture flow into each other. A **colour ring** around the scale shows which hue belongs to each direction.
 - **Vectorscope projections and layouts:** besides Cb/Cr, an HSV hue/saturation projection and an opponent-colour projection (R−G against Y−B); layouts as a full circle, upper half, skin quadrant or a rectangle with a grid.
 
@@ -172,7 +172,8 @@ All colour scopes use a 640 × 360 sample of the picture and respect the regions
 
 ![Skin analysis of the largest skin area, 3D waveform, Lab space and histogram over time](docs/faces-and-terrain.png)
 
-- **Faces:** **follows a face** (a skin-coloured area, tracked smoothly from frame to frame) and outlines it on the Picture panel; click another skin area in the small picture to follow that one. It can also take the largest skin area or the first region you drew. Shows a close-up with its levels: median and P10–P90 luma, highlights above 95 %, hue relative to the skin tone line and saturation, next to the same numbers for the whole scene, plus plain-language advice. **Store face** keeps the values and a picture of the face as A, B, ...: click one to see it next to the live face with the difference for every value. The face is followed at the full frame rate, also when the scope itself updates less often. This is colour-based, not a face recognition model, so a skin-coloured wall counts too; draw a region over the face to be sure.
+- **Faces:** faces are found by a **face detector** ([YuNet](third_party/yunet), built in), several at once, a few times a second. **Click a head** in the Picture panel or in the small picture to follow that face; it stays followed while it moves and when it is missed for a moment. Only the **skin** is measured: skin-coloured pixels inside the face's oval, without the eyes and the mouth. It can also take the largest face, the first region you drew, or (without face detection) a skin-coloured area. Shows a close-up with its levels: median and P10–P90 luma, highlights above 95 %, hue relative to the skin tone line and saturation, next to the same numbers for the whole scene, plus plain-language advice. **Store face** keeps the values and a picture of the face as A, B, ...: click one to see it next to the live face with the difference for every value. Detected faces are outlined on the Picture panel; the followed one is labelled.
+- **Faces only** (toolbar, Shift+F): every scope measures only the faces in the picture and ignores the rest. Drawn regions are kept for later; with no face in the picture nothing is measured. The side panel shows how many faces are measured.
 - **Colour chart, for matching cameras:** point camera A at any chart with coloured and grey patches. The chart is **found automatically**, whatever its number of patches, and followed when it moves (or drag the four corners yourself). Press **Store chart**, switch to camera B, and every live patch is compared with the same patch in the stored chart:
   - **colour vectors:** per patch an arrow from where camera B puts it to where camera A had it;
   - **levels:** the brightness of every patch on camera B against camera A, with the fitted line;
@@ -468,7 +469,7 @@ video-analyser/
 
 ## Known limitations
 
-- **Not yet verified on real hardware.** The capture code follows the SDK documentation and compiles against the real SDK headers on all three platforms, but it has not run against a device yet.
+- **Recording not yet verified on real hardware.** Capture and the scopes have been checked with an UltraStudio Recorder 3G; recording with the bundled FFmpeg still has to be tried on it.
 - **Exclusive device access.** The app cannot share an input with OBS at the same time; this is a DeckLink limitation.
 - **Requires format detection.** Devices without automatic input format detection (such as the older Intensity Shuttle) are refused; choosing the format by hand is not possible yet.
 - **8-bit sources** are captured as v210 too. The values are correct; the extra precision is just zero bits.
@@ -479,7 +480,7 @@ video-analyser/
 - **Recorded audio is AAC** (256 kbit/s per stereo pair), not PCM.
 - **Snapshots are kept in memory** until the app closes; a snapshot's PNG is the 640-pixel-wide preview.
 - **Recording uses software encoders** (x264, x265); hardware encoders are not used yet. The bundled FFmpeg makes the installers about 80 MB bigger (macOS: about 160 MB, one copy per processor type).
-- **Faces is colour-based:** it follows a skin-coloured area, not a detected face.
+- **Face detection** finds faces from about 60 pixels tall in an HD picture; set **Face detection: Also small faces** in Settings for wide shots (about four times slower). Side-on faces can be missed. It runs a few times a second, so a fast-moving face is outlined slightly behind.
 - **Snaps live in the scope:** they are kept while the app is open, not saved to disk.
 - **The timecode is the time of day,** not timecode embedded in the SDI signal (RP 188 / VITC).
 - **Copy image** depends on clipboard support in the system web view; if it isn't available, use Save as PNG.
