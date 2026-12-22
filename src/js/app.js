@@ -5,7 +5,7 @@ import { Views, BUILT_IN_LAYOUTS } from "./views.js";
 import { FaceTracker } from "./facetrack.js";
 import { recycleSamples } from "./samples.js";
 import { SCOPES } from "./scopes/index.js";
-import { Selection, bindSelectionControls } from "./selection.js";
+import { Selection, bindSelectionControls, PARTS } from "./selection.js";
 import { Tools } from "./tools.js";
 import { Exporter } from "./exporter.js";
 import { SettingsUI, renderSignalPath } from "./settings.js";
@@ -291,8 +291,10 @@ async function pollFaces() {
   try {
     const detect = facesWanted();
     const small = !!(app.smallFaces && app.smallFaces());
-    const key = `${detect}|${app.facesOnly}|${small}`;
+    const part = app.autoPart ? app.autoPart() : "skin";
+    const key = `${detect}|${app.facesOnly}|${small}|${part}`;
     if (key !== faceSetting) {
+      await invoke("set_auto_part", { part }).catch(() => {});
       await invoke("set_face_detection", { detect, only: app.facesOnly, small });
       faceSetting = key;
       if (!detect) {
@@ -314,6 +316,11 @@ async function pollFaces() {
 }
 pollFaces();
 
+const partText = () => (PARTS[app.autoPart ? app.autoPart() : "skin"] || "the faces").toLowerCase();
+app.onAutoPart = () => {
+  if (app.facesOnly) app.notify(`Faces only: measuring ${partText()}.`);
+};
+
 function setFacesOnly(on) {
   app.facesOnly = on;
   document.body.classList.toggle("faces-only", on);
@@ -323,7 +330,7 @@ function setFacesOnly(on) {
   if (on) {
     app.notify(
       app.faces.available
-        ? "Measuring faces only: every scope ignores the rest of the picture. Drawn regions are kept for later."
+        ? `Faces only: measuring ${partText()}; every scope ignores the rest. Choose skin, hair, clothing or background in Settings. Drawn regions are kept for later.`
         : "Faces only needs face detection, which this build doesn't have.",
     );
   }
@@ -549,7 +556,9 @@ async function pollStatus() {
     const area = el("st-area");
     if (app.facesOnly) {
       const n = app.faces.list.length;
-      area.textContent = n ? `${n === 1 ? "1 face" : `${n} faces`}${s.selectedPct == null ? "" : `, ${fmtShare(s.selectedPct)}`}` : "Faces only: none found";
+      const part = app.autoPart ? app.autoPart() : "skin";
+      const what = part === "skin" ? (n === 1 ? "1 face" : `${n} faces`) : `${part[0].toUpperCase()}${part.slice(1)} of ${n === 1 ? "1 person" : `${n} people`}`;
+      area.textContent = n ? `${what}${s.selectedPct == null ? "" : `, ${fmtShare(s.selectedPct)}`}` : "Faces only: none found";
     } else {
       area.textContent = s.selectedPct == null ? "Whole picture" : `${fmtShare(s.selectedPct)} of the picture`;
     }

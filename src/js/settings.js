@@ -2,6 +2,7 @@
 // and the help sheet with the signal path.
 
 import { COLORS, TEXT, GRAT } from "./scopes/common.js";
+import { makeBackup, restoreBackup } from "./backup.js";
 
 const KEY = "videoAnalyser.settings.v1";
 
@@ -35,7 +36,7 @@ export const ACTIONS = [
   ["lutBypass", "Bypass the LUT / LUT on", "u"],
   ["toggleReadout", "Show / hide the side panel", "i"],
   ["liveMode", "Live mode: only the scopes", "shift+v"],
-  ["facesOnly", "Measure only the faces on / off", "shift+f"],
+  ["facesOnly", "Faces only on / off (measures the part chosen in Settings)", "shift+f"],
   ["help", "Help", "?"],
 ];
 
@@ -185,6 +186,14 @@ export class SettingsUI {
     faceSize.value = this.s.faceSize || "fast";
     faceSize.addEventListener("change", () => this.update({ faceSize: faceSize.value }));
     this.app.smallFaces = () => this.s.faceSize === "small";
+    const autoPart = el("set-auto-part");
+    autoPart.value = this.s.autoPart || "skin";
+    autoPart.addEventListener("change", () => {
+      this.update({ autoPart: autoPart.value });
+      this.app.dirty = true;
+      if (this.app.onAutoPart) this.app.onAutoPart();
+    });
+    this.app.autoPart = () => this.s.autoPart || "skin";
     const textScale = el("set-text-scale");
     textScale.value = String(this.s.textScale);
     textScale.addEventListener("change", () => this.update({ textScale: Number(textScale.value) }));
@@ -219,6 +228,32 @@ export class SettingsUI {
       h2.append(btn);
     }
     this.renderReadoutList();
+    // Backup and restore (backup.js).
+    el("backup-save").addEventListener("click", async () => {
+      const name = `Video Analyser settings ${new Date().toISOString().slice(0, 10)}.json`;
+      try {
+        const info = await this.app.invoke("build_info").catch(() => ({}));
+        const path = await this.app.invoke("save_text_file", { name, contents: makeBackup(info.version || "") });
+        this.app.notify(`Settings backed up: ${path}`);
+      } catch (e) {
+        this.app.notify(`Could not save the backup: ${e}`, { error: true });
+      }
+    });
+    const file = el("backup-file");
+    el("backup-restore").addEventListener("click", () => file.click());
+    file.addEventListener("change", async () => {
+      const f = file.files && file.files[0];
+      file.value = "";
+      if (!f) return;
+      try {
+        const n = restoreBackup(await f.text());
+        this.app.notify(`Restored ${n} parts of the backup; reloading…`);
+        setTimeout(() => location.reload(), 700);
+      } catch (e) {
+        this.app.notify(e.message || String(e), { error: true });
+      }
+    });
+
     el("settings-reset").addEventListener("click", () => {
       this.s = structuredClone(DEFAULTS);
       saveSettings(this.s);
@@ -388,7 +423,7 @@ export function renderSignalPath(container, app) {
     ["Capture", "10-bit Y'CbCr 4:2:2 (v210), untouched code values"],
     ["Recording", s.recording ? `Recording the untouched signal to ${s.recording.path}` : "Not recording"],
     ["LUT for measurements", lut && lut.measure ? lut.name : "None"],
-    ["Measured area", app.facesOnly ? "Faces only" : sel && sel.active ? `${sel.shapes.length} region(s)${sel.qualifier.enabled ? " and the qualifier" : ""}` : "Whole picture"],
+    ["Measured area", app.facesOnly ? `Faces only: ${(app.autoPart ? app.autoPart() : "skin")}` : sel && sel.active ? `${sel.shapes.length} region(s)${sel.qualifier.enabled ? " and the qualifier" : ""}` : "Whole picture"],
     ["Colour matrix", s.matrix || "–"],
     ["Scopes", "Waveform, vectorscope and histograms at full resolution; colour scopes on a 640 × 360 sample"],
     ["Picture", lut && lut.view ? `Preview with LUT ${lut.name}` : "Preview without LUT"],

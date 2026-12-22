@@ -391,6 +391,7 @@ body.drawing .panel-body canvas { cursor: crosshair; }
 .sheet-head .check { color: var(--text); font-weight: 600; }
 .sheet-help { color: var(--text-dim); font-size: 12px; margin: 8px 0; max-width: 60ch; }
 .sheet-foot { display: flex; justify-content: flex-end; gap: 8px; }
+.sheet-foot-start { justify-content: flex-start; margin-bottom: 10px; }
 
 .qual-grid {
   display: grid;

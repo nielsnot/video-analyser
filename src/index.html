@@ -207,6 +207,13 @@
           <option value="fast">Fast (faces from about 60 pixels tall in HD)</option>
           <option value="small">Also small faces (slower, for wide shots)</option>
         </select>
+        <span>Faces only measures</span>
+        <select id="set-auto-part" title="What Faces only (Shift+F) measures, found from the faces in the picture">
+          <option value="skin">Skin (the faces)</option>
+          <option value="hair">Hair (above each face)</option>
+          <option value="clothing">Clothing (below each chin)</option>
+          <option value="background">Background (all but the people)</option>
+        </select>
         <span>Loudness of</span>
         <select id="set-loudness-layout"></select>
         <span>Loudness target</span>
@@ -228,6 +235,8 @@
       <div id="readout-list" class="readout-list"></div>
       <div class="sheet-row"><strong>Keyboard shortcuts</strong><span class="hint-inline">Click a key to change it; hold Shift for a Shift combination.</span></div>
       <div id="shortcut-list" class="shortcut-list"></div>
+      <div class="sheet-row"><strong>Backup</strong><span class="hint-inline">Settings, views and their scopes, saved layouts, pins and recording options, as one file.</span></div>
+      <div class="sheet-foot sheet-foot-start"><button id="backup-save">Back up to a file</button><button id="backup-restore">Restore from a file…</button><input id="backup-file" type="file" accept=".json,application/json" hidden /></div>
       <div class="sheet-foot"><button id="save-layout-png">Save the whole layout as PNG</button><button id="settings-reset">Reset all settings</button></div>
     </div>
 

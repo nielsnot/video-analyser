@@ -55,6 +55,82 @@ impl Selection {
     }
 }
 
+/// Which part of the people to measure automatically (from detected faces).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// The faces themselves (ellipses inside the face boxes).
+    Skin = 0,
+    /// The hair: a cap above each face.
+    Hair = 1,
+    /// The clothing: an area below each chin, about two face widths wide.
+    Clothing = 2,
+    /// Everything except the people (face, hair and upper body).
+    Background = 3,
+}
+
+impl Part {
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Part::Hair,
+            2 => Part::Clothing,
+            3 => Part::Background,
+            _ => Part::Skin,
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "skin" => Part::Skin,
+            "hair" => Part::Hair,
+            "clothing" => Part::Clothing,
+            "background" => Part::Background,
+            _ => return None,
+        })
+    }
+}
+
+/// Regions for a part of the people, from face boxes `(x, y, w, h)` in
+/// fractions of the picture. The proportions are rough on purpose: they
+/// follow a head and shoulders shot, which is what you match cameras on.
+/// With no face nothing is measured (one region outside the picture).
+pub fn person_regions(faces: &[(f32, f32, f32, f32)], part: Part) -> (Vec<Shape>, Vec<Vec<(f32, f32)>>) {
+    let nothing = || (vec![Shape { ellipse: false, x0: -1.0, y0: -1.0, x1: -1.0, y1: -1.0 }], vec![]);
+    if faces.is_empty() {
+        return nothing();
+    }
+    let clamp = |v: f32| v.clamp(0.0, 1.0);
+    match part {
+        Part::Skin => (faces.iter().map(|&(x, y, w, h)| Shape { ellipse: true, x0: x, y0: y, x1: x + w, y1: y + h }).collect(), vec![]),
+        Part::Hair => (
+            faces
+                .iter()
+                .map(|&(x, y, w, h)| Shape { ellipse: true, x0: x + 0.04 * w, y0: clamp(y - 0.42 * h), x1: x + 0.96 * w, y1: y + 0.06 * h })
+                .collect(),
+            vec![],
+        ),
+        Part::Clothing => (
+            faces
+                .iter()
+                .map(|&(x, y, w, h)| Shape { ellipse: false, x0: clamp(x - 0.55 * w), y0: clamp(y + 1.3 * h), x1: clamp(x + 1.55 * w), y1: clamp(y + 2.8 * h) })
+                .filter(|s| s.y1 > s.y0 && s.x1 > s.x0)
+                .collect(),
+            vec![],
+        ),
+        Part::Background => {
+            // The whole picture with a hole per person (head and upper body
+            // down to the bottom of the picture). One outline with the holes
+            // joined at the corner; the even-odd fill leaves them out.
+            let mut pts = vec![(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0), (0.0, 0.0)];
+            for &(x, y, w, h) in faces {
+                let (x0, x1) = (clamp(x - 0.7 * w), clamp(x + 1.7 * w));
+                let y0 = clamp(y - 0.5 * h);
+                pts.extend([(x0, y0), (x0, 1.0), (x1, 1.0), (x1, y0), (x0, y0), (0.0, 0.0)]);
+            }
+            (vec![], vec![pts])
+        }
+    }
+}
+
 /// Unclamped YCbCr codes for normalised RGB.
 fn rgb_to_ycbcr_f(r: f64, g: f64, b: f64, m: Matrix) -> (f64, f64, f64) {
     let (kr, kb) = m.kr_kb();
@@ -305,6 +381,32 @@ mod tests {
         // Fewer than three points is no region at all.
         let none = Selection { shapes: vec![], polygons: vec![vec![(0.1, 0.1), (0.9, 0.9)]], qualifier: None };
         assert!(!none.is_active());
+    }
+
+    #[test]
+    fn person_parts() {
+        let face = [(0.4, 0.2, 0.2, 0.2)];
+        let z = vec![512; 100];
+        let mut keep = vec![false; 100];
+        let count = |shapes: Vec<Shape>, polygons: Vec<Vec<(f32, f32)>>, line: usize, keep: &mut Vec<bool>| {
+            let s = Selector::new(&Selection { shapes, polygons, qualifier: None }, 100, 100, None);
+            s.line_keep(line, &z, &z, &z, keep)
+        };
+        // Hair sits above the face, clothing below the chin.
+        let (s, p) = person_regions(&face, Part::Hair);
+        assert!(count(s.clone(), p.clone(), 15, &mut keep) > 0 && count(s, p, 35, &mut keep) == 0);
+        let (s, p) = person_regions(&face, Part::Clothing);
+        assert!(count(s.clone(), p.clone(), 30, &mut keep) == 0 && count(s, p, 60, &mut keep) > 30);
+        // Background: everything left and right of the person, all of the top.
+        let (s, p) = person_regions(&face, Part::Background);
+        assert_eq!(count(s.clone(), p.clone(), 5, &mut keep), 100);
+        let n = count(s, p, 60, &mut keep);
+        // The person is 0.26 .. 0.74 wide: 48 pixels left out.
+        assert!((50..=54).contains(&n), "n {n}");
+        assert!(keep[10] && !keep[50] && keep[90]);
+        // No face: nothing measured.
+        let (s, p) = person_regions(&[], Part::Background);
+        assert_eq!(count(s, p, 50, &mut keep), 0);
     }
 
     #[test]

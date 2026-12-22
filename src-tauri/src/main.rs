@@ -534,6 +534,14 @@ fn set_face_detection(state: State<'_, AppState>, detect: bool, only: bool, smal
     state.shared.small_faces.store(small, Ordering::Relaxed);
 }
 
+/// What Faces only measures: "skin", "hair", "clothing" or "background".
+#[tauri::command]
+fn set_auto_part(state: State<'_, AppState>, part: String) -> Result<(), String> {
+    let p = crate::selection::Part::from_name(&part).ok_or_else(|| format!("Unknown part: {part}"))?;
+    state.shared.auto_part.store(p as u8, Ordering::Relaxed);
+    Ok(())
+}
+
 /// The faces found in the latest preview, in fractions of the picture.
 #[tauri::command]
 fn get_faces(state: State<'_, AppState>) -> pipeline::FaceState {
@@ -575,6 +583,7 @@ fn main() {
             set_audio_options,
             reset_loudness,
             set_face_detection,
+            set_auto_part,
             get_faces
         ])
         .on_window_event(|window, event| {
