@@ -1,5 +1,6 @@
 // Shared helpers for scope drawing.
 
+import { HDR, fmtNits } from "../hdr.js";
 export const BLACK = 64; // 10-bit code for 0 %
 export const WHITE = 940; // 10-bit code for 100 %
 export const MIN_CODE = 4; // lowest code a 10-bit signal can carry (-6.8 %)
@@ -55,6 +56,9 @@ export const SCALES = {
   mv: { name: "mV", fmt: (p) => signed(Math.round(p * 7)) },
   b8: { name: "8-bit", fmt: (p) => `${Math.round(pctToCode(p) / 4)}` },
   b10: { name: "10-bit", fmt: (p) => `${Math.round(pctToCode(p))}` },
+  // HDR: display luminance in cd/m² (nits) through the PQ or HLG curve.
+  pq: { name: "nits", hdr: "pq", fmt: (p) => fmtNits(HDR.pq.nits(p / 100)) },
+  hlg: { name: "nits", hdr: "hlg", fmt: (p) => fmtNits(HDR.hlg.nits(p / 100)) },
 };
 
 export const GRID_LEVELS = [0, 10, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90, 100];

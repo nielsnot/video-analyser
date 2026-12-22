@@ -7,6 +7,7 @@ import {
   matrixIdFromName,
 } from "./common.js";
 import { pins, valuesAt, drawPinMark, drawTag } from "../pins.js";
+import { HDR, HDR_TARGETS, fmtNits } from "../hdr.js";
 
 const CHANNEL_SETS = {
   luma: [CH.Y],
@@ -27,7 +28,7 @@ export default {
     "grat",
     { key: "channels", label: "Show", seg: true, short: { luma: "Y", rgb: "RGB", chroma: "CbCr", yuv: "YCbCr", yrgb: "YRGB" } },
     { key: "arrangement", label: "Layout", when: (s) => s.channels !== "luma" },
-    { key: "scale", label: "Scale", seg: true, short: { pct: "%", ire: "IRE", mv: "mV", b8: "8-bit", b10: "10-bit" } },
+    { key: "scale", label: "Scale", seg: true, short: { pct: "%", ire: "IRE", mv: "mV", b8: "8-bit", b10: "10-bit", pq: "PQ", hlg: "HLG" } },
   ],
   name: "Waveform",
   help: "Signal level (vertical) against horizontal position in the picture. 0 % is black (code 64), 100 % is white (code 940); the tinted zones above and below are super-whites and super-blacks, drawn in the warning colour. Dashed lines: EBU R103 tolerance (−5 % / 105 %) and the absolute limits (−7 % / 109 %). Mark (in the bar that appears while hovering) places a level marker; right-click a marker to remove it. Double-click to fill the window.",
@@ -42,6 +43,7 @@ export default {
     highlight: true,
     r103: true,
     peaks: false,
+    hold: 0,
     edgeHistogram: false,
     markers: [],
     showReference: true,
@@ -49,7 +51,8 @@ export default {
   options: [
     { key: "channels", label: "Channels", type: "select", choices: [["luma", "Luma (Y)"], ["rgb", "RGB"], ["chroma", "Chroma (Cb/Cr)"], ["yuv", "YCbCr"], ["yrgb", "YRGB"]] },
     { key: "arrangement", label: "Arrangement", type: "select", choices: [["parade", "Parade"], ["overlay", "Overlay"], ["stack", "Stack"]] },
-    { key: "scale", label: "Scale", type: "select", choices: [["pct", "Percent"], ["ire", "IRE"], ["mv", "Millivolts"], ["b8", "8-bit codes"], ["b10", "10-bit codes"]] },
+    { key: "scale", label: "Scale", type: "select", choices: [["pct", "Percent"], ["ire", "IRE"], ["mv", "Millivolts"], ["b8", "8-bit codes"], ["b10", "10-bit codes"], ["pq", "HDR PQ (nits)"], ["hlg", "HDR HLG (nits, 1000-nit display)"]] },
+    { key: "hdrTargets", label: "HDR reference levels (BT.2408: 18 % grey, reference white)", type: "check", when: (s) => s.scale === "pq" || s.scale === "hlg" },
     { key: "ruler", label: "Pixel ruler along the top", type: "check" },
     { key: "cursor", label: "Value under the mouse", type: "check" },
     { key: "gain", label: "Trace brightness", type: "range", min: 0.3, max: 4, step: 0.1 },
@@ -57,6 +60,7 @@ export default {
     { key: "highlight", label: "Highlight out-of-range trace", type: "check" },
     { key: "r103", label: "EBU R103 lines (-5 % / 105 %)", type: "check" },
     { key: "peaks", label: "Min / max lines per channel", type: "check" },
+    { key: "hold", label: "Peak hold: the highest and lowest level per column, held for", type: "select", choices: [[0, "Off"], [1, "1 second"], [3, "3 seconds"], [10, "10 seconds"], [-1, "Until changed (reset: switch off and on)"]] },
     { key: "edgeHistogram", label: "Histogram along the edge", type: "check" },
     { key: "showReference", label: "Show the reference snapshot in pink", type: "check" },
     { label: "Mark (in the bar at the bottom while hovering) places a level marker; right-click a marker to remove it.", type: "heading" },
@@ -192,6 +196,16 @@ export default {
       }
     });
 
+    const hold = Number(s.hold) || 0;
+    if (hold && frame) {
+      channels.forEach((c, i) => {
+        const wf = frame.wf[c];
+        if (!wf) return;
+        const env = updateHold(state, c, wf, hold, isNew);
+        drawHold(ctx, rects[i], env, c, dpr);
+      });
+    } else if (state.hold) state.hold = null;
+
     if (s.peaks && frame) {
       channels.forEach((c, i) => {
         const range = frame.ranges[c];
@@ -307,8 +321,80 @@ function drawCursor(ctx, state, rects, s, dpr, width) {
   const scale = SCALES[s.scale] || SCALES.pct;
   const pct = Math.round(((hit.code - 64) / 876) * 1000) / 10;
   const px = width ? `   x ${Math.round(((c.x - r.x) / r.w) * width)}` : "";
-  const unit = { pct: "", ire: " IRE", mv: " mV", b8: " (8-bit)", b10: " (10-bit)" }[s.scale] ?? "";
+  const unit = { pct: "", ire: " IRE", mv: " mV", b8: " (8-bit)", b10: " (10-bit)", pq: " nits (PQ)", hlg: " nits (HLG)" }[s.scale] ?? "";
   drawTag(ctx, `${scale.fmt(pct)}${unit}${px}`, c.x + 12 * dpr, c.y - 22 * dpr, dpr, font, { bounds: r });
+}
+
+/**
+ * Peak hold: per waveform column the highest and lowest code with any trace,
+ * held for `seconds` (or until switched off, -1) and then following the
+ * signal again.
+ */
+function updateHold(state, c, wf, seconds, isNew) {
+  const { cols, rows, data } = wf;
+  if (!state.hold) state.hold = {};
+  let env = state.hold[c];
+  if (!env || env.cols !== cols || env.seconds !== seconds) {
+    env = state.hold[c] = { cols, seconds, hi: new Float32Array(cols).fill(-1), lo: new Float32Array(cols).fill(2000), hiAt: new Float64Array(cols), loAt: new Float64Array(cols) };
+  }
+  if (!isNew) return env;
+  const now = performance.now();
+  const life = seconds < 0 ? Infinity : seconds * 1000;
+  const step = 1024 / rows;
+  for (let x = 0; x < cols; x++) {
+    let top = -1, bottom = -1;
+    for (let r = 0; r < rows; r++) {
+      if (data[r * cols + x]) {
+        top = r;
+        break;
+      }
+    }
+    if (top < 0) continue;
+    for (let r = rows - 1; r >= top; r--) {
+      if (data[r * cols + x]) {
+        bottom = r;
+        break;
+      }
+    }
+    const hi = 1023 - top * step, lo = 1023 - bottom * step;
+    if (hi >= env.hi[x] || now - env.hiAt[x] > life) {
+      env.hi[x] = hi;
+      env.hiAt[x] = now;
+    }
+    if (lo <= env.lo[x] || now - env.loAt[x] > life) {
+      env.lo[x] = lo;
+      env.loAt[x] = now;
+    }
+  }
+  return env;
+}
+
+function drawHold(ctx, r, env, c, dpr) {
+  const line = (arr, valid) => {
+    ctx.beginPath();
+    let on = false;
+    for (let x = 0; x < env.cols; x++) {
+      const v = arr[x];
+      if (!valid(v)) {
+        on = false;
+        continue;
+      }
+      const px = r.x + ((x + 0.5) / env.cols) * r.w;
+      const py = codeY(r, clampCode(v));
+      if (on) ctx.lineTo(px, py);
+      else ctx.moveTo(px, py);
+      on = true;
+    }
+    ctx.stroke();
+  };
+  ctx.save();
+  ctx.lineWidth = 1.25 * dpr;
+  const [cr, cg, cb] = COLORS.channel[c];
+  ctx.strokeStyle = `rgba(${Math.round((cr + 255) / 2)},${Math.round((cg + 255) / 2)},${Math.round((cb + 255) / 2)},0.9)`;
+  line(env.hi, (v) => v >= 0);
+  ctx.strokeStyle = `rgba(${cr},${cg},${cb},0.55)`;
+  line(env.lo, (v) => v < 2000);
+  ctx.restore();
 }
 
 function drawMarkers(ctx, rects, s, dpr) {
@@ -376,8 +462,48 @@ function drawZones(ctx, r) {
   ctx.fillRect(r.x, bottom, r.w, r.y + r.h - bottom);
 }
 
+/** Grid for the HDR scales: lines at round luminances, labelled in nits. */
+function drawHdrGraticule(ctx, r, s, dpr, labels, curve) {
+  const c = HDR[curve];
+  ctx.font = font(dpr, 10);
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+  for (const n of c.grid) {
+    const y = codeY(r, pctToCode(c.signal(n) * 100));
+    const major = c.major.includes(n);
+    hline(ctx, r.x, r.x + r.w, y, major ? COLORS.gridMajor : COLORS.grid);
+    if (labels && (major || r.h > 200 * dpr)) {
+      ctx.fillStyle = COLORS.label;
+      ctx.fillText(fmtNits(n), r.x - 6 * dpr, y);
+    }
+  }
+  for (const p of [0, 100]) hline(ctx, r.x, r.x + r.w, codeY(r, pctToCode(p)), COLORS.gridLimit);
+  if (labels) {
+    ctx.fillStyle = COLORS.label;
+    ctx.fillText("0", r.x - 6 * dpr, codeY(r, pctToCode(0)));
+  }
+  if (s.hdrTargets !== false) {
+    // BT.2408 reference levels, as on a camera shading monitor.
+    ctx.textAlign = "left";
+    ctx.textBaseline = "bottom";
+    for (const t of HDR_TARGETS) {
+      const sig = c.signal(t.nits);
+      const y = codeY(r, pctToCode(sig * 100));
+      hline(ctx, r.x, r.x + r.w, y, "rgba(120, 200, 255, 0.75)", [10 * dpr, 4 * dpr]);
+      if (labels && r.h > 100 * dpr) {
+        ctx.fillStyle = "rgba(140, 210, 255, 0.95)";
+        ctx.fillText(`${t.label} ${t.nits} nits (${Math.round(sig * 100)} %)`, r.x + 6 * dpr, y - 2 * dpr);
+      }
+    }
+  }
+  for (const code of [MAX_CODE, MIN_CODE]) {
+    hline(ctx, r.x, r.x + r.w, codeY(r, code), COLORS.limit, [3 * dpr, 3 * dpr]);
+  }
+}
+
 function drawGraticule(ctx, r, s, dpr, labels) {
   const scale = SCALES[s.scale] || SCALES.pct;
+  if (scale.hdr) return drawHdrGraticule(ctx, r, s, dpr, labels, scale.hdr);
   ctx.font = font(dpr, 10);
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";

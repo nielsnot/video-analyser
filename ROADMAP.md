@@ -91,8 +91,8 @@ Each phase is released and tested before the next one starts.
 - [x] Readout under the cursor and colour pins
 - [x] Polygon regions and guides (safe areas, thirds, centre cross)
 - [x] QC and shot evaluator
-- [ ] HDR (HLG/PQ)
-- [ ] IRE scale and peak hold on the waveform
+- [x] HDR (HLG/PQ)
+- [x] IRE scale and peak hold on the waveform
 - [ ] Automatic selection (skin, hair, clothing, background)
 - [ ] Backup and restore of settings
 
