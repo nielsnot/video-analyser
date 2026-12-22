@@ -6,6 +6,8 @@ for a release from the section with its version number.
 ## [Unreleased]
 
 ### Added
+- **HDR:** waveform scales in nits for PQ and HLG (BT.2100), with the BT.2408 reference levels (18 % grey, reference white) as targets, and two HDR test patterns (HLG and PQ bars in BT.2020; choosing one sets the matrix to Rec. 2020).
+- **Peak hold** in the waveform: the highest and lowest level per column, held for 1, 3 or 10 seconds or until switched off.
 - **QC** scope: continuous checks of signal, luma range and RGB gamut (EBU R 103), black picture, loudness and true peak (EBU R 128) and audio silence, with a log, a session timeline and an HTML report. QC runs whether or not the panel is shown.
 - **Shot evaluator** scope: traffic lights for exposure, highlights, shadows, contrast, white balance, saturation and (with Faces only) skin tone.
 - **Polygon regions** (toolbar, G): measure any shape, not only rectangles and ellipses. Combines with the other regions; right-click removes it.

@@ -37,13 +37,20 @@ pub enum Pattern {
     Chart = 6,
     /// SMPTE RP 219 HD colour bars: 75 % bars, a ramp and a PLUGE row.
     SmpteBars = 7,
+    /// HDR line-up for HLG (BT.2100, BT.2020 colours): 75 % bars, steps at
+    /// the BT.2408 reference levels and a ramp.
+    HlgBars = 8,
+    /// The same for PQ: 58 % bars (HDR reference white) and steps in nits.
+    PqBars = 9,
 }
 
 impl Pattern {
-    pub const ALL: [Pattern; 8] = [
+    pub const ALL: [Pattern; 10] = [
         Pattern::RampLimits,
         Pattern::Bars,
         Pattern::SmpteBars,
+        Pattern::HlgBars,
+        Pattern::PqBars,
         Pattern::Steps,
         Pattern::Pluge,
         Pattern::Skin,
@@ -61,6 +68,8 @@ impl Pattern {
             Pattern::AvSync => "avsync",
             Pattern::Chart => "chart",
             Pattern::SmpteBars => "smpte",
+            Pattern::HlgBars => "hlg",
+            Pattern::PqBars => "pq",
         }
     }
 
@@ -74,6 +83,8 @@ impl Pattern {
             Pattern::AvSync => "A/V sync flash",
             Pattern::Chart => "Colour chart (ColorChecker 24)",
             Pattern::SmpteBars => "SMPTE colour bars (RP 219)",
+            Pattern::HlgBars => "HDR bars, HLG (BT.2020)",
+            Pattern::PqBars => "HDR bars, PQ (BT.2020)",
         }
     }
 
@@ -168,9 +179,64 @@ fn smpte_bars(x: usize, y: usize) -> Ycc {
     }
 }
 
+/// PQ signal (0..1) for a display luminance in cd/m² (BT.2100 inverse EOTF).
+pub fn pq_signal(nits: f64) -> f64 {
+    let (m1, m2) = (0.1593017578125, 78.84375);
+    let (c1, c2, c3) = (0.8359375, 18.8515625, 18.6875);
+    let y = (nits / 10_000.0).clamp(0.0, 1.0).powf(m1);
+    ((c1 + c2 * y) / (1.0 + c3 * y)).powf(m2)
+}
+
+/// HLG signal (0..1) for a display luminance in cd/m² on a 1000 cd/m² display
+/// (BT.2100: system gamma 1.2, black at 0), for neutral greys.
+pub fn hlg_signal(nits: f64) -> f64 {
+    let (a, b, c) = (0.17883277, 0.28466892, 0.55991073);
+    let e = (nits / 1000.0).clamp(0.0, 1.0).powf(1.0 / 1.2);
+    if e <= 1.0 / 12.0 {
+        (3.0 * e).sqrt()
+    } else {
+        a * (12.0 * e - b).ln() + c
+    }
+}
+
+/// HDR line-up bars. Top: side panels at 18 % grey, seven bars at `bar`
+/// (HLG 75 % / PQ 58 %, HDR reference white) in BT.2020. Middle: steps at
+/// reference levels. Bottom: a ramp from 0 to 100 %.
+fn hdr_bars(x: usize, y: usize, pq: bool) -> Ycc {
+    let rgb2020 = |r: f64, g: f64, b: f64| rgb_to_ycbcr_codes(r, g, b, Matrix::Rec2020);
+    let level = |v: f64| rgb2020(v, v, v);
+    let d = WIDTH / 8;
+    let side = x < d || x >= WIDTH - d;
+    // 18 % grey: 38 % in both (BT.2408).
+    let grey18 = if pq { pq_signal(26.0) } else { 0.38 };
+    if y < HEIGHT * 7 / 12 {
+        if side {
+            return level(grey18);
+        }
+        let l = if pq { pq_signal(203.0) } else { 0.75 };
+        let u = ((x - d) * 7 / (WIDTH - 2 * d)).min(6);
+        let bars = [(l, l, l), (l, l, 0.0), (0.0, l, l), (0.0, l, 0.0), (l, 0.0, l), (l, 0.0, 0.0), (0.0, 0.0, l)];
+        let (r, g, b) = bars[u];
+        rgb2020(r, g, b)
+    } else if y < HEIGHT * 9 / 12 {
+        let steps: Vec<f64> = if pq {
+            [0.0, 1.0, 26.0, 100.0, 203.0, 1000.0, 4000.0, 10_000.0].iter().map(|&n| pq_signal(n)).collect()
+        } else {
+            vec![0.0, 0.1, 0.38, 0.5, 0.75, 0.9, 1.0]
+        };
+        level(steps[segment(x, steps.len())])
+    } else if side {
+        level(0.0)
+    } else {
+        level((x - d) as f64 / (WIDTH - 2 * d - 1) as f64)
+    }
+}
+
 fn pixel(p: Pattern, x: usize, y: usize, t: f64) -> Ycc {
     match p {
         Pattern::SmpteBars => smpte_bars(x, y),
+        Pattern::HlgBars => hdr_bars(x, y, false),
+        Pattern::PqBars => hdr_bars(x, y, true),
         Pattern::RampLimits => {
             if y < HEIGHT / 2 {
                 ((4 + x * (1019 - 4) / (WIDTH - 1)) as u16, 512, 512)
@@ -512,6 +578,24 @@ mod tests {
         render_audio(Pattern::SmpteBars, 3, &mut a);
         let peak = a.chunks_exact(AUDIO_CHANNELS).map(|f| f[0].unsigned_abs()).max().unwrap() as f64 / 2_147_483_648.0;
         assert!((20.0 * peak.log10() + 20.0).abs() < 0.05);
+    }
+
+    #[test]
+    fn hdr_reference_levels() {
+        // BT.2408: HDR reference white (203 cd/m²) is 75 % HLG and 58 % PQ;
+        // the 18 % grey card (26 cd/m²) is 38 % in both.
+        assert!((hlg_signal(203.0) - 0.75).abs() < 0.005, "{}", hlg_signal(203.0));
+        assert!((pq_signal(203.0) - 0.58).abs() < 0.005, "{}", pq_signal(203.0));
+        assert!((hlg_signal(26.0) - 0.38).abs() < 0.01, "{}", hlg_signal(26.0));
+        assert!((pq_signal(26.0) - 0.38).abs() < 0.01, "{}", pq_signal(26.0));
+        assert!((pq_signal(10_000.0) - 1.0).abs() < 1e-9 && pq_signal(0.0) < 1e-6);
+        assert!((hlg_signal(1000.0) - 1.0).abs() < 1e-6);
+        // The top bars sit at those levels: white bar of the HLG pattern at 75 %.
+        let white = hdr_bars(WIDTH / 8 + 10, 10, false).0;
+        assert!(white.abs_diff(64 + (876.0 * 0.75f64).round() as u16) <= 1, "{white}");
+        let s = analyse(Pattern::PqBars, 0.0);
+        assert_eq!(s.luma.max_code, 940);
+        assert_eq!(s.luma.min_code, 64);
     }
 
     #[test]

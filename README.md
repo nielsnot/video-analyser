@@ -333,6 +333,8 @@ cargo test --manifest-path src-tauri/Cargo.toml
 - **Orange trace in the tinted zones:** super-white (above 100 %) or super-black (below 0 %).
 - **Amber dashed lines:** EBU R103 tolerance (−5 % / 105 %). **Red dashed lines:** the absolute limits of the signal (109 % / −7 %).
 - **Chroma (Cb/Cr) channels** are centred on code 512 (about 51 % on the percent scale).
+- **HDR scales (PQ, HLG):** the axis in nits (cd/m²) through the BT.2100 curve; HLG assumes a 1000-nit display. Blue dashed lines mark the BT.2408 reference levels: 18 % grey (26 nits, 38 %) and reference white (203 nits, 75 % HLG / 58 % PQ).
+- **Peak hold** (⚙): the highest and lowest level per column, held for 1, 3 or 10 seconds or until switched off.
 
 **Vectorscope**
 - Distance from the centre is saturation; angle is hue. Neutral greys sit in the centre.
