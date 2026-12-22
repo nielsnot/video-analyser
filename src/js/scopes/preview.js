@@ -5,6 +5,7 @@ import { MASK, CH, histChannel } from "../frame.js";
 import { fitCanvas, font, drawMessage, idleText, COLORS, Offscreen, pctToCode, matrixIdFromName } from "./common.js";
 import { PRESETS, DEFAULT_CUSTOM, bandsFor, codeTable, bandShares, cubeLut, gamutMatrix, outOfGamut } from "../falsecolor.js";
 import { drawRegions } from "../selection.js";
+import { pins, valuesAt, describeValues, drawPinMark, drawTag } from "../pins.js";
 
 const PEAKING_COLORS = {
   red: [255, 59, 48],
@@ -40,7 +41,14 @@ export default {
   id: "preview",
   name: "Picture",
   help: "The incoming picture (640 pixels wide). In the settings: zebra for over- and underexposure, focus peaking, false colour with a share per band and .cube export, a gamut warning, and comparison with the reference snapshot (wipe or blend). Draw regions here with the Rectangle and Ellipse tools; right-click a region to remove it.",
-  hint: (s, app) => (app && app.selection && app.selection.tool !== "none" ? "Drag to draw a region (Shift: square / circle) · right-click a region: remove it" : s.compare === "wipe" ? "Drag the divider to wipe between the reference and live · right-click a region: remove it" : "Right-click a region to remove it · Rectangle / Ellipse in the toolbar draw new ones"),
+  hint: (s, app) => (app && app.selection && app.selection.tool !== "none" ? "Drag to draw a region (Shift: square / circle) · right-click a region: remove it" : s.compare === "wipe" ? "Drag the divider to wipe between the reference and live · right-click a region: remove it" : "Pin (bottom bar): show a point's values live · right-click a pin or region: remove it"),
+  // Value under the mouse, and pins placed with Pin in the quick bar.
+  cursor: true,
+  marks: true,
+  quick: [{ type: "mark", label: "Pin", title: "Click in the picture to pin a point and see its values live, also in the waveform and vectorscope (Shift: several); right-click a pin to remove it" }],
+  onCursor(cursor) {
+    pins.hover = !!cursor;
+  },
   defaults: {
     faces: true,
     fit: "contain",
@@ -91,6 +99,7 @@ export default {
 
   needs(s) {
     let m = MASK.PREVIEW;
+    if (pins.wanted()) m |= MASK.PREVIEW_Y | MASK.PREVIEW_C;
     if (isFalse(s) || s.zebraHigh || s.zebraLow) m |= MASK.PREVIEW_Y;
     if (isFalse(s) && s.falseTable) m |= MASK.HISTOGRAM;
     if (s.peaking) m |= MASK.DETAIL;
@@ -327,6 +336,22 @@ export default {
       ctx.fillText(text, w - 12 * dpr, 9 * dpr);
     }
 
+    // Pins and the value under the mouse.
+    const matrix = matrixIdFromName(app.status && app.status.matrix);
+    pins.list.forEach((pin, i) => {
+      const px = rect.x + pin.x * rect.w, py = rect.y + pin.y * rect.h;
+      drawPinMark(ctx, px, py, i + 1, dpr, font);
+      const v = valuesAt(frame, pin.x, pin.y, matrix);
+      if (v) drawTag(ctx, describeValues(v), px + 11 * dpr, py - 9 * dpr, dpr, font, { bounds: rect, flipAt: px - 11 * dpr });
+    });
+    const cur = state.cursor;
+    if (cur && cur.x >= rect.x && cur.x <= rect.x + rect.w && cur.y >= rect.y && cur.y <= rect.y + rect.h) {
+      const fx = (cur.x - rect.x) / rect.w, fy = (cur.y - rect.y) / rect.h;
+      const v = valuesAt(frame, fx, fy, matrix);
+      const pos = `${Math.floor(fx * frame.width)}, ${Math.floor(fy * frame.height)}`;
+      drawTag(ctx, v ? `${pos}   ${describeValues(v)}` : pos, cur.x + 14 * dpr, cur.y + 14 * dpr, dpr, font, { bounds: rect, flipAt: cur.x - 8 * dpr });
+    }
+
     if (s.info) {
       const text = `${frame.width}×${frame.height}`;
       ctx.font = font(dpr, 11);
@@ -347,7 +372,20 @@ export default {
     if (!r) return false;
     const nx = Math.max(0, Math.min(1, (e.x - r.x) / r.w));
     const ny = Math.max(0, Math.min(1, (e.y - r.y) / r.h));
-    if (kind === "contextmenu") return sel.removeShapeAt(nx, ny);
+    if (kind === "mark") {
+      pins.add(nx, ny);
+      app.dirty = true;
+      return true;
+    }
+    if (kind === "contextmenu") {
+      // A pin first (they sit on top), then a region.
+      const tol = 10 * (window.devicePixelRatio || 1);
+      if (pins.removeNear(nx, ny, tol / r.w, tol / r.h)) {
+        app.dirty = true;
+        return true;
+      }
+      return sel.removeShapeAt(nx, ny);
+    }
     if (sel.tool === "none") {
       // A click on a detected face follows that face (Faces scope, outline).
       if (kind === "down" && e.button === 0 && app.faces && app.faces.followAt(nx, ny)) {

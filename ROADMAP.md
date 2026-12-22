@@ -88,7 +88,7 @@ Each phase is released and tested before the next one starts.
 - [x] Views (tabs), a layouts library and live mode
 - [ ] Separate window on another screen
 - [x] Pause
-- [ ] Readout under the cursor and colour pins
+- [x] Readout under the cursor and colour pins
 - [ ] Polygon regions and guides (safe areas, thirds, centre cross)
 - [ ] QC and shot evaluator
 - [ ] HDR (HLG/PQ)
