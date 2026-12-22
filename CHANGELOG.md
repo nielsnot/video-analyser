@@ -6,6 +6,8 @@ for a release from the section with its version number.
 ## [Unreleased]
 
 ### Added
+- **QC** scope: continuous checks of signal, luma range and RGB gamut (EBU R 103), black picture, loudness and true peak (EBU R 128) and audio silence, with a log, a session timeline and an HTML report. QC runs whether or not the panel is shown.
+- **Shot evaluator** scope: traffic lights for exposure, highlights, shadows, contrast, white balance, saturation and (with Faces only) skin tone.
 - **Polygon regions** (toolbar, G): measure any shape, not only rectangles and ellipses. Combines with the other regions; right-click removes it.
 - **Framing guides** on the picture: action and title safe (SMPTE ST 2046-1 / EBU R 95), aspect ratio markers with the outside shaded, rule of thirds and a centre cross.
 - **Separate windows:** open a scope (window icon in its quick bar) or a whole view (Window, next to the view tabs) in a window of its own, for a second screen. Each window asks the analysis only for what its panels need; the main window controls the source, and pause, pins and regions carry over.

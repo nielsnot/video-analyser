@@ -11,6 +11,7 @@ import { Exporter } from "./exporter.js";
 import { SettingsUI, renderSignalPath } from "./settings.js";
 import { AudioState, fmtLu } from "./audio.js";
 import { pins } from "./pins.js";
+import { QC } from "./qc.js";
 import { detachedLabel, readWindow, writeWindow, forgetWindows, openWindow } from "./windows.js";
 
 const { invoke } = window.__TAURI__.core;
@@ -36,6 +37,8 @@ const app = {
 };
 
 app.audio = new AudioState(app);
+// Quality control runs on every status poll, with or without a QC panel.
+app.qc = new QC();
 // Outlines that one scope draws on the Picture panels (the followed face),
 // keyed by the panel state of the scope that owns them.
 app.overlays = new Map();
@@ -502,6 +505,7 @@ async function pollStatus() {
       app.dirty = true;
     }
     tools.onStatus(s);
+    app.qc.update(s, app.audio.data, app.audio.settings);
     el("st-source").textContent = s.source || "–";
     el("st-mode").textContent = s.noSignal ? "No signal" : s.mode || "–";
     el("st-fps").textContent = s.fps && !s.noSignal ? `${s.fps.toFixed(2)} fps` : "–";
