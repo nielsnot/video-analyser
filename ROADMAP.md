@@ -86,7 +86,7 @@ Each phase is released and tested before the next one starts.
 ## Back from the OBS version
 
 - [x] Views (tabs), a layouts library and live mode
-- [ ] Separate window on another screen
+- [x] Separate window on another screen
 - [x] Pause
 - [x] Readout under the cursor and colour pins
 - [ ] Polygon regions and guides (safe areas, thirds, centre cross)

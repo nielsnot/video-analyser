@@ -790,6 +790,15 @@ body.live .live-exit:focus-visible,
 body.live.pointer-top .live-exit { opacity: 1; }
 #layouts-sheet { right: 12px; }
 
+/* ---------- a separate window: only its panels ---------- */
+
+body.detached .toolbar,
+body.detached .views,
+body.detached .readout,
+body.detached .live-exit,
+body.detached .q-window { display: none; }
+body.detached .workspace { margin: 2px; }
+
 /* Choices side by side in the quick bar (e.g. Y | CbCr | RGB); narrow panels
    get one button that steps through them instead. */
 .q-seg {

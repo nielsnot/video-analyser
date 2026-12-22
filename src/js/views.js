@@ -86,7 +86,7 @@ export class Views {
    * @param tabs       element for the tab strip
    * @param opts       { app, onChange, redraw, onSwitch }
    */
-  constructor(workspace, tabs, { app, onChange, redraw, onSwitch }) {
+  constructor(workspace, tabs, { app, onChange, redraw, onSwitch, storage }) {
     this.workspace = workspace;
     this.tabsEl = tabs;
     this.app = app;
@@ -96,7 +96,9 @@ export class Views {
     this.views = [];
     this.active = 0;
 
-    let saved = read(VIEWS_KEY);
+    // Where the views are kept: localStorage, or the caller's (a separate window).
+    this.storage = storage || { load: () => read(VIEWS_KEY), save: (v) => write(VIEWS_KEY, v) };
+    let saved = this.storage.load();
     if (!saved || !Array.isArray(saved.views) || !saved.views.length) {
       // First start with views: keep the single layout from before.
       const old = read(OLD_LAYOUT_KEY);
@@ -135,7 +137,7 @@ export class Views {
 
   save() {
     if (!this.views.length) return;
-    write(VIEWS_KEY, {
+    this.storage.save({
       active: this.active,
       views: this.views.map(({ name, items }) => ({ name, items })),
     });

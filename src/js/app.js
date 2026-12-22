@@ -10,6 +10,8 @@ import { Tools } from "./tools.js";
 import { Exporter } from "./exporter.js";
 import { SettingsUI, renderSignalPath } from "./settings.js";
 import { AudioState, fmtLu } from "./audio.js";
+import { pins } from "./pins.js";
+import { detachedLabel, readWindow, writeWindow, forgetWindows, openWindow } from "./windows.js";
 
 const { invoke } = window.__TAURI__.core;
 
@@ -41,11 +43,37 @@ app.overlays = new Map();
 app.faces = new FaceTracker();
 app.facesOnly = false;
 
+// A separate window (?window=…) shows only its panels; the main window
+// controls the source. See windows.js.
+const detached = detachedLabel;
+const REGIONS_KEY = "videoAnalyser.regionsShown";
+const PAUSED_KEY = "videoAnalyser.pausedShown";
+const share = (key, value) => {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // ignore
+  }
+};
+
 app.selection = new Selection(invoke, () => {
   app.dirty = true;
   if (app.selection.sync) app.selection.sync();
   document.body.classList.toggle("drawing", app.selection.tool !== "none");
+  // Separate windows draw the same regions.
+  if (!detached) share(REGIONS_KEY, app.selection.shapes);
 });
+
+let detachedPayload = null;
+if (detached) {
+  detachedPayload = readWindow(detached) || { title: "Scope", items: [] };
+  document.body.classList.add("detached");
+  document.title = `${detachedPayload.title} \u2013 Video Analyser`;
+  // Regions are drawn and removed in the main window only.
+  app.selection.removeShapeAt = () => false;
+} else {
+  forgetWindows();
+}
 
 // Views (tabs), each with its own layout; app.layout is the one shown.
 const views = new Views(el("workspace"), el("views"), {
@@ -55,6 +83,13 @@ const views = new Views(el("workspace"), el("views"), {
   onSwitch: () => {
     if (typeof syncEditButton === "function") syncEditButton();
   },
+  // A separate window keeps its panels under its own label.
+  storage: detached
+    ? {
+        load: () => ({ active: 0, views: [{ name: detachedPayload.title, items: detachedPayload.items }] }),
+        save: (v) => writeWindow(detached, { title: detachedPayload.title, items: v.views[0].items }),
+      }
+    : undefined,
 });
 app.views = views;
 bindSelectionControls(app.selection, el);
@@ -62,8 +97,10 @@ app.exporter = new Exporter(app);
 const tools = new Tools(app, el);
 
 // Keyboard shortcuts: each action is the same as clicking its control.
+// A separate window has no controls, so its shortcuts do nothing.
 const click = (id) => () => el(id).click();
-new SettingsUI(app, el, {
+const onlyMain = (actions) => (detached ? Object.fromEntries(Object.keys(actions).map((k) => [k, () => {}])) : actions);
+new SettingsUI(app, el, onlyMain({
   toggleCapture: click("toggle"),
   pause: () => app.running && setPaused(!app.paused),
   snapshot: click("snapshot"),
@@ -81,7 +118,7 @@ new SettingsUI(app, el, {
   lutBypass: click("lut-bypass"),
   toggleReadout: click("readout-toggle"),
   help: click("help-toggle"),
-});
+}));
 el("help-toggle").addEventListener("click", () => renderSignalPath(el("signal-path"), app));
 
 // ---------- toolbar ----------
@@ -167,7 +204,35 @@ function setPaused(on) {
   el("pause-label").textContent = app.paused ? "Resume" : "Pause";
   document.body.classList.toggle("paused", app.paused);
   app.dirty = true;
+  if (!detached) share(PAUSED_KEY, app.paused);
 }
+
+el("detach-view").addEventListener("click", () => {
+  const view = app.views.views[app.views.active];
+  openWindow(app, view.name, app.layout.serialize(), {
+    width: Math.round(el("workspace").offsetWidth * 0.8),
+    height: Math.round(el("workspace").offsetHeight * 0.8),
+  });
+});
+
+// What the other windows change: pins, and in a separate window the pause and the regions.
+window.addEventListener("storage", (ev) => {
+  if (pins.onStorage(ev.key)) app.dirty = true;
+  if (!detached || ev.newValue == null) return;
+  try {
+    if (ev.key === PAUSED_KEY) {
+      app.paused = JSON.parse(ev.newValue) === true;
+      document.body.classList.toggle("paused", app.paused);
+      app.dirty = true;
+    } else if (ev.key === REGIONS_KEY) {
+      const shapes = JSON.parse(ev.newValue);
+      if (Array.isArray(shapes)) app.selection.shapes = shapes;
+      app.dirty = true;
+    }
+  } catch {
+    // ignore
+  }
+});
 el("pause").addEventListener("click", () => setPaused(!app.paused));
 
 sourceSel.addEventListener("change", updateSourceControls);
@@ -424,6 +489,17 @@ async function pollStatus() {
   try {
     const s = await invoke("get_status");
     app.status = s;
+    if (detached && app.running !== !!s.running) {
+      // The main window started or stopped the source.
+      app.running = !!s.running;
+      app.lastSeq = 0;
+      if (!app.running) {
+        app.frame = null;
+        app.paused = false;
+        document.body.classList.remove("paused");
+      }
+      app.dirty = true;
+    }
     tools.onStatus(s);
     el("st-source").textContent = s.source || "–";
     el("st-mode").textContent = s.noSignal ? "No signal" : s.mode || "–";
@@ -503,7 +579,19 @@ function updateAudioReadout(s) {
   } catch (e) {
     // ignore
   }
-  await Promise.all([loadSources(), loadPatterns()]);
+  if (detached) {
+    // Show the regions and the pause the main window has now.
+    try {
+      const shapes = JSON.parse(localStorage.getItem(REGIONS_KEY) || "[]");
+      if (Array.isArray(shapes)) app.selection.shapes = shapes;
+      app.paused = JSON.parse(localStorage.getItem(PAUSED_KEY) || "false") === true;
+      document.body.classList.toggle("paused", app.paused);
+    } catch {
+      // ignore
+    }
+  } else {
+    await Promise.all([loadSources(), loadPatterns()]);
+  }
   pollStatus();
   requestAnimationFrame(loop);
 })();

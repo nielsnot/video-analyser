@@ -11,6 +11,7 @@ mod pipeline;
 mod recorder;
 mod selection;
 mod testsignal;
+mod wants;
 
 use analysis::{code_to_percent, encode_empty, CH_B, CH_CB, CH_CR, CH_G, CH_R, CH_Y};
 use pipeline::{Analyzer, FrameSink, Shared, Status};
@@ -40,6 +41,8 @@ struct AppState {
     /// Result of the last finished recording, for the UI to show once.
     last_recording: Mutex<Option<serde_json::Value>>,
     lut_generation: std::sync::atomic::AtomicU64,
+    /// What each window asks for; the analysis makes the union.
+    wants: Mutex<wants::Wants>,
 }
 
 #[derive(Serialize)]
@@ -427,8 +430,9 @@ fn get_status(state: State<'_, AppState>) -> serde_json::Value {
 /// analyser which products the visible scopes need; `after` is the last
 /// sequence number the UI has, so an unchanged frame is not sent twice.
 #[tauri::command]
-fn get_frame(state: State<'_, AppState>, want: u32, after: u32) -> Response {
-    state.shared.want.store(want, Ordering::Relaxed);
+fn get_frame(window: tauri::Window, state: State<'_, AppState>, want: u32, after: u32) -> Response {
+    let union = state.wants.lock().unwrap().update(window.label(), want, std::time::Instant::now());
+    state.shared.want.store(union, Ordering::Relaxed);
     let products = state.shared.products.lock().unwrap().clone();
     if products.seq == 0 || products.seq == after {
         return Response::new(encode_empty(products.seq));
@@ -535,6 +539,7 @@ fn main() {
             shared,
             session: Mutex::new(None),
             last_recording: Mutex::new(None),
+            wants: Mutex::new(wants::Wants::default()),
             lut_generation: std::sync::atomic::AtomicU64::new(0),
         })
         .invoke_handler(tauri::generate_handler![
@@ -563,6 +568,18 @@ fn main() {
             set_face_detection,
             get_faces
         ])
+        .on_window_event(|window, event| {
+            // Closing the main window closes the separate scope windows too,
+            // so the app quits instead of leaving them behind.
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                use tauri::Manager;
+                for (label, other) in window.app_handle().webview_windows() {
+                    if label != "main" {
+                        let _ = other.close();
+                    }
+                }
+            }
+        })
         .run(tauri::generate_context!())
         .expect("error while running Video Analyser");
 }
