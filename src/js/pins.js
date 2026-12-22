@@ -59,6 +59,13 @@ export const pins = {
     this.save();
   },
 
+  /** Pins changed in another window (they share localStorage). */
+  onStorage(key) {
+    if (key !== STORE) return false;
+    this.list = load();
+    return true;
+  },
+
   save() {
     try {
       localStorage.setItem(STORE, JSON.stringify(this.list));

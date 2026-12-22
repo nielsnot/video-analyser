@@ -316,11 +316,12 @@ cargo test --manifest-path src-tauri/Cargo.toml
 5. **Adjust a scope** with its ⚙ button: channels, arrangement, scale, targets, brightness and so on. On a picture panel this is where zebra, focus peaking, false colour and the gamut warning are.
 6. **Measure part of the picture:** click **Rectangle** or **Ellipse** and drag on a picture panel. Draw several to combine them, right-click one to remove it, or click **Clear**. Click **Qualifier** to limit the analysis to a hue, saturation and luma range.
 7. **Hover over a scope** for its quick controls; click **Mark** and then click in a waveform or vectorscope to add a marker. The waveform shows the level under the mouse and the vectorscope the hue and saturation. On a picture panel, click **Pin** and then a point in the picture: its values (Y and R, G, B) stay on screen, update live, and show up as numbered dots in the waveform and vectorscope too (up to nine; Shift-click adds more without leaving Pin, right-click a pin to remove it). Hovering over the picture shows the values under the mouse. **Double-click** a scope to fill the window, or use the arrows in its quick bar for full screen; **Esc** goes back.
-8. **Compare:** click **Snapshot**; the frame becomes the pink reference. On a picture panel, set **Compare with the reference snapshot** to **Wipe** or **Blend**. **Library** lists the snapshots. **Ref ✕** removes the pink reference again.
-9. **Apply a LUT:** click **LUT**, load a `.cube` file and choose whether it applies to the picture, the scopes, or both.
-10. **Record:** set the format, quality and audio tracks under ⚙ next to **Record**, then click **Record**. Click again to stop; the notification shows where the file was saved.
-11. **Colour matrix:** leave on **Auto** unless your source uses a different matrix than its resolution suggests.
-12. **Audio:** add audio scopes with **+ Add scope**. Choose which channels count for loudness, the target and the true-peak limit in **Settings**.
+8. **Second screen:** click the window icon in a scope's quick bar to open that scope in a window of its own, or **Window** next to the view tabs for the whole view. Drag it to another screen and use full screen there. The main window starts and stops the source; pause, pins and regions carry over, and closing the main window closes the others.
+9. **Compare:** click **Snapshot**; the frame becomes the pink reference. On a picture panel, set **Compare with the reference snapshot** to **Wipe** or **Blend**. **Library** lists the snapshots. **Ref ✕** removes the pink reference again.
+10. **Apply a LUT:** click **LUT**, load a `.cube` file and choose whether it applies to the picture, the scopes, or both.
+11. **Record:** set the format, quality and audio tracks under ⚙ next to **Record**, then click **Record**. Click again to stop; the notification shows where the file was saved.
+12. **Colour matrix:** leave on **Auto** unless your source uses a different matrix than its resolution suggests.
+13. **Audio:** add audio scopes with **+ Add scope**. Choose which channels count for loudness, the target and the true-peak limit in **Settings**.
 
 ---
 

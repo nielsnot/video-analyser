@@ -1,6 +1,7 @@
 // Free layout: scope panels placed on a 24 x 24 grid. In edit mode panels can
 // be moved, resized, added, removed and switched to another scope type.
 
+import { openWindow } from "./windows.js";
 import { SCOPES, SCOPE_BY_ID } from "./scopes/index.js";
 import { MASK } from "./frame.js";
 import { GRAT } from "./scopes/common.js";
@@ -32,6 +33,7 @@ const ICONS = {
   collapse: svg('<path d="M20 10h-6V4M14 10l7-7M4 14h6v6M10 14l-7 7"/>'),
   maximize: svg('<rect x="4" y="5" width="16" height="14" rx="1.5"/><path d="M4 9h16"/>'),
   restore: svg('<rect x="4" y="9" width="11" height="10" rx="1.5"/><path d="M9 9V5h11v10h-5"/>'),
+  window: svg('<rect x="3" y="7" width="12" height="12" rx="1.5"/><path d="M13 3h8v8M21 3l-8 8"/>'),
 };
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -594,7 +596,14 @@ export class Layout {
     const full = document.createElement("button");
     full.className = "q-button q-full";
     full.addEventListener("click", () => this.setFullscreen(this.full === p && this.fullMode === "screen" ? null : p, "screen"));
-    item.append(big, full);
+    // Its own window, e.g. on a second screen.
+    const win = document.createElement("button");
+    win.className = "q-button q-window";
+    win.innerHTML = ICONS.window;
+    win.title = "Open in a separate window (for example on a second screen)";
+    win.setAttribute("aria-label", "Open in a separate window");
+    win.addEventListener("click", () => this.openSeparate(p));
+    item.append(big, full, win);
     bar.append(item);
     p.quickSync.push(() => {
       const inWindow = this.full === p && this.fullMode === "window";
@@ -607,6 +616,16 @@ export class Layout {
       full.setAttribute("aria-label", onScreen ? "Exit full screen" : "Full screen");
     });
     this.syncQuick(p);
+  }
+
+  /** Open one panel, with its settings, in a window of its own. */
+  openSeparate(p) {
+    const sc = p.scope;
+    const title = (p.settings && p.settings.title) || (sc && sc.name) || p.type;
+    openWindow(this.app, title, [{ type: p.type, x: 0, y: 0, w: 24, h: 24, settings: JSON.parse(JSON.stringify(p.settings || {})) }], {
+      width: Math.max(480, Math.round(p.el.offsetWidth * 1.4)),
+      height: Math.max(360, Math.round(p.el.offsetHeight * 1.4)),
+    });
   }
 
   syncQuick(p) {

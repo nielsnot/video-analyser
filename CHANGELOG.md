@@ -6,6 +6,7 @@ for a release from the section with its version number.
 ## [Unreleased]
 
 ### Added
+- **Separate windows:** open a scope (window icon in its quick bar) or a whole view (Window, next to the view tabs) in a window of its own, for a second screen. Each window asks the analysis only for what its panels need; the main window controls the source, and pause, pins and regions carry over.
 - **Readout under the mouse:** the picture shows position and Y/R/G/B values, the waveform the level in the chosen scale and the picture column, the vectorscope the hue and saturation. Each scope can turn it off in its settings.
 - **Colour pins** (Pin in the Picture panel's quick bar): numbered points whose values stay on screen and update live, also as dots in the waveform and vectorscope. Up to nine, kept between sessions; right-click removes one.
 - **Pause** (toolbar, K): freezes the picture and every scope, audio meters included, while the source keeps running and a recording carries on. The Picture panel says "Paused".
