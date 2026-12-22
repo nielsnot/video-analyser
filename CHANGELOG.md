@@ -6,6 +6,8 @@ for a release from the section with its version number.
 ## [Unreleased]
 
 ### Added
+- **Polygon regions** (toolbar, G): measure any shape, not only rectangles and ellipses. Combines with the other regions; right-click removes it.
+- **Framing guides** on the picture: action and title safe (SMPTE ST 2046-1 / EBU R 95), aspect ratio markers with the outside shaded, rule of thirds and a centre cross.
 - **Separate windows:** open a scope (window icon in its quick bar) or a whole view (Window, next to the view tabs) in a window of its own, for a second screen. Each window asks the analysis only for what its panels need; the main window controls the source, and pause, pins and regions carry over.
 - **Readout under the mouse:** the picture shows position and Y/R/G/B values, the waveform the level in the chosen scale and the picture column, the vectorscope the hue and saturation. Each scope can turn it off in its settings.
 - **Colour pins** (Pin in the Picture panel's quick bar): numbered points whose values stay on screen and update live, also as dots in the waveform and vectorscope. Up to nine, kept between sessions; right-click removes one.
@@ -17,7 +19,7 @@ for a release from the section with its version number.
 - **Diamond:** outline of everything legal YCbCr can reach, next to the legal RGB outline.
 
 ### Changed
-- Toolbar breakpoints adjusted for the new buttons: one row from 1240 px wide, labels from 2360 px.
+- Toolbar breakpoints adjusted for the new buttons: one row from 1200 px wide, labels from 2460 px.
 - **Locked dependencies:** `Cargo.lock` and `package-lock.json` are in the repository; CI and the release build use exactly those versions (`--locked`, `npm ci`), so a release can be rebuilt as it was.
 - If face detection fails, Faces and Faces only say so (with the reason) instead of reporting no face.
 - *Twin Peaks* is renamed *Split compare*: OmniScope's Twin Peaks is a diamond-style gamut scope, which our Diamond now covers.

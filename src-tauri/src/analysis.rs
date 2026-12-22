@@ -1286,7 +1286,7 @@ mod tests {
         let (w, h) = (1920, 64);
         let (data, rb) = frame_from_fn(w, h, |x, _| (if x < w / 2 { 502 } else { 1000 }, 512, 512));
         let mut a = FrameAnalyzer::new();
-        let left = Selection { shapes: vec![Shape { ellipse: false, x0: 0.0, y0: 0.0, x1: 0.5, y1: 1.0 }], qualifier: None };
+        let left = Selection { shapes: vec![Shape { ellipse: false, x0: 0.0, y0: 0.0, x1: 0.5, y1: 1.0 }], polygons: vec![], qualifier: None };
         let (s, p) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &left, 0.5, None, 1);
         assert_eq!(s.luma.total, (w / 2 * h) as u64);
         assert_eq!(s.luma.max_code, 502);
@@ -1298,7 +1298,7 @@ mod tests {
 
         // Qualifier on luma only: keep the super-white half.
         let q = Qualifier { hue_lo: 0.0, hue_hi: 360.0, sat_lo: 0.0, sat_hi: 150.0, y_lo: 941, y_hi: 1023 };
-        let bright = Selection { shapes: vec![], qualifier: Some(q) };
+        let bright = Selection { shapes: vec![], polygons: vec![], qualifier: Some(q) };
         let (s, _) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &bright, 0.5, None, 2);
         assert_eq!(s.luma.min_code, 1000);
         assert_eq!(s.luma.total, (w / 2 * h) as u64);
@@ -1311,7 +1311,7 @@ mod tests {
         // Each line has its own luma, so the probe row can be checked.
         let (data, rb) = frame_from_fn(w, h, |x, y| ((100 + y % 800) as u16, (300 + x % 400) as u16, 512));
         let mut a = FrameAnalyzer::new();
-        let left = Selection { shapes: vec![Shape { ellipse: false, x0: 0.0, y0: 0.0, x1: 0.25, y1: 1.0 }], qualifier: None };
+        let left = Selection { shapes: vec![Shape { ellipse: false, x0: 0.0, y0: 0.0, x1: 0.25, y1: 1.0 }], polygons: vec![], qualifier: None };
         let want = mask::PREVIEW_SEL | mask::LINE;
         let (_, p) = a.analyze(&data, w, h, rb, want, Matrix::Rec709, &left, 0.25, None, 1);
         let sel = p.preview.as_ref().unwrap().selected.as_ref().unwrap();

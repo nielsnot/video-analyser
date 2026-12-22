@@ -45,12 +45,19 @@ export default {
   // Value under the mouse, and pins placed with Pin in the quick bar.
   cursor: true,
   marks: true,
-  quick: [{ type: "mark", label: "Pin", title: "Click in the picture to pin a point and see its values live, also in the waveform and vectorscope (Shift: several); right-click a pin to remove it" }],
+  quick: [
+    { key: "safe", label: "Safe", type: "cycle", title: "Safe areas", short: { off: "Off", both: "Both", action: "Action", title: "Title" } },
+    { type: "mark", label: "Pin", title: "Click in the picture to pin a point and see its values live, also in the waveform and vectorscope (Shift: several); right-click a pin to remove it" },
+  ],
   onCursor(cursor) {
     pins.hover = !!cursor;
   },
   defaults: {
     faces: true,
+    safe: "off",
+    aspect: "off",
+    thirds: false,
+    centre: false,
     fit: "contain",
     info: true,
     view: "picture",
@@ -84,6 +91,10 @@ export default {
     { key: "falseTable", label: "Show share per band", type: "check", when: (s) => isFalse(s) && s.falsePreset !== "spectrum" },
     { label: "Export false colour as .cube", type: "action", when: isFalse, run: exportCube },
     { key: "faces", label: "Show detected faces (click one to follow it)", type: "check" },
+    { key: "safe", label: "Safe areas", type: "select", choices: [["off", "Off"], ["both", "Action (93 %) and title (90 %)"], ["action", "Action safe (93 %)"], ["title", "Title safe (90 %)"]] },
+    { key: "aspect", label: "Aspect ratio marker", type: "select", choices: [["off", "Off"], ["4:3", "4:3"], ["14:9", "14:9"], ["1.85", "1.85:1"], ["2.39", "2.39:1"], ["1:1", "1:1"], ["9:16", "9:16 (vertical)"], ["4:5", "4:5"]] },
+    { key: "thirds", label: "Rule of thirds", type: "check" },
+    { key: "centre", label: "Centre cross", type: "check" },
     { key: "zebraHigh", label: "Zebra: overexposure", type: "check" },
     { key: "zebraHighLevel", label: "Overexposure from (%)", type: "range", min: 50, max: 109, step: 1, when: (s) => s.zebraHigh },
     { key: "zebraLow", label: "Zebra: underexposure", type: "check" },
@@ -336,6 +347,8 @@ export default {
       ctx.fillText(text, w - 12 * dpr, 9 * dpr);
     }
 
+    drawGuides(ctx, rect, s, dpr, frame);
+
     // Pins and the value under the mouse.
     const matrix = matrixIdFromName(app.status && app.status.matrix);
     pins.list.forEach((pin, i) => {
@@ -345,7 +358,7 @@ export default {
       if (v) drawTag(ctx, describeValues(v), px + 11 * dpr, py - 9 * dpr, dpr, font, { bounds: rect, flipAt: px - 11 * dpr });
     });
     const cur = state.cursor;
-    if (cur && cur.x >= rect.x && cur.x <= rect.x + rect.w && cur.y >= rect.y && cur.y <= rect.y + rect.h) {
+    if (cur && app.selection.tool === "none" && cur.x >= rect.x && cur.x <= rect.x + rect.w && cur.y >= rect.y && cur.y <= rect.y + rect.h) {
       const fx = (cur.x - rect.x) / rect.w, fy = (cur.y - rect.y) / rect.h;
       const v = valuesAt(frame, fx, fy, matrix);
       const pos = `${Math.floor(fx * frame.width)}, ${Math.floor(fy * frame.height)}`;
@@ -404,6 +417,7 @@ export default {
       }
       return true;
     }
+    if (sel.tool === "polygon") return polygonPointer(kind, e, sel, r, nx, ny);
     if (kind === "down" && e.button === 0) {
       panel.state.drag = { x0: nx, y0: ny };
       sel.draft = { ellipse: sel.tool === "ellipse", x0: nx, y0: ny, x1: nx, y1: ny };
@@ -428,6 +442,131 @@ export default {
     return true;
   },
 };
+
+/**
+ * Polygon tool: each click adds a corner; click the first corner, double-click
+ * or press Enter to close it; Backspace takes the last corner back, Esc
+ * cancels.
+ */
+function polygonPointer(kind, e, sel, r, nx, ny) {
+  const d = sel.draft && sel.draft.polygon ? sel.draft : null;
+  if (kind === "move") {
+    if (!d) return false;
+    d.cursor = [nx, ny];
+    return true;
+  }
+  if (kind !== "down" || e.button !== 0) return !!d;
+  if (!d) {
+    sel.draft = { polygon: [[nx, ny]], cursor: [nx, ny] };
+    return true;
+  }
+  const near = (pt, px) => Math.hypot((pt[0] - nx) * r.w, (pt[1] - ny) * r.h) <= px * (window.devicePixelRatio || 1);
+  const pts = d.polygon;
+  if (pts.length >= 3 && (near(pts[0], 9) || near(pts[pts.length - 1], 4))) {
+    sel.finishPolygon();
+    return true;
+  }
+  if (pts.length < 64) pts.push([nx, ny]);
+  return true;
+}
+
+const ASPECTS = { "4:3": 4 / 3, "14:9": 14 / 9, "1.85": 1.85, "2.39": 2.39, "1:1": 1, "9:16": 9 / 16, "4:5": 4 / 5 };
+
+/**
+ * Framing guides over the picture: safe areas (SMPTE ST 2046-1 / EBU R 95:
+ * action 93 %, title 90 % of width and height), an aspect ratio marker,
+ * thirds and a centre cross.
+ */
+function drawGuides(ctx, rect, s, dpr, frame) {
+  const safe = s.safe || "off";
+  const aspect = ASPECTS[s.aspect];
+  if (safe === "off" && !aspect && !s.thirds && !s.centre) return;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(rect.x, rect.y, rect.w, rect.h);
+  ctx.clip();
+  // A light line with a dark edge shows on any picture.
+  const stroke = (path, dash = []) => {
+    ctx.setLineDash([]);
+    ctx.lineWidth = 3 * dpr;
+    ctx.strokeStyle = "rgba(0,0,0,0.55)";
+    ctx.stroke(path);
+    ctx.setLineDash(dash);
+    ctx.lineWidth = 1.25 * dpr;
+    ctx.strokeStyle = "rgba(255,255,255,0.85)";
+    ctx.stroke(path);
+    ctx.setLineDash([]);
+  };
+  const box = (f) => {
+    const p = new Path2D();
+    const mx = (rect.w * (1 - f)) / 2, my = (rect.h * (1 - f)) / 2;
+    p.rect(Math.round(rect.x + mx) + 0.5, Math.round(rect.y + my) + 0.5, Math.round(rect.w - 2 * mx), Math.round(rect.h - 2 * my));
+    return { p, right: rect.x + rect.w - mx, y: rect.y + my };
+  };
+  // Labels: from the left at x, or ending at -x (from the right).
+  const label = (text, x, y) => {
+    ctx.font = font(dpr, 10);
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillStyle = "rgba(0,0,0,0.6)";
+    const tw = ctx.measureText(text).width;
+    if (x < 0) x = -x - tw - 8 * dpr;
+    ctx.fillRect(x, y, tw + 8 * dpr, 15 * dpr);
+    ctx.fillStyle = "rgba(255,255,255,0.85)";
+    ctx.fillText(text, x + 4 * dpr, y + 2 * dpr);
+  };
+  if (aspect && frame) {
+    // The area a different aspect ratio keeps; the rest is shaded.
+    const pic = frame.width / frame.height;
+    let w = rect.w, h = rect.h;
+    if (aspect < pic) w = rect.w * (aspect / pic);
+    else h = rect.h * (pic / aspect);
+    const x = rect.x + (rect.w - w) / 2, y = rect.y + (rect.h - h) / 2;
+    const shade = new Path2D();
+    shade.rect(rect.x, rect.y, rect.w, rect.h);
+    shade.rect(x, y, w, h);
+    ctx.fillStyle = "rgba(0,0,0,0.35)";
+    ctx.fill(shade, "evenodd");
+    const p = new Path2D();
+    p.rect(Math.round(x) + 0.5, Math.round(y) + 0.5, Math.round(w), Math.round(h));
+    stroke(p);
+    label(s.aspect.includes(":") ? s.aspect : `${s.aspect}:1`, x + 4 * dpr, y + h - 19 * dpr);
+  }
+  if (safe === "both" || safe === "action") {
+    const b = box(0.93);
+    stroke(b.p);
+    // Labels sit inside the innermost box so no line crosses them.
+    const inner = box(0.9);
+    label("Action safe", -(inner.right - 4 * dpr), inner.y + 4 * dpr);
+  }
+  if (safe === "both" || safe === "title") {
+    const b = box(0.9);
+    stroke(b.p, [6 * dpr, 4 * dpr]);
+    label("Title safe", -(b.right - 4 * dpr), b.y + (safe === "both" ? 23 : 4) * dpr);
+  }
+  if (s.thirds) {
+    const p = new Path2D();
+    for (const f of [1 / 3, 2 / 3]) {
+      const x = Math.round(rect.x + rect.w * f) + 0.5, y = Math.round(rect.y + rect.h * f) + 0.5;
+      p.moveTo(x, rect.y);
+      p.lineTo(x, rect.y + rect.h);
+      p.moveTo(rect.x, y);
+      p.lineTo(rect.x + rect.w, y);
+    }
+    stroke(p, [2 * dpr, 4 * dpr]);
+  }
+  if (s.centre) {
+    const cx = Math.round(rect.x + rect.w / 2) + 0.5, cy = Math.round(rect.y + rect.h / 2) + 0.5;
+    const arm = Math.min(rect.w, rect.h) * 0.04;
+    const p = new Path2D();
+    p.moveTo(cx - arm, cy);
+    p.lineTo(cx + arm, cy);
+    p.moveTo(cx, cy - arm);
+    p.lineTo(cx, cy + arm);
+    stroke(p);
+  }
+  ctx.restore();
+}
 
 function maskCanvas(state, key, w, h) {
   let off = state.masks[key];

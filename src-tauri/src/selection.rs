@@ -1,7 +1,9 @@
 //! Limiting the analysis to part of the picture.
 //!
-//! - **Regions**: rectangles and ellipses in normalised picture coordinates
-//!   (0..1). Several regions are combined (a pixel counts if it is inside any).
+//! - **Regions**: rectangles, ellipses and polygons in normalised picture
+//!   coordinates (0..1). Several regions are combined (a pixel counts if it
+//!   is inside any). A polygon uses the even-odd rule, so a crossed outline
+//!   leaves holes the way the outline drawn on the picture shows them.
 //! - **Qualifier**: a hue, saturation and luma range. Hue is the vectorscope
 //!   angle in degrees (counter-clockwise from +Cb), saturation is a percentage
 //!   of the 100 % colour bars, luma is in 10-bit codes.
@@ -38,12 +40,18 @@ pub struct Qualifier {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Selection {
     pub shapes: Vec<Shape>,
+    /// Closed outlines, each at least three points.
+    pub polygons: Vec<Vec<(f32, f32)>>,
     pub qualifier: Option<Qualifier>,
 }
 
 impl Selection {
+    pub fn has_regions(&self) -> bool {
+        !self.shapes.is_empty() || self.polygons.iter().any(|p| p.len() >= 3)
+    }
+
     pub fn is_active(&self) -> bool {
-        !self.shapes.is_empty() || self.qualifier.is_some()
+        self.has_regions() || self.qualifier.is_some()
     }
 }
 
@@ -101,6 +109,8 @@ pub fn chroma_table(q: &Qualifier, m: Matrix) -> Vec<bool> {
 enum PxShape {
     Rect { x0: f32, x1: f32, y0: f32, y1: f32 },
     Ellipse { cx: f32, cy: f32, rx: f32, ry: f32 },
+    /// Points in pixels, with the outline's vertical extent to skip lines quickly.
+    Polygon { pts: Vec<(f32, f32)>, y0: f32, y1: f32 },
 }
 
 /// A selection resolved to pixel coordinates for one frame size.
@@ -131,6 +141,12 @@ impl Selector {
                     PxShape::Rect { x0, x1, y0, y1 }
                 }
             })
+            .chain(sel.polygons.iter().filter(|p| p.len() >= 3).map(|p| {
+                let pts: Vec<(f32, f32)> = p.iter().map(|&(x, y)| (x * w, y * h)).collect();
+                let y0 = pts.iter().map(|p| p.1).fold(f32::INFINITY, f32::min);
+                let y1 = pts.iter().map(|p| p.1).fold(f32::NEG_INFINITY, f32::max);
+                PxShape::Polygon { pts, y0, y1 }
+            }))
             .collect();
         let (y_lo, y_hi) = sel.qualifier.map(|q| (q.y_lo, q.y_hi)).unwrap_or((0, 1023));
         Self { shapes, chroma, y_lo, y_hi, active: sel.is_active() }
@@ -144,21 +160,45 @@ impl Selector {
         } else {
             keep.fill(false);
             let py = line as f32 + 0.5;
-            for s in &self.shapes {
-                let span = match *s {
-                    PxShape::Rect { x0, x1, y0, y1 } => (py >= y0 && py < y1).then_some((x0, x1)),
-                    PxShape::Ellipse { cx, cy, rx, ry } => {
-                        let dy = if ry > 0.0 { (py - cy) / ry } else { 2.0 };
-                        (dy.abs() < 1.0).then(|| {
-                            let half = rx * (1.0 - dy * dy).sqrt();
-                            (cx - half, cx + half)
-                        })
-                    }
-                };
-                if let Some((a, b)) = span {
-                    let a = (a.round().max(0.0) as usize).min(width);
-                    let b = (b.round().max(0.0) as usize).min(width);
+            let mut fill = |a: f32, b: f32| {
+                let a = (a.round().max(0.0) as usize).min(width);
+                let b = (b.round().max(0.0) as usize).min(width);
+                if a < b {
                     keep[a..b].fill(true);
+                }
+            };
+            for s in &self.shapes {
+                match s {
+                    &PxShape::Rect { x0, x1, y0, y1 } => {
+                        if py >= y0 && py < y1 {
+                            fill(x0, x1);
+                        }
+                    }
+                    &PxShape::Ellipse { cx, cy, rx, ry } => {
+                        let dy = if ry > 0.0 { (py - cy) / ry } else { 2.0 };
+                        if dy.abs() < 1.0 {
+                            let half = rx * (1.0 - dy * dy).sqrt();
+                            fill(cx - half, cx + half);
+                        }
+                    }
+                    PxShape::Polygon { pts, y0, y1 } => {
+                        if py < *y0 || py >= *y1 {
+                            continue;
+                        }
+                        // Where the outline crosses this line; inside between pairs.
+                        let mut xs: Vec<f32> = Vec::with_capacity(8);
+                        for i in 0..pts.len() {
+                            let (ax, ay) = pts[i];
+                            let (bx, by) = pts[(i + 1) % pts.len()];
+                            if (ay <= py) != (by <= py) {
+                                xs.push(ax + (py - ay) / (by - ay) * (bx - ax));
+                            }
+                        }
+                        xs.sort_by(|a, b| a.total_cmp(b));
+                        for pair in xs.chunks_exact(2) {
+                            fill(pair[0], pair[1]);
+                        }
+                    }
                 }
             }
         }
@@ -191,6 +231,7 @@ mod tests {
                 Shape { ellipse: false, x0: 0.0, y0: 0.0, x1: 0.25, y1: 0.5 },
                 Shape { ellipse: true, x0: 0.5, y0: 0.0, x1: 1.0, y1: 1.0 },
             ],
+            polygons: vec![],
             qualifier: None,
         };
         let s = Selector::new(&sel, 100, 100, None);
@@ -222,7 +263,7 @@ mod tests {
 
         let q = Qualifier { hue_lo: 90.0, hue_hi: 115.0, sat_lo: 20.0, sat_hi: 150.0, y_lo: 64, y_hi: 940 };
         let table = Arc::new(chroma_table(&q, m));
-        let s = Selector::new(&Selection { shapes: vec![], qualifier: Some(q) }, 3, 1, Some(table));
+        let s = Selector::new(&Selection { shapes: vec![], polygons: vec![], qualifier: Some(q) }, 3, 1, Some(table));
         let y = [300, 300, 1000];
         let cbs = [cb as i32, 512, cb as i32];
         let crs = [cr as i32, 512, cr as i32];
@@ -230,6 +271,40 @@ mod tests {
         s.line_keep(0, &y, &cbs, &crs, &mut keep);
         // Red passes; grey fails the hue test; red at 1000 fails the luma range.
         assert_eq!(keep, [true, false, false]);
+    }
+
+    #[test]
+    fn polygon_spans_even_odd() {
+        // A triangle with its point at the top centre, and an L shape.
+        let sel = Selection {
+            shapes: vec![],
+            polygons: vec![
+                vec![(0.5, 0.0), (1.0, 1.0), (0.0, 1.0)],
+            ],
+            qualifier: None,
+        };
+        assert!(sel.is_active());
+        let s = Selector::new(&sel, 100, 100, None);
+        let z = vec![512; 100];
+        let mut keep = vec![false; 100];
+        // Line 50: x from about 25 to 75.
+        let n = s.line_keep(50, &z, &z, &z, &mut keep);
+        assert!((49..=51).contains(&n), "n {n}");
+        assert!(!keep[23] && keep[27] && keep[72] && !keep[77]);
+        // Line 99: almost the whole width.
+        assert!(s.line_keep(99, &z, &z, &z, &mut keep) >= 98);
+
+        let l = Selection {
+            shapes: vec![],
+            polygons: vec![vec![(0.0, 0.0), (0.2, 0.0), (0.2, 0.8), (1.0, 0.8), (1.0, 1.0), (0.0, 1.0)]],
+            qualifier: None,
+        };
+        let s = Selector::new(&l, 100, 100, None);
+        assert_eq!(s.line_keep(10, &z, &z, &z, &mut keep), 20);
+        assert_eq!(s.line_keep(90, &z, &z, &z, &mut keep), 100);
+        // Fewer than three points is no region at all.
+        let none = Selection { shapes: vec![], polygons: vec![vec![(0.1, 0.1), (0.9, 0.9)]], qualifier: None };
+        assert!(!none.is_active());
     }
 
     #[test]

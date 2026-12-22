@@ -108,6 +108,7 @@ new SettingsUI(app, el, onlyMain({
   editLayout: click("edit"),
   rectTool: click("tool-rect"),
   ellipseTool: click("tool-ellipse"),
+  polygonTool: click("tool-polygon"),
   clearRegions: click("clear-regions"),
   toggleQualifier: () => app.selection.setQualifier({ enabled: !app.selection.qualifier.enabled }),
   library: click("library-toggle"),

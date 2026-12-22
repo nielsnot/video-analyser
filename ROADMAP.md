@@ -89,7 +89,7 @@ Each phase is released and tested before the next one starts.
 - [x] Separate window on another screen
 - [x] Pause
 - [x] Readout under the cursor and colour pins
-- [ ] Polygon regions and guides (safe areas, thirds, centre cross)
+- [x] Polygon regions and guides (safe areas, thirds, centre cross)
 - [ ] QC and shot evaluator
 - [ ] HDR (HLG/PQ)
 - [ ] IRE scale and peak hold on the waveform
