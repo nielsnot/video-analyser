@@ -4,7 +4,9 @@ import { CH, MASK, WF_MASK, CHANNEL_NAMES, histChannel } from "../frame.js";
 import {
   BLACK, WHITE, MIN_CODE, MAX_CODE, COLORS, SCALES, GRID_LEVELS, MAJOR_LEVELS,
   pctToCode, codeY, fitCanvas, font, hline, drawMessage, idleText, Offscreen, drawReferenceTag,
+  matrixIdFromName,
 } from "./common.js";
+import { pins, valuesAt, drawPinMark, drawTag } from "../pins.js";
 
 const CHANNEL_SETS = {
   luma: [CH.Y],
@@ -18,6 +20,7 @@ export default {
   id: "waveform",
   graticule: true,
   marks: true,
+  cursor: true,
   quick: [
     "mark",
     { key: "gain", label: "Intensity" },
@@ -48,6 +51,7 @@ export default {
     { key: "arrangement", label: "Arrangement", type: "select", choices: [["parade", "Parade"], ["overlay", "Overlay"], ["stack", "Stack"]] },
     { key: "scale", label: "Scale", type: "select", choices: [["pct", "Percent"], ["ire", "IRE"], ["mv", "Millivolts"], ["b8", "8-bit codes"], ["b10", "10-bit codes"]] },
     { key: "ruler", label: "Pixel ruler along the top", type: "check" },
+    { key: "cursor", label: "Value under the mouse", type: "check" },
     { key: "gain", label: "Trace brightness", type: "range", min: 0.3, max: 4, step: 0.1 },
     { key: "persistence", label: "Persistence", type: "range", min: 0, max: 0.95, step: 0.05 },
     { key: "highlight", label: "Highlight out-of-range trace", type: "check" },
@@ -209,8 +213,10 @@ export default {
       }
     }
 
-    state.geom = { rects, dpr };
+    state.geom = { rects, dpr, channels };
     drawMarkers(ctx, rects, s, dpr);
+    drawPins(ctx, frame, rects, channels, s, dpr, app);
+    drawCursor(ctx, state, rects, s, dpr, frame && frame.width);
 
     if (edge && frame) drawEdgeHistogram(ctx, frame, { x: plot.x + plot.w + 4 * dpr, y: plot.y, w: edge - 6 * dpr, h: plot.h });
 
@@ -259,6 +265,50 @@ function codeAt(state, x, y) {
   const r = g.rects.find((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
   if (!r) return null;
   return { code: clampCode(Math.round(1024 - ((y - r.y) / r.h) * 1024 - 0.5)), rect: r };
+}
+
+/** Pins from the Picture panel: a numbered dot at their position and level. */
+function drawPins(ctx, frame, rects, channels, s, dpr, app) {
+  if (!pins.list.length || !frame) return;
+  const matrix = matrixIdFromName(app.status && app.status.matrix);
+  pins.list.forEach((pin, n) => {
+    const v = valuesAt(frame, pin.x, pin.y, matrix);
+    if (!v) return;
+    rects.forEach((r, i) => {
+      const ch = channels[i];
+      // The pin's value in this area's channel, as a 10-bit code.
+      const code = ch === CH.Y ? v.y10 : ch === CH.CB ? v.cb : ch === CH.CR ? v.cr
+        : 64 + ({ [CH.R]: v.r, [CH.G]: v.g, [CH.B]: v.b }[ch] / 100) * 876;
+      if (code == null || !Number.isFinite(code)) return;
+      const x = r.x + pin.x * r.w;
+      const y = r.y + r.h * (1 - (code + 0.5) / 1024);
+      if (y < r.y || y > r.y + r.h) return;
+      drawPinMark(ctx, x, y, n + 1, dpr, font);
+    });
+  });
+}
+
+/** The level and picture position under the mouse. */
+function drawCursor(ctx, state, rects, s, dpr, width) {
+  const c = state.cursor;
+  if (!c || s.cursor === false) return;
+  const hit = codeAt(state, c.x, c.y);
+  if (!hit) return;
+  const r = hit.rect;
+  ctx.save();
+  ctx.strokeStyle = "rgba(240,240,234,0.55)";
+  ctx.lineWidth = 1;
+  ctx.setLineDash([3 * dpr, 3 * dpr]);
+  ctx.beginPath();
+  ctx.moveTo(r.x, Math.round(c.y) + 0.5);
+  ctx.lineTo(r.x + r.w, Math.round(c.y) + 0.5);
+  ctx.stroke();
+  ctx.restore();
+  const scale = SCALES[s.scale] || SCALES.pct;
+  const pct = Math.round(((hit.code - 64) / 876) * 1000) / 10;
+  const px = width ? `   x ${Math.round(((c.x - r.x) / r.w) * width)}` : "";
+  const unit = { pct: "", ire: " IRE", mv: " mV", b8: " (8-bit)", b10: " (10-bit)" }[s.scale] ?? "";
+  drawTag(ctx, `${scale.fmt(pct)}${unit}${px}`, c.x + 12 * dpr, c.y - 22 * dpr, dpr, font, { bounds: r });
 }
 
 function drawMarkers(ctx, rects, s, dpr) {

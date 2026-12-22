@@ -5,6 +5,7 @@
 
 import { MASK } from "../frame.js";
 import { COLORS, fitCanvas, font, drawMessage, idleText, rgbToYcc, yccToRgb8, matrixIdFromName, Offscreen, MATRICES, drawReferenceTag } from "./common.js";
+import { pins, valuesAt, drawPinMark, drawTag } from "../pins.js";
 import { SAMPLE_MASK, getSamples, Density, drawDensity, LineTrace } from "../samples.js";
 
 const BARS = [
@@ -78,6 +79,7 @@ export default {
   id: "vectorscope",
   graticule: true,
   marks: true,
+  cursor: true,
   quick: [
     { type: "mark", when: (s) => (s.projection || "cbcr") === "cbcr" },
     { key: "gain", label: "Intensity" },
@@ -124,6 +126,7 @@ export default {
     { key: "background", label: "Background", type: "select", when: (s) => (s.projection || "cbcr") !== "opponent", choices: [["black", "Black"], ["tint", "Soft colour tint"], ["wheel", "Colour wheel"]] },
     { key: "backgroundLevel", label: "Background brightness (%)", type: "range", min: 5, max: 100, step: 5, when: (s) => s.background && s.background !== "black" && (s.projection || "cbcr") !== "opponent" },
     { key: "percentRings", label: "Rings at 25, 50, 75 and 100 % with labels", type: "check", when: (s) => (s.layout || "circle") !== "rectangle" },
+    { key: "cursor", label: "Hue and saturation under the mouse", type: "check", when: (s) => (s.projection || "cbcr") === "cbcr" },
     { key: "showReference", label: "Show the reference snapshot in pink", type: "check", when: (s) => (s.projection || "cbcr") === "cbcr" },
     { key: "skinLine", label: "Skin tone line", type: "check" },
     { key: "degreeRing", label: "Degree ring", type: "check" },
@@ -357,7 +360,31 @@ export default {
     }
 
     // Markers: hue angle and saturation relative to the 100 % bars.
-    state.geom = { cx, cy, k, dpr };
+    state.geom = { cx, cy, k, dpr, full };
+    if (projection === "cbcr" && frame) {
+      // Pins from the Picture panel at their colour.
+      pins.list.forEach((pin, n) => {
+        const v = valuesAt(frame, pin.x, pin.y, matrix);
+        if (v) drawPinMark(ctx, cx + (v.cb - 512) * k, cy - (v.cr - 512) * k, n + 1, dpr, font);
+      });
+    }
+    const cur = state.cursor;
+    if (cur && projection === "cbcr" && s.cursor !== false && Math.hypot(cur.x - cx, cur.y - cy) <= R) {
+      // Hue and saturation under the mouse.
+      const dcb = (cur.x - cx) / k, dcr = -(cur.y - cy) / k;
+      let hue = (Math.atan2(dcr, dcb) * 180) / Math.PI;
+      if (hue < 0) hue += 360;
+      const sat = (Math.hypot(dcb, dcr) / full) * 100;
+      ctx.save();
+      ctx.strokeStyle = "rgba(240,240,234,0.45)";
+      ctx.setLineDash([3 * dpr, 3 * dpr]);
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cur.x, cur.y);
+      ctx.stroke();
+      ctx.restore();
+      drawTag(ctx, `${Math.round(hue)}°   ${sat.toFixed(sat < 10 ? 1 : 0)} %`, cur.x + 12 * dpr, cur.y - 22 * dpr, dpr, font, { bounds: { x: 0, y: 0, w, h } });
+    }
     for (const m of projection === "cbcr" ? s.markers || [] : []) {
       const x = cx + (m.cb - 512) * k;
       const y = cy - (m.cr - 512) * k;

@@ -6,6 +6,8 @@ for a release from the section with its version number.
 ## [Unreleased]
 
 ### Added
+- **Readout under the mouse:** the picture shows position and Y/R/G/B values, the waveform the level in the chosen scale and the picture column, the vectorscope the hue and saturation. Each scope can turn it off in its settings.
+- **Colour pins** (Pin in the Picture panel's quick bar): numbered points whose values stay on screen and update live, also as dots in the waveform and vectorscope. Up to nine, kept between sessions; right-click removes one.
 - **Pause** (toolbar, K): freezes the picture and every scope, audio meters included, while the source keeps running and a recording carries on. The Picture panel says "Paused".
 - **Face detection** with YuNet (built in, BSD-licensed): real faces instead of skin-coloured areas, several at once, with eyes, nose and mouth. Faces measures only the skin: inside the face's oval, without the eyes and the mouth.
 - **Face detection setting** (Settings): fast (faces from about 60 pixels tall in HD, about 30 ms) or also small faces for wide shots (about 140 ms).

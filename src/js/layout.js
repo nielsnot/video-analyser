@@ -446,13 +446,41 @@ export class Layout {
       }
       if (send("down", ev)) c.setPointerCapture(ev.pointerId);
     });
-    c.addEventListener("pointermove", (ev) => send("move", ev));
+    // The mouse position, for scopes that show the value under it.
+    const track = (ev) => {
+      if (!p.scope.cursor || this.editing || p.settings.cursor === false) return;
+      const i = info(ev);
+      p.state.cursor = { x: i.x, y: i.y };
+      if (p.scope.onCursor) p.scope.onCursor(p.state.cursor, p, this.app);
+      this.redrawPanelSoon(p);
+    };
+    c.addEventListener("pointermove", (ev) => {
+      track(ev);
+      send("move", ev);
+    });
+    c.addEventListener("pointerleave", () => {
+      if (!p.state.cursor) return;
+      p.state.cursor = null;
+      if (p.scope.onCursor) p.scope.onCursor(null, p, this.app);
+      this.redrawPanelSoon(p);
+    });
     c.addEventListener("pointerup", (ev) => send("up", ev));
     c.addEventListener("wheel", (ev) => {
       if (send("wheel", ev)) ev.preventDefault();
     }, { passive: false });
     c.addEventListener("contextmenu", (ev) => {
       if (send("contextmenu", ev)) ev.preventDefault();
+    });
+  }
+
+  /** Redraw one panel at the next animation frame (the readout under the mouse). */
+  redrawPanelSoon(p) {
+    if (p.cursorQueued) return;
+    p.cursorQueued = true;
+    requestAnimationFrame(() => {
+      p.cursorQueued = false;
+      if (!this.panels.includes(p)) return;
+      this.drawPanel(p, this.app.running ? this.app.frame : null, false, this.app);
     });
   }
 
@@ -537,6 +565,7 @@ export class Layout {
     return list.filter(Boolean).map((it) => {
       if (it === "grat") return { type: "range", key: "grat", label: "Grat", min: 0, max: 2, step: 0.05, title: "Graticule brightness" };
       if (typeof it === "string") return { type: it };
+      if (it.type === "mark") return it;
       const opt = opts[it.key] || {};
       return { ...opt, ...it, type: it.type || types[opt.type], label: it.label || opt.label };
     }).filter((q) => q.type);
@@ -587,12 +616,12 @@ export class Layout {
   quickControl(p, q, label) {
     const set = (v) => this.updateSetting(p, q.key, v);
     if (q.type === "mark") {
-      label.textContent = "Mark";
+      label.textContent = q.label || "Mark";
       const b = document.createElement("button");
       b.className = "q-button";
       b.innerHTML = ICONS.tag;
-      b.title = "Click in the scope to place a marker (hold Shift to place several); right-click a marker to remove it";
-      b.setAttribute("aria-label", "Place a marker");
+      b.title = q.title || "Click in the scope to place a marker (hold Shift to place several); right-click a marker to remove it";
+      b.setAttribute("aria-label", q.label === "Pin" ? "Place a pin" : "Place a marker");
       b.addEventListener("click", () => this.setMarking(p, !p.marking));
       p.quickSync.push(() => {
         b.classList.toggle("on", !!p.marking);
