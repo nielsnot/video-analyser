@@ -139,6 +139,35 @@ function contains(s, x, y) {
   return ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1;
 }
 
+/** What Faces only can measure, as named in the interface. */
+export const PARTS = { skin: "Skin (the faces)", hair: "Hair", clothing: "Clothing", background: "Background (all but the people)" };
+
+/**
+ * The regions Faces only measures for a part of the people, from the face
+ * boxes. Same proportions as the analysis (selection.rs, person_regions).
+ */
+export function personRegions(faces, part) {
+  const c = (v) => Math.max(0, Math.min(1, v));
+  if (part === "hair") return faces.map(({ x, y, w, h }) => ({ ellipse: true, x0: x + 0.04 * w, y0: c(y - 0.42 * h), x1: x + 0.96 * w, y1: y + 0.06 * h }));
+  if (part === "clothing") {
+    return faces
+      .map(({ x, y, w, h }) => ({ ellipse: false, x0: c(x - 0.55 * w), y0: c(y + 1.3 * h), x1: c(x + 1.55 * w), y1: c(y + 2.8 * h) }))
+      .filter((s) => s.y1 > s.y0 && s.x1 > s.x0);
+  }
+  if (part === "background") {
+    const pts = [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]];
+    const people = [];
+    for (const { x, y, w, h } of faces) {
+      const x0 = c(x - 0.7 * w), x1 = c(x + 1.7 * w), y0 = c(y - 0.5 * h);
+      pts.push([x0, y0], [x0, 1], [x1, 1], [x1, y0], [x0, y0], [0, 0]);
+      people.push({ ellipse: false, x0, y0, x1, y1: 1 });
+    }
+    // Outline only the people that are left out, not the joins of the outline.
+    return faces.length ? [{ polygon: pts, ellipse: false, x0: 0, y0: 0, x1: 1, y1: 1, outline: people }] : [];
+  }
+  return faces.map(({ x, y, w, h }) => ({ ellipse: true, x0: x, y0: y, x1: x + w, y1: y + h }));
+}
+
 /** Draw region outlines (and dim everything outside them) over a picture rect. */
 export function drawRegions(ctx, rect, selection, dpr) {
   const shapes = selection.draft ? [...selection.shapes, selection.draft] : selection.shapes;
@@ -167,7 +196,7 @@ export function drawRegions(ctx, rect, selection, dpr) {
   for (const s of selection.shapes) outside.addPath(path(s));
   ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
   if (selection.shapes.length) ctx.fill(outside, "evenodd");
-  for (const s of shapes) {
+  for (const s of shapes.flatMap((x) => x.outline || [x])) {
     const p = path(s);
     ctx.lineWidth = 3 * dpr;
     ctx.strokeStyle = "rgba(0,0,0,0.7)";

@@ -10,7 +10,7 @@ use crate::analysis::{code_to_percent, mask, resolve_matrix, FrameAnalyzer, Fram
 use crate::lut::{Cube, YccLut};
 use crate::recorder::Recorder;
 use crate::faces::{Face, FaceDetector, ModelSize};
-use crate::selection::{Selection, Shape};
+use crate::selection::{person_regions, Part, Selection, Shape};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
@@ -81,6 +81,8 @@ pub struct Shared {
     pub faces_only: AtomicBool,
     /// Use the larger, slower model that also finds small faces.
     pub small_faces: AtomicBool,
+    /// What Faces only measures (`selection::Part`): skin, hair, clothing or background.
+    pub auto_part: AtomicU8,
 }
 
 #[derive(Clone, Default, serde::Serialize)]
@@ -124,13 +126,13 @@ impl Shared {
 /// The faces as measuring regions (ellipses inside their boxes). With no
 /// face in the picture nothing is measured: one region outside the picture.
 pub fn face_regions(faces: &[Face]) -> Vec<Shape> {
-    if faces.is_empty() {
-        return vec![Shape { ellipse: false, x0: -1.0, y0: -1.0, x1: -1.0, y1: -1.0 }];
-    }
-    faces
-        .iter()
-        .map(|f| Shape { ellipse: true, x0: f.x, y0: f.y, x1: f.x + f.w, y1: f.y + f.h })
-        .collect()
+    part_regions(faces, Part::Skin).0
+}
+
+/// Regions for a part of the people around the detected faces.
+pub fn part_regions(faces: &[Face], part: Part) -> (Vec<Shape>, Vec<Vec<(f32, f32)>>) {
+    let boxes: Vec<_> = faces.iter().map(|f| (f.x, f.y, f.w, f.h)).collect();
+    person_regions(&boxes, part)
 }
 
 /// Looks for faces in the latest preview on its own thread, a few times a
@@ -212,6 +214,7 @@ impl Default for Shared {
             face_detection: AtomicBool::new(false),
             faces_only: AtomicBool::new(false),
             small_faces: AtomicBool::new(false),
+            auto_part: AtomicU8::new(0),
         }
     }
 }
@@ -380,8 +383,10 @@ fn run(slot: Arc<Slot>, shared: Arc<Shared>) {
         let matrix = resolve_matrix(shared.matrix.load(Ordering::Relaxed), frame.height);
         let mut selection = shared.selection.lock().unwrap().clone();
         if shared.faces_only.load(Ordering::Relaxed) {
-            selection.shapes = face_regions(&shared.faces.lock().unwrap().faces);
-            selection.polygons.clear();
+            let part = Part::from_u8(shared.auto_part.load(Ordering::Relaxed));
+            let (shapes, polygons) = part_regions(&shared.faces.lock().unwrap().faces, part);
+            selection.shapes = shapes;
+            selection.polygons = polygons;
         }
         let probe = f32::from_bits(shared.probe_line.load(Ordering::Relaxed));
         let lut_setting = shared.lut.lock().unwrap().clone();

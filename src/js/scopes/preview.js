@@ -4,7 +4,7 @@
 import { MASK, CH, histChannel } from "../frame.js";
 import { fitCanvas, font, drawMessage, idleText, COLORS, Offscreen, pctToCode, matrixIdFromName } from "./common.js";
 import { PRESETS, DEFAULT_CUSTOM, bandsFor, codeTable, bandShares, cubeLut, gamutMatrix, outOfGamut } from "../falsecolor.js";
-import { drawRegions } from "../selection.js";
+import { drawRegions, personRegions, PARTS } from "../selection.js";
 import { pins, valuesAt, describeValues, drawPinMark, drawTag } from "../pins.js";
 
 const PEAKING_COLORS = {
@@ -263,7 +263,13 @@ export default {
       ctx.restore();
     }
 
-    drawRegions(ctx, rect, app.selection, dpr);
+    // Faces only on hair, clothing or the background: show that area instead of the drawn regions.
+    const part = app.autoPart ? app.autoPart() : "skin";
+    if (app.facesOnly && part !== "skin" && app.faces && app.faces.list.length) {
+      drawRegions(ctx, rect, { shapes: personRegions(app.faces.list, part), draft: null }, dpr);
+    } else if (!app.facesOnly) {
+      drawRegions(ctx, rect, app.selection, dpr);
+    }
 
     // Detected faces (while face detection runs): the followed or measured one
     // bright with its label, the others dim. A click on a head follows it.
@@ -273,12 +279,13 @@ export default {
         const main = current && f.id === current.id;
         drawBrackets(ctx, rect.x + f.x * rect.w, rect.y + f.y * rect.h, f.w * rect.w, f.h * rect.h, dpr, main ? 1 : 0.45);
         if (main) {
-          const label = app.facesOnly ? "Measured" : app.faces.isFollowed(f) ? "Following" : "Face";
+          const measured = part === "skin" ? "Measured" : `Measuring ${PARTS[part].split(" (")[0].toLowerCase()}`;
+          const label = app.facesOnly ? measured : app.faces.isFollowed(f) ? "Following" : "Face";
           ctx.font = font(dpr, 10);
           ctx.fillStyle = "#f0f0ea";
           ctx.textBaseline = "bottom";
           ctx.textAlign = "left";
-          ctx.fillText(app.facesOnly && app.faces.list.length > 1 ? `Measured (${app.faces.list.length} faces)` : label, rect.x + f.x * rect.w, rect.y + f.y * rect.h - 3 * dpr);
+          ctx.fillText(app.facesOnly && app.faces.list.length > 1 ? `${measured} (${app.faces.list.length} ${part === "skin" ? "faces" : "people"})` : label, rect.x + f.x * rect.w, rect.y + f.y * rect.h - 3 * dpr);
         }
       }
     }

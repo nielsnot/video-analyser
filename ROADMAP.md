@@ -93,8 +93,8 @@ Each phase is released and tested before the next one starts.
 - [x] QC and shot evaluator
 - [x] HDR (HLG/PQ)
 - [x] IRE scale and peak hold on the waveform
-- [ ] Automatic selection (skin, hair, clothing, background)
-- [ ] Backup and restore of settings
+- [x] Automatic selection (skin, hair, clothing, background)
+- [x] Backup and restore of settings
 
 ## Next
 
