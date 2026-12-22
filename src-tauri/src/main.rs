@@ -191,6 +191,9 @@ struct QualifierIn {
 #[derive(Deserialize)]
 struct SelectionIn {
     shapes: Vec<ShapeIn>,
+    /// Outlines as [x, y] points in fractions of the picture.
+    #[serde(default)]
+    polygons: Vec<Vec<[f32; 2]>>,
     qualifier: Option<QualifierIn>,
 }
 
@@ -202,6 +205,12 @@ fn set_selection(state: State<'_, AppState>, selection: SelectionIn) -> Result<(
             .shapes
             .into_iter()
             .map(|s| crate::selection::Shape { ellipse: s.ellipse, x0: s.x0, y0: s.y0, x1: s.x1, y1: s.y1 })
+            .collect(),
+        polygons: selection
+            .polygons
+            .into_iter()
+            .filter(|p| p.len() >= 3)
+            .map(|p| p.into_iter().take(256).map(|[x, y]| (x, y)).collect())
             .collect(),
         qualifier: selection.qualifier.map(|q| crate::selection::Qualifier {
             hue_lo: q.hue_lo,

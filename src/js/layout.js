@@ -222,7 +222,8 @@ export class Layout {
     el.querySelector(".panel-close").addEventListener("click", () => this.remove(p));
     // Double-click anywhere on the scope (not on its controls): full screen.
     el.addEventListener("dblclick", (ev) => {
-      if (this.editing) return;
+      // While drawing a region a double-click belongs to the drawing (it closes a polygon).
+      if (this.editing || document.body.classList.contains("drawing")) return;
       if (ev.target.closest("button, select, input, textarea, .quick, .panel-settings, .panel-help-text")) return;
       ev.preventDefault();
       // Double-click: large in the window; again (or Esc): back.

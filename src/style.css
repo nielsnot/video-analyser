@@ -525,7 +525,7 @@ body.large-buttons .toolbar button, body.large-buttons .toolbar select { min-hei
 
 /* The window title already names the app; give the controls the room.
    With labels the toolbar needs about 2300 px. */
-@media (max-width: 2360px) {
+@media (max-width: 2460px) {
   .brand, .group-label, .label-text { display: none; }
   .toolbar select { max-width: 170px; }
   .toolbar { gap: 10px; }
@@ -533,7 +533,7 @@ body.large-buttons .toolbar button, body.large-buttons .toolbar select { min-hei
   .group { gap: 6px; }
 }
 
-@media (max-width: 1580px) {
+@media (max-width: 1620px) {
   .toolbar select { max-width: 140px; }
   .toolbar { gap: 8px; padding: 8px 8px; }
   .group + .group { padding-left: 8px; }
@@ -551,6 +551,12 @@ body.large-buttons .toolbar button, body.large-buttons .toolbar select { min-hei
 @media (max-width: 1340px) {
   .toolbar select { max-width: 108px; }
   .toolbar button { padding: 4px 4px; }
+}
+
+@media (max-width: 1260px) {
+  .toolbar select { max-width: 98px; }
+  .toolbar { gap: 4px; }
+  .group + .group { padding-left: 4px; }
 }
 
 @media (max-width: 900px) {

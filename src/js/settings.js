@@ -26,6 +26,7 @@ export const ACTIONS = [
   ["editLayout", "Edit layout / done", "e"],
   ["rectTool", "Rectangle region tool", "b"],
   ["ellipseTool", "Ellipse region tool", "o"],
+  ["polygonTool", "Polygon region tool", "g"],
   ["clearRegions", "Clear regions", "shift+x"],
   ["toggleQualifier", "Qualifier on / off", "q"],
   ["library", "Open the library", "l"],
@@ -346,6 +347,11 @@ export class SettingsUI {
     const t = ev.target;
     if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
     if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    // Drawing a polygon: Enter, Backspace and Esc belong to it.
+    if (this.app.selection.polygonKey && this.app.selection.polygonKey(ev.key)) {
+      ev.preventDefault();
+      return;
+    }
     if (ev.key === "Escape") {
       if (this.app.layout && this.app.layout.escape()) return;
       if (this.app.exitLive && this.app.exitLive()) return;

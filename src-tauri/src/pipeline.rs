@@ -381,6 +381,7 @@ fn run(slot: Arc<Slot>, shared: Arc<Shared>) {
         let mut selection = shared.selection.lock().unwrap().clone();
         if shared.faces_only.load(Ordering::Relaxed) {
             selection.shapes = face_regions(&shared.faces.lock().unwrap().faces);
+            selection.polygons.clear();
         }
         let probe = f32::from_bits(shared.probe_line.load(Ordering::Relaxed));
         let lut_setting = shared.lut.lock().unwrap().clone();

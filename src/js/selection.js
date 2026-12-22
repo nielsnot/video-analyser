@@ -32,6 +32,7 @@ export class Selection {
   }
 
   setTool(tool) {
+    if (tool !== this.tool && this.draft && this.draft.polygon) this.draft = null;
     this.tool = tool;
     this.onChange();
   }
@@ -53,6 +54,37 @@ export class Selection {
     return false;
   }
 
+  /** Close the polygon being drawn (three corners or more) and use it. */
+  finishPolygon() {
+    const d = this.draft;
+    this.draft = null;
+    if (!d || !d.polygon) return false;
+    const pts = d.polygon.map(([x, y]) => [x, y]);
+    if (pts.length < 3) {
+      this.onChange();
+      return false;
+    }
+    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+    this.addShape({ polygon: pts, ellipse: false, x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) });
+    return true;
+  }
+
+  /** Keys while drawing a polygon: Enter closes, Backspace undoes a corner, Esc cancels. */
+  polygonKey(key) {
+    const d = this.draft;
+    if (!d || !d.polygon) return false;
+    if (key === "Enter") this.finishPolygon();
+    else if (key === "Backspace") {
+      d.polygon.pop();
+      if (!d.polygon.length) this.draft = null;
+      this.onChange();
+    } else if (key === "Escape") {
+      this.draft = null;
+      this.onChange();
+    } else return false;
+    return true;
+  }
+
   clearShapes() {
     this.shapes = [];
     this.send();
@@ -71,7 +103,8 @@ export class Selection {
   send() {
     const q = this.qualifier;
     const selection = {
-      shapes: this.shapes.map((s) => ({ ellipse: s.ellipse, x0: s.x0, y0: s.y0, x1: s.x1, y1: s.y1 })),
+      shapes: this.shapes.filter((s) => !s.polygon).map((s) => ({ ellipse: s.ellipse, x0: s.x0, y0: s.y0, x1: s.x1, y1: s.y1 })),
+      polygons: this.shapes.filter((s) => s.polygon).map((s) => s.polygon),
       qualifier: q.enabled
         ? {
             hueLo: Number(q.hueLo),
@@ -89,6 +122,15 @@ export class Selection {
 }
 
 function contains(s, x, y) {
+  if (s.polygon) {
+    // Even-odd, like the analysis.
+    let inside = false;
+    const p = s.polygon;
+    for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
+      if ((p[i][1] > y) !== (p[j][1] > y) && x < ((p[j][0] - p[i][0]) * (y - p[i][1])) / (p[j][1] - p[i][1]) + p[i][0]) inside = !inside;
+    }
+    return inside;
+  }
   const [x0, x1] = [Math.min(s.x0, s.x1), Math.max(s.x0, s.x1)];
   const [y0, y1] = [Math.min(s.y0, s.y1), Math.max(s.y0, s.y1)];
   if (!s.ellipse) return x >= x0 && x <= x1 && y >= y0 && y <= y1;
@@ -102,6 +144,13 @@ export function drawRegions(ctx, rect, selection, dpr) {
   const shapes = selection.draft ? [...selection.shapes, selection.draft] : selection.shapes;
   if (!shapes.length) return;
   const path = (s) => {
+    if (s.polygon) {
+      const p = new Path2D();
+      const pts = s === selection.draft && s.cursor ? [...s.polygon, s.cursor] : s.polygon;
+      pts.forEach(([x, y], i) => (i ? p.lineTo : p.moveTo).call(p, rect.x + x * rect.w, rect.y + y * rect.h));
+      if (s !== selection.draft) p.closePath();
+      return p;
+    }
     const x0 = rect.x + Math.min(s.x0, s.x1) * rect.w;
     const x1 = rect.x + Math.max(s.x0, s.x1) * rect.w;
     const y0 = rect.y + Math.min(s.y0, s.y1) * rect.h;
@@ -129,6 +178,19 @@ export function drawRegions(ctx, rect, selection, dpr) {
     ctx.stroke(p);
     ctx.setLineDash([]);
   }
+  // Corners of the polygon being drawn; the first one closes it.
+  const d = selection.draft;
+  if (d && d.polygon) {
+    d.polygon.forEach(([x, y], i) => {
+      ctx.beginPath();
+      ctx.arc(rect.x + x * rect.w, rect.y + y * rect.h, (i === 0 ? 4.5 : 3) * dpr, 0, Math.PI * 2);
+      ctx.fillStyle = i === 0 ? "#ffffff" : "rgba(255,255,255,0.8)";
+      ctx.fill();
+      ctx.lineWidth = 1.5 * dpr;
+      ctx.strokeStyle = "rgba(0,0,0,0.7)";
+      ctx.stroke();
+    });
+  }
   ctx.restore();
 }
 
@@ -136,19 +198,21 @@ export function drawRegions(ctx, rect, selection, dpr) {
 export function bindSelectionControls(sel, el) {
   const rectBtn = el("tool-rect");
   const ellipseBtn = el("tool-ellipse");
+  const polyBtn = el("tool-polygon");
   const clearBtn = el("clear-regions");
   const qualBtn = el("qualifier-toggle");
   const sheet = el("qualifier-sheet");
-  for (const b of [rectBtn, ellipseBtn]) b.dataset.title = b.title;
+  const toolBtns = [rectBtn, ellipseBtn, polyBtn];
+  for (const b of toolBtns) b.dataset.title = b.title;
 
   const sync = () => {
     const editing = document.body.classList.contains("editing");
     const facesOnly = document.body.classList.contains("faces-only");
     rectBtn.setAttribute("aria-pressed", String(sel.tool === "rect"));
     ellipseBtn.setAttribute("aria-pressed", String(sel.tool === "ellipse"));
-    rectBtn.disabled = editing || facesOnly;
-    ellipseBtn.disabled = editing || facesOnly;
-    for (const b of [rectBtn, ellipseBtn]) {
+    polyBtn.setAttribute("aria-pressed", String(sel.tool === "polygon"));
+    for (const b of toolBtns) b.disabled = editing || facesOnly;
+    for (const b of toolBtns) {
       b.title = editing
         ? "Not available while editing the layout"
         : facesOnly
@@ -167,6 +231,7 @@ export function bindSelectionControls(sel, el) {
 
   rectBtn.addEventListener("click", () => sel.setTool(sel.tool === "rect" ? "none" : "rect"));
   ellipseBtn.addEventListener("click", () => sel.setTool(sel.tool === "ellipse" ? "none" : "ellipse"));
+  polyBtn.addEventListener("click", () => sel.setTool(sel.tool === "polygon" ? "none" : "polygon"));
   clearBtn.addEventListener("click", () => sel.clearShapes());
   // Opening and closing the sheet is handled with the other sheets (tools.js).
   el("qualifier-reset").addEventListener("click", () => sel.resetQualifier());
