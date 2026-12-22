@@ -5,6 +5,8 @@ for a release from the section with its version number.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-22
+
 ### Added
 - **Automatic selection:** Faces only can measure the skin, the hair (above each face), the clothing (below each chin) or the background (everything but the people), set in Settings. The Picture panel outlines what is measured.
 - **Backup and restore** of settings, views, saved layouts, pins and recording options as a JSON file (Settings).
