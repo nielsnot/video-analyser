@@ -99,6 +99,7 @@ export class AudioState {
       if (this.data) this.clear();
       return;
     }
+    if (this.app.paused) return; // the meters stay as they were
     const interval = this.wanted ? 33 : 250;
     this.interval = interval;
     if (this.busy || t - this.lastPoll < interval) return;

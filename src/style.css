@@ -523,8 +523,9 @@ body.drawing .panel-body canvas { cursor: crosshair; }
 
 body.large-buttons .toolbar button, body.large-buttons .toolbar select { min-height: 36px; font-size: 14px; padding: 6px 12px; }
 
-/* The window title already names the app; give the controls the room. */
-@media (max-width: 2240px) {
+/* The window title already names the app; give the controls the room.
+   With labels the toolbar needs about 2300 px. */
+@media (max-width: 2360px) {
   .brand, .group-label, .label-text { display: none; }
   .toolbar select { max-width: 170px; }
   .toolbar { gap: 10px; }
@@ -540,11 +541,16 @@ body.large-buttons .toolbar button, body.large-buttons .toolbar select { min-hei
 }
 
 @media (max-width: 1460px) {
-  .toolbar select { max-width: 150px; }
+  .toolbar select { max-width: 136px; }
   .toolbar { gap: 6px; padding: 8px 6px; }
   .group + .group { padding-left: 6px; }
   .group { gap: 4px; }
   .toolbar button { padding: 4px 5px; }
+}
+
+@media (max-width: 1340px) {
+  .toolbar select { max-width: 108px; }
+  .toolbar button { padding: 4px 4px; }
 }
 
 @media (max-width: 900px) {
@@ -829,3 +835,6 @@ body.live.pointer-top .live-exit { opacity: 1; }
 .settings-tab.on { color: #ffffff; border-bottom-color: #ffffff; }
 .settings-page { display: flex; flex-direction: column; gap: 10px; }
 .setting-text input { flex: 1; min-width: 0; }
+
+/* Pause: the button stays lit while what is shown is frozen. */
+#pause[aria-pressed="true"] { background: #4a4a4a; border-color: #8a8a8a; color: #ffffff; }

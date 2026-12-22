@@ -18,6 +18,7 @@ const GRATICULE = { white: [255, 255, 255], green: [120, 255, 150], amber: [255,
 
 export const ACTIONS = [
   ["toggleCapture", "Start / stop", " "],
+  ["pause", "Pause / resume the picture and scopes", "k"],
   ["snapshot", "Snapshot", "s"],
   // Actions that write a file or throw work away need Shift as well, so a
   // stray key press can't start a recording or clear the regions.
