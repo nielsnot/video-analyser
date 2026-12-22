@@ -568,7 +568,7 @@ export class Layout {
     return list.filter(Boolean).map((it) => {
       if (it === "grat") return { type: "range", key: "grat", label: "Grat", min: 0, max: 2, step: 0.05, title: "Graticule brightness" };
       if (typeof it === "string") return { type: it };
-      if (it.type === "mark") return it;
+      if (it.type === "mark" || it.type === "action") return it;
       const opt = opts[it.key] || {};
       return { ...opt, ...it, type: it.type || types[opt.type], label: it.label || opt.label };
     }).filter((q) => q.type);
@@ -647,6 +647,18 @@ export class Layout {
         b.classList.toggle("on", !!p.marking);
         b.setAttribute("aria-pressed", String(!!p.marking));
         b.closest(".q")?.toggleAttribute("hidden", q.when ? !q.when(p.settings) : false);
+      });
+      return b;
+    }
+    if (q.type === "action") {
+      // A one-off command of the scope (e.g. export a report).
+      label.textContent = q.label || "";
+      const b = document.createElement("button");
+      b.className = "q-button q-text";
+      b.textContent = q.text || q.label;
+      if (q.title) b.title = q.title;
+      b.addEventListener("click", () => {
+        if (q.run(p, this.app)) this.redraw();
       });
       return b;
     }

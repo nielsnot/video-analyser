@@ -339,6 +339,15 @@ cargo test --manifest-path src-tauri/Cargo.toml
 - **Solid boxes:** 75 % bar targets; **dashed boxes:** 100 % bar targets.
 - The **skin tone line** shows where skin tones of all ethnicities should fall.
 
+**QC**
+- Runs all the time the source runs, also without the panel: signal, luma range (−1 to 103 %) and RGB gamut (−5 to 105 %, 1 % of the picture allowed; EBU R 103), black picture, loudness and true peak (EBU R 128, targets from Settings), and audio silence.
+- Green is fine, amber a warning, red an error. Every problem is logged with its start, duration and worst value; the bar shows the session.
+- **Report** saves the log as an HTML page in Downloads; **Clear** starts a new log. The thresholds are in the panel's ⚙.
+
+**Shot evaluator**
+- Traffic lights for the current picture: exposure (average level), highlights, shadows, contrast, white balance (the colour of the near-neutral parts), saturation and gamut, and with **Faces only** the skin tone against the skin tone line.
+- A guide for a quick check, not a verdict: a night scene may well be dark.
+
 **10-bit reference values**
 
 | Level | 10-bit code | 8-bit code | mV |
