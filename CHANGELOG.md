@@ -6,6 +6,7 @@ for a release from the section with its version number.
 ## [Unreleased]
 
 ### Added
+- **Pause** (toolbar, K): freezes the picture and every scope, audio meters included, while the source keeps running and a recording carries on. The Picture panel says "Paused".
 - **Face detection** with YuNet (built in, BSD-licensed): real faces instead of skin-coloured areas, several at once, with eyes, nose and mouth. Faces measures only the skin: inside the face's oval, without the eyes and the mouth.
 - **Face detection setting** (Settings): fast (faces from about 60 pixels tall in HD, about 30 ms) or also small faces for wide shots (about 140 ms).
 - **Click a head** in the Picture panel (or in the Faces scope) to follow that face.
@@ -13,6 +14,7 @@ for a release from the section with its version number.
 - **Diamond:** outline of everything legal YCbCr can reach, next to the legal RGB outline.
 
 ### Changed
+- Toolbar breakpoints adjusted for the new buttons: one row from 1240 px wide, labels from 2360 px.
 - **Locked dependencies:** `Cargo.lock` and `package-lock.json` are in the repository; CI and the release build use exactly those versions (`--locked`, `npm ci`), so a release can be rebuilt as it was.
 - If face detection fails, Faces and Faces only say so (with the reason) instead of reporting no face.
 - *Twin Peaks* is renamed *Split compare*: OmniScope's Twin Peaks is a diamond-style gamut scope, which our Diamond now covers.

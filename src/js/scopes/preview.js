@@ -314,6 +314,19 @@ export default {
       drawBandTable(ctx, bandShares(histChannel(frame, CH.Y), bandsFor(s)), w, h, dpr);
     }
 
+    if (app.paused) {
+      // Plain, in the top right corner: what you see is not live.
+      const text = "Paused";
+      ctx.font = font(dpr, 11);
+      ctx.textAlign = "right";
+      ctx.textBaseline = "top";
+      const tw = ctx.measureText(text).width;
+      ctx.fillStyle = "rgba(0,0,0,0.7)";
+      ctx.fillRect(w - tw - 18 * dpr, 6 * dpr, tw + 12 * dpr, 18 * dpr);
+      ctx.fillStyle = "#f0f0ea";
+      ctx.fillText(text, w - 12 * dpr, 9 * dpr);
+    }
+
     if (s.info) {
       const text = `${frame.width}×${frame.height}`;
       ctx.font = font(dpr, 11);

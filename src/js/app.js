@@ -65,6 +65,7 @@ const tools = new Tools(app, el);
 const click = (id) => () => el(id).click();
 new SettingsUI(app, el, {
   toggleCapture: click("toggle"),
+  pause: () => app.running && setPaused(!app.paused),
   snapshot: click("snapshot"),
   record: click("record"),
   editLayout: click("edit"),
@@ -143,7 +144,11 @@ async function toggle() {
     showError(e);
     app.running = false;
   }
-  if (!app.running) app.frame = null;
+  if (!app.running) {
+    app.frame = null;
+    setPaused(false);
+  }
+  el("pause").disabled = !app.running;
   toggleBtn.disabled = false;
   el("toggle-label").textContent = app.running ? "Stop" : "Start";
   toggleBtn.title = app.running ? "Live: click to stop and release the device" : "Start measuring the selected source";
@@ -151,6 +156,19 @@ async function toggle() {
   sourceSel.disabled = app.running;
   app.dirty = true;
 }
+
+// ---------- pause: freeze what is shown, the source keeps running ----------
+
+app.paused = false;
+function setPaused(on) {
+  app.paused = on && app.running;
+  const b = el("pause");
+  b.setAttribute("aria-pressed", String(app.paused));
+  el("pause-label").textContent = app.paused ? "Resume" : "Pause";
+  document.body.classList.toggle("paused", app.paused);
+  app.dirty = true;
+}
+el("pause").addEventListener("click", () => setPaused(!app.paused));
 
 sourceSel.addEventListener("change", updateSourceControls);
 patternSel.addEventListener("change", () => invoke("set_test_pattern", { pattern: patternSel.value }).catch((e) => showError(e)));
@@ -205,7 +223,7 @@ async function pollFaces() {
         app.dirty = true;
       }
     }
-    if (detect) {
+    if (detect && !app.paused) {
       const st = await invoke("get_faces");
       app.faces.available = true;
       const hadError = app.faces.error;
@@ -329,7 +347,7 @@ el("layout-name").addEventListener("keydown", (ev) => {
 let fetching = false;
 
 async function fetchFrame() {
-  if (!app.running || fetching) return;
+  if (!app.running || app.paused || fetching) return;
   fetching = true;
   try {
     const result = await invoke("get_frame", { want: app.layout.neededMask() | tools.extraMask(), after: app.lastSeq });

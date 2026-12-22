@@ -187,7 +187,7 @@ All colour scopes use a 640 × 360 sample of the picture and respect the regions
 - **Settings** (sliders icon): colour-blind-friendly status colours (Okabe–Ito palette), graticule colour and brightness, and larger toolbar buttons. Settings are remembered.
 - **Per scope** (⚙ on the panel): **update rate** (every frame down to once a second), **Save as PNG** and **Copy image** to the clipboard.
 - **Save the whole layout as PNG**, composited from all panels (in Settings, or with a shortcut). Images go to Pictures/Video Analyser.
-- **Keyboard shortcuts** for start/stop, snapshot, record, edit layout, region tools, qualifier, library, PNG export, LUT bypass, side panel and help. Recording (**Shift+R**) and clearing the regions (**Shift+X**) need Shift, so a stray key press can't start a recording. Click a key in Settings to change it; **Esc** closes sheets and drawing tools, and leaves full screen.
+- **Keyboard shortcuts** for start/stop, pause (**K**), snapshot, record, edit layout, region tools, qualifier, library, PNG export, LUT bypass, side panel and help. Recording (**Shift+R**) and clearing the regions (**Shift+X**) need Shift, so a stray key press can't start a recording. Click a key in Settings to change it; **Esc** closes sheets and drawing tools, and leaves full screen.
 - **Text in scopes** can be made larger in Settings, for a monitor further away.
 - **Hints:** hovering over a scope shows in its title bar what the mouse can do there (markers, dragging, following another face).
 - **Help** (? icon) shows the **signal path**: which source, matrix, LUT, regions and qualifier are in use, in order. Every scope has an **i** button with a short explanation of what it shows and how to read it.
@@ -311,7 +311,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 
 1. **Free up the device.** A DeckLink input can only be used by one application at a time. Close OBS, Media Express or DaVinci Resolve, or disable their Blackmagic source.
 2. **Choose a source.** Under **Source**, pick your device (real devices are selected by default when found; **↻** rescans). Choose **SDI** or **HDMI** under **Input**. For the built-in test signal, pick a **Pattern** instead.
-3. Click **Start.** Click **Stop** to release the device again.
+3. Click **Start.** Click **Stop** to release the device again. **Pause** (the button next to it, or **K**) freezes the picture and every scope to look at one moment; the source keeps running and a recording carries on.
 4. **Arrange the scopes.** Pick a layout under **Layouts**, or click **Edit layout**, then drag panels by their title bar, resize them from the bottom-right corner, change their type with the dropdown, add panels with **+ Add scope**, or remove them with **✕**. Click **Done** when finished.
 5. **Adjust a scope** with its ⚙ button: channels, arrangement, scale, targets, brightness and so on. On a picture panel this is where zebra, focus peaking, false colour and the gamut warning are.
 6. **Measure part of the picture:** click **Rectangle** or **Ellipse** and drag on a picture panel. Draw several to combine them, right-click one to remove it, or click **Clear**. Click **Qualifier** to limit the analysis to a hue, saturation and luma range.
