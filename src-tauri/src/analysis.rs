@@ -14,6 +14,8 @@ use std::sync::Arc;
 /// Waveform image size: 512 columns, 512 rows (two 10-bit codes per row).
 pub const WF_COLS: usize = 512;
 pub const WF_ROWS: usize = 512;
+/// Colour of the luma waveform: one RGB value per 2 x 2 waveform cells.
+pub const WFC_SIZE: usize = 256;
 /// Vectorscope histogram: 256 x 256 bins (4 codes of Cb / Cr per bin).
 pub const VEC_SIZE: usize = 256;
 /// Histogram bins per channel: one per 10-bit code.
@@ -62,6 +64,8 @@ pub mod mask {
     pub const LINE: u32 = 1 << 14;
     /// A sharp cut-out of the picture where the picture panel is zoomed in.
     pub const ZOOM: u32 = 1 << 15;
+    /// The colour of the luma waveform (WFC_SIZE x WFC_SIZE RGB, 8 bits each).
+    pub const WF_COLOR: u32 = 1 << 16;
     pub const PREVIEW_ANY: u32 = PREVIEW | PREVIEW_Y | PREVIEW_C | DETAIL | PREVIEW_SEL;
     /// Waveform bit per channel, indexed by `CH_*`.
     pub const WF: [u32; super::CHANNELS] = [WF_Y, WF_CB, WF_CR, WF_R, WF_G, WF_B];
@@ -293,6 +297,8 @@ pub struct Products {
     pub ranges: [Option<ChannelRange>; CHANNELS],
     /// Cut-out for the zoomed picture panel (set by the pipeline).
     pub zoom: Option<ZoomCrop>,
+    /// Colour of the luma waveform, WFC_SIZE x WFC_SIZE RGB.
+    pub wf_color: Option<Vec<u8>>,
 }
 
 #[inline(always)]
@@ -316,6 +322,7 @@ struct Wants {
     /// QC luma limits as 10-bit codes: pixels below / above are counted.
     qc_lo: i32,
     qc_hi: i32,
+    wf_color: bool,
     wf: [bool; CHANNELS],
     vec: bool,
     hist: bool,
@@ -327,6 +334,8 @@ struct Wants {
 /// parallel and merged afterwards.
 struct Band {
     wf: Vec<Vec<u32>>,
+    /// Sums of R, G, B (8-bit) per colour cell of the luma waveform.
+    wfc: Vec<u32>,
     vec: Vec<u32>,
     hist: Vec<u32>,
     lo: [i32; CHANNELS],
@@ -343,6 +352,7 @@ struct Band {
 impl Band {
     fn new() -> Self {
         Self {
+            wfc: Vec::new(),
             wf: (0..CHANNELS).map(|_| vec![0; WF_COLS * WF_ROWS]).collect(),
             vec: vec![0; VEC_SIZE * VEC_SIZE],
             hist: vec![0; CHANNELS * HIST_BINS],
@@ -368,6 +378,13 @@ impl Band {
         }
         if w.hist {
             self.hist.fill(0);
+        }
+        if w.wf_color {
+            if self.wfc.len() != WFC_SIZE * WFC_SIZE * 3 {
+                self.wfc = vec![0; WFC_SIZE * WFC_SIZE * 3];
+            } else {
+                self.wfc.fill(0);
+            }
         }
         self.lo = [i32::MAX; CHANNELS];
         self.hi = [i32::MIN; CHANNELS];
@@ -516,6 +533,16 @@ impl Band {
                         as u32;
                 }
                 self.rgb_out += out as u64;
+                if w.wf_color {
+                    // Colour of the luma trace: the pixels' RGB per (coarser) cell.
+                    let wfc = &mut self.wfc;
+                    for x in 0..n {
+                        let cell = ((wf_row(ys[x]) >> 1) * WFC_SIZE + (cs[x] >> 1)) * 3;
+                        wfc[cell] += (lr[x].clamp(0, 1023) >> 2) as u32;
+                        wfc[cell + 1] += (lg[x].clamp(0, 1023) >> 2) as u32;
+                        wfc[cell + 2] += (lb[x].clamp(0, 1023) >> 2) as u32;
+                    }
+                }
                 for (c, line) in [(CH_R, &*lr), (CH_G, &*lg), (CH_B, &*lb)] {
                     let (mut c_lo, mut c_hi) = (lo[c], hi[c]);
                     for &v in line.iter() {
@@ -553,6 +580,11 @@ impl Band {
         }
         if w.hist {
             for (a, b) in self.hist.iter_mut().zip(&other.hist) {
+                *a += b;
+            }
+        }
+        if w.wf_color {
+            for (a, b) in self.wfc.iter_mut().zip(&other.wfc) {
                 *a += b;
             }
         }
@@ -640,7 +672,9 @@ impl FrameAnalyzer {
         let vec = want & mask::VECTOR != 0;
         let rgb = wf[CH_R] || wf[CH_G] || wf[CH_B] || hist;
         let (qc_lo, qc_hi) = self.qc_limits;
-        let wants = Wants { qc_lo, qc_hi, wf, vec, hist, rgb, chroma: rgb || wf[CH_CB] || wf[CH_CR] || vec };
+        let wf_color = want & mask::WF_COLOR != 0 && wf[CH_Y];
+        let rgb = rgb || wf_color;
+        let wants = Wants { qc_lo, qc_hi, wf_color, wf, vec, hist, rgb, chroma: rgb || wf[CH_CB] || wf[CH_CR] || vec };
         let coeffs = RgbCoeffs::new(matrix);
 
         // Regions and qualifier. The qualifier's chroma table is cached.
@@ -718,6 +752,20 @@ impl FrameAnalyzer {
         }
         if wants.vec {
             products.vectorscope = Some(acc.vec.clone());
+        }
+        if wants.wf_color {
+            // Average colour per cell, brightened so its largest component is
+            // full: the trace's own intensity says how many pixels are there.
+            let mut out = vec![0u8; WFC_SIZE * WFC_SIZE * 3];
+            for (o, sum) in out.chunks_exact_mut(3).zip(acc.wfc.chunks_exact(3)) {
+                let m = sum[0].max(sum[1]).max(sum[2]);
+                if m > 0 {
+                    for k in 0..3 {
+                        o[k] = ((sum[k] as u64 * 255 + m as u64 / 2) / m as u64) as u8;
+                    }
+                }
+            }
+            products.wf_color = Some(out);
         }
         if wants.hist {
             products.histogram = Some(acc.hist.clone());
@@ -1214,6 +1262,9 @@ impl Products {
         if let (true, Some(z)) = (want & mask::ZOOM != 0, &self.zoom) {
             n += section(8 + z.y.len() * 2 + z.rgb.len());
         }
+        if let (true, Some(c)) = (want & mask::WF_COLOR != 0, &self.wf_color) {
+            n += section(c.len());
+        }
         for c in 0..CHANNELS {
             if want & mask::WF[c] != 0 && self.waveforms[c].is_some() {
                 n += section(WF_COLS * WF_ROWS);
@@ -1272,6 +1323,10 @@ impl Products {
         }
         if let (true, Some(l)) = (want & mask::LINE != 0, &self.line) {
             push_u16_section(&mut out, mask::LINE, l.y.len() as u32, l.row as u32, &[l.y.as_slice(), l.cb.as_slice(), l.cr.as_slice()]);
+            count += 1;
+        }
+        if let (true, Some(c)) = (want & mask::WF_COLOR != 0, &self.wf_color) {
+            push_section(&mut out, mask::WF_COLOR, WFC_SIZE as u32, WFC_SIZE as u32, c);
             count += 1;
         }
         if let (true, Some(z)) = (want & mask::ZOOM != 0, &self.zoom) {
@@ -1690,6 +1745,39 @@ mod tests {
         assert!((cll - 10_000.0).abs() < 1.0, "{cll}");
         let expect = (pq[ref_white] * 11.0 + 10_000.0) / 12.0;
         assert!((fall - expect).abs() < 1.0, "{fall} vs {expect}");
+    }
+
+    #[test]
+    fn luma_waveform_colour() {
+        // Left half red, right half green (same frame layout as the other tests).
+        let (w, h) = (96, 8);
+        let row_bytes = v210_row_bytes(w);
+        let (ry, rcb, rcr) = rgb_to_ycbcr_codes(0.75, 0.0, 0.0, Matrix::Rec709);
+        let (gy, gcb, gcr) = rgb_to_ycbcr_codes(0.0, 0.75, 0.0, Matrix::Rec709);
+        let mut frame = vec![0u8; row_bytes * h];
+        for y in 0..h {
+            for g in 0..w / 6 {
+                let red = g < w / 12;
+                let (yy, cb, cr) = if red { (ry, rcb, rcr) } else { (gy, gcb, gcr) };
+                frame[y * row_bytes + g * 16..y * row_bytes + g * 16 + 16]
+                    .copy_from_slice(&pack_v210_group_yuv([yy as u16; 6], [cb as u16; 3], [cr as u16; 3]));
+            }
+        }
+        let mut a = FrameAnalyzer::with_threads(1);
+        let sel = Selection::default();
+        let (_, p) = a.analyze(&frame, w, h, row_bytes, mask::WF_Y | mask::WF_COLOR, Matrix::Rec709, &sel, 0.5, None, 1);
+        let c = p.wf_color.expect("colour");
+        let at = |code: i32, col: usize| {
+            let i = ((wf_row(code) >> 1) * WFC_SIZE + (col >> 1)) * 3;
+            (c[i], c[i + 1], c[i + 2])
+        };
+        let (r, g, b) = at(ry as i32, 10);
+        assert!(r > 200 && g < 40 && b < 40, "red cell {r} {g} {b}");
+        let (r, g, b) = at(gy as i32, 90 * WF_COLS / w); // the column of pixel 90
+        assert!(g > 200 && r < 40 && b < 40, "green cell {r} {g} {b}");
+        // Not asked for: not made.
+        let (_, p) = a.analyze(&frame, w, h, row_bytes, mask::WF_Y, Matrix::Rec709, &sel, 0.5, None, 2);
+        assert!(p.wf_color.is_none());
     }
 
     #[test]
