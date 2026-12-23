@@ -6,6 +6,7 @@ for a release from the section with its version number.
 ## [Unreleased]
 
 ### Added
+- **Your own false colour legends:** **Legend** in the picture panel's quick bar opens an editor: bands with a range, a colour and a name, saved under a name and chosen like any preset. A built-in **Football** preset marks the pitch around 50 %. A colour bar along the bottom of the picture shows the whole legend as a gradient (band colours, grey between). Legends are part of the settings backup.
 - **Names for markers and pins:** in Mark or Pin mode, click an existing marker or pin to name it (e.g. "Cam 1 face"); the name shows next to it.
 - **Pins:** up to 30, averaged over 1×1 to 9×9 pixels, and shown as %, 10-bit or 8-bit codes, HEX, HSV, CIE xy or nits (Picture panel settings).
 - **Vectorscope:** a skin tone tolerance band (±5° to ±20°), I and Q lines, and a max ring that follows the farthest saturation of the last seconds. New vectorscopes have a soft colour backdrop and colour ring by default; existing ones get it once.

@@ -882,3 +882,46 @@ body.detached .workspace { margin: 2px; }
   font-size: 13px;
 }
 .ask-text input:focus { outline: 2px solid #6ea8ff; outline-offset: -1px; }
+
+/* ---------- false colour legend editor ---------- */
+
+.legend-editor {
+  position: fixed;
+  z-index: 55;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(620px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  background: #222;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.legend-head { display: flex; justify-content: space-between; align-items: center; }
+.legend-top { display: grid; grid-template-columns: 1fr 1.4fr; gap: 10px; }
+.legend-top label { display: flex; flex-direction: column; align-items: stretch; text-align: left; gap: 4px; font-size: 11px; color: var(--text-dim); }
+.legend-editor input[type="text"], .legend-editor input[type="number"], .legend-editor select {
+  background: #141414;
+  color: var(--text);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  padding: 4px 6px;
+  font: inherit;
+  font-size: 12px;
+  min-width: 0;
+}
+.legend-bar { width: 100%; height: 26px; }
+.legend-help { margin: 0; font-size: 11px; color: var(--text-dim); }
+.legend-rows { display: flex; flex-direction: column; gap: 4px; }
+.legend-row { display: grid; grid-template-columns: 70px 70px 44px 1fr 28px; gap: 6px; align-items: center; }
+.legend-row-head span { font-size: 11px; color: var(--text-dim); }
+.legend-row input[type="color"] { width: 44px; height: 26px; padding: 0; border: 1px solid var(--rule); background: none; border-radius: var(--radius); }
+.legend-foot { display: flex; gap: 8px; align-items: center; }
+.legend-foot .spacer { flex: 1; }
+.legend-foot .primary { background: #3a5f9e; color: #fff; border-color: #4a72b8; }
