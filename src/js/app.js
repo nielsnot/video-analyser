@@ -122,6 +122,11 @@ new SettingsUI(app, el, onlyMain({
   lutBypass: click("lut-bypass"),
   toggleReadout: click("readout-toggle"),
   help: click("help-toggle"),
+  ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8].map((n) => [`cut${n}`, () => {
+    app.qc.cut(n);
+    app.notify(`Camera ${n} cut marker added to the QC log.`);
+    app.dirty = true;
+  }])),
 }));
 el("help-toggle").addEventListener("click", () => renderSignalPath(el("signal-path"), app));
 

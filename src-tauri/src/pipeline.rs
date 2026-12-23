@@ -6,7 +6,7 @@
 //! update at whatever rate the analyser can keep up with.
 
 use crate::audio::{AudioMeter, AudioOptions};
-use crate::analysis::{code_to_percent, mask, resolve_matrix, FrameAnalyzer, FrameStats, LutUse, Matrix, Products, zoom_crop};
+use crate::analysis::{code_to_percent, mask, resolve_matrix, FrameAnalyzer, FrameStats, LutUse, Matrix, Products, blanking, fingerprint, zoom_crop};
 use crate::lut::{Cube, YccLut};
 use crate::recorder::Recorder;
 use crate::faces::{Face, FaceDetector, ModelSize};
@@ -39,6 +39,11 @@ pub struct Status {
     pub audio_channels: usize,
     pub stats: Option<FrameStats>,
     pub error: Option<String>,
+    /// Black borders of the latest frame: top, bottom, left, right (pixels).
+    pub blanking: [u32; 4],
+    /// How many frames in a row were exactly the same (a frozen picture).
+    pub frozen_frames: u64,
+    pub last_fingerprint: u64,
 }
 
 impl Status {
@@ -87,6 +92,8 @@ pub struct Shared {
     pub lowpass: AtomicBool,
     /// The part of the picture a zoomed picture panel shows (x0, y0, x1, y1 in fractions).
     pub zoom_rect: Mutex<[f32; 4]>,
+    /// QC luma limits as 10-bit codes (low in the lower 16 bits, high in the upper).
+    pub qc_limits: AtomicU32,
 }
 
 /// Widest zoom cut-out sent to the UI (pixels).
@@ -224,6 +231,7 @@ impl Default for Shared {
             auto_part: AtomicU8::new(0),
             lowpass: AtomicBool::new(false),
             zoom_rect: Mutex::new([0.0, 0.0, 1.0, 1.0]),
+            qc_limits: AtomicU32::new(55 | (966 << 16)),
         }
     }
 }
@@ -411,6 +419,8 @@ fn run(slot: Arc<Slot>, shared: Arc<Shared>) {
         };
         let started = std::time::Instant::now();
         analyzer.lowpass = shared.lowpass.load(Ordering::Relaxed);
+        let limits = shared.qc_limits.load(Ordering::Relaxed);
+        analyzer.qc_limits = ((limits & 0xffff) as i32, (limits >> 16) as i32);
         let (stats, mut products) =
             analyzer.analyze(&frame.data, frame.width, frame.height, frame.row_bytes, want, matrix, &selection, probe, lut, seq);
         if want & mask::ZOOM != 0 {
@@ -421,9 +431,15 @@ fn run(slot: Arc<Slot>, shared: Arc<Shared>) {
         let took = started.elapsed().as_secs_f32() * 1000.0;
         *shared.products.lock().unwrap() = Arc::new(products);
         *slot.spare.lock().unwrap() = Some(frame.data);
+        // QC: black borders (at or below 2 %) and a frozen picture.
+        let borders = blanking(&frame.data, frame.width, frame.height, frame.row_bytes, 82);
+        let fp = fingerprint(&frame.data, frame.width, frame.height, frame.row_bytes);
         let mut st = shared.status.lock().unwrap();
         st.frames_analyzed += 1;
         st.stats = Some(stats);
+        st.blanking = borders;
+        st.frozen_frames = if fp == st.last_fingerprint { st.frozen_frames + 1 } else { 0 };
+        st.last_fingerprint = fp;
         // Smoothed over ~25 frames; the peak decays so one slow frame fades out.
         st.analysis_ms = if st.frames_analyzed == 1 { took } else { st.analysis_ms * 0.96 + took * 0.04 };
         st.analysis_peak_ms = took.max(st.analysis_peak_ms * 0.96);

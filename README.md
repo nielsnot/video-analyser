@@ -344,9 +344,10 @@ cargo test --manifest-path src-tauri/Cargo.toml
 - The **skin tone line** shows where skin tones of all ethnicities should fall.
 
 **QC**
-- Runs all the time the source runs, also without the panel: signal, luma range (−1 to 103 %) and RGB gamut (−5 to 105 %, 1 % of the picture allowed; EBU R 103), black picture, loudness and true peak (EBU R 128, targets from Settings), and audio silence.
+- Runs all the time the source runs, also without the panel: signal, luma range (−1 to 103 %; an error when more than 0.1 % of the picture is outside, a warning above 0.01 %) and RGB gamut (−5 to 105 %, 1 % of the picture allowed; EBU R 103), black picture, black borders (letterbox, pillarbox), a frozen picture (not for the test signal), loudness and true peak (EBU R 128, targets from Settings), and audio silence.
+- Keys **1–8** add a camera cut marker to the log and the bar. **Pause** stops logging for a while.
 - Green is fine, amber a warning, red an error. Every problem is logged with its start, duration and worst value; the bar shows the session.
-- **Report** saves the log as an HTML page in Downloads; **Clear** starts a new log. The thresholds are in the panel's ⚙.
+- **Report** saves the log as an HTML page, **CSV** as a spreadsheet, **EDL** as markers for DaVinci Resolve (Timeline › Import › Timeline Markers from EDL; time-of-day timecode, so set the timeline's start timecode to match). All go to Downloads. **Clear** starts a new log. The thresholds are in the panel's ⚙.
 
 **Shot evaluator**
 - Traffic lights for the current picture: exposure (average level), highlights, shadows, contrast, white balance (the colour of the near-neutral parts), saturation and gamut, and with **Faces only** the skin tone against the skin tone line.

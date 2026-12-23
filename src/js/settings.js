@@ -38,6 +38,14 @@ export const ACTIONS = [
   ["liveMode", "Live mode: only the scopes", "shift+v"],
   ["facesOnly", "Faces only on / off (measures the part chosen in Settings)", "shift+f"],
   ["help", "Help", "?"],
+  ["cut1", "Camera 1 cut marker in the QC log", "1"],
+  ["cut2", "Camera 2 cut marker in the QC log", "2"],
+  ["cut3", "Camera 3 cut marker in the QC log", "3"],
+  ["cut4", "Camera 4 cut marker in the QC log", "4"],
+  ["cut5", "Camera 5 cut marker in the QC log", "5"],
+  ["cut6", "Camera 6 cut marker in the QC log", "6"],
+  ["cut7", "Camera 7 cut marker in the QC log", "7"],
+  ["cut8", "Camera 8 cut marker in the QC log", "8"],
 ];
 
 /** Side panel sections: id, name, and when it appears on its own. */

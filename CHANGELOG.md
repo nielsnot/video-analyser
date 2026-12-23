@@ -6,6 +6,7 @@ for a release from the section with its version number.
 ## [Unreleased]
 
 ### Added
+- **QC:** luma limits are judged by the share of the picture outside them (error above 0.1 %, warning above 0.01 %), not by a single pixel. New checks for black borders (letterbox, pillarbox) and a frozen picture. Keys 1–8 add a camera cut marker. Logging can be paused, and the log can be saved as CSV, or as EDL markers for DaVinci Resolve.
 - **Zoom in the picture panel** up to 16×: the mouse wheel zooms where the mouse is, dragging moves around, the middle button goes back to 1×. **Zoom** in the quick bar steps 2×, 4×, 8× on the followed face, or the upper third of the picture. While zoomed in, the backend sends the visible part at full resolution, so single pixels stay sharp; a small overview shows where you are.
 - **One channel in grey** in the picture panel (R, G, B or luma), also in the quick bar (**Ch**).
 - **Waveform zoom** on the blacks (0–20 % or 0–10 %) or the whites (80–109 %), with a line every percent.

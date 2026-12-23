@@ -202,6 +202,9 @@ pub struct LumaStats {
     pub below_black: u64,
     /// Pixels with Y above 940 (above 100 %).
     pub above_white: u64,
+    /// Pixels outside the QC luma limits (by default -1 % and 103 %, EBU R 103).
+    pub under_limit: u64,
+    pub over_limit: u64,
     pub total: u64,
 }
 
@@ -211,6 +214,12 @@ impl LumaStats {
     }
     pub fn above_white_pct(&self) -> f32 {
         if self.total == 0 { 0.0 } else { self.above_white as f32 / self.total as f32 * 100.0 }
+    }
+    pub fn under_limit_pct(&self) -> f32 {
+        if self.total == 0 { 0.0 } else { self.under_limit as f32 / self.total as f32 * 100.0 }
+    }
+    pub fn over_limit_pct(&self) -> f32 {
+        if self.total == 0 { 0.0 } else { self.over_limit as f32 / self.total as f32 * 100.0 }
     }
 }
 
@@ -304,6 +313,9 @@ pub struct LutUse<'a> {
 /// Which products to compute for a frame.
 #[derive(Clone, Copy)]
 struct Wants {
+    /// QC luma limits as 10-bit codes: pixels below / above are counted.
+    qc_lo: i32,
+    qc_hi: i32,
     wf: [bool; CHANNELS],
     vec: bool,
     hist: bool,
@@ -321,6 +333,8 @@ struct Band {
     hi: [i32; CHANNELS],
     below_black: u64,
     above_white: u64,
+    under_limit: u64,
+    over_limit: u64,
     rgb_out: u64,
     /// Pixels that were analysed (all of them, or the selected ones).
     included: u64,
@@ -336,6 +350,8 @@ impl Band {
             hi: [i32::MIN; CHANNELS],
             below_black: 0,
             above_white: 0,
+            under_limit: 0,
+            over_limit: 0,
             rgb_out: 0,
             included: 0,
         }
@@ -357,6 +373,8 @@ impl Band {
         self.hi = [i32::MIN; CHANNELS];
         self.below_black = 0;
         self.above_white = 0;
+        self.under_limit = 0;
+        self.over_limit = 0;
         self.rgb_out = 0;
         self.included = 0;
     }
@@ -441,16 +459,21 @@ impl Band {
 
             // Luma statistics and waveform.
             let (mut l_lo, mut l_hi, mut l_bb, mut l_aw) = (lo[CH_Y], hi[CH_Y], 0u32, 0u32);
+            let (mut l_ul, mut l_ol) = (0u32, 0u32);
             for &y in ys {
                 l_lo = l_lo.min(y);
                 l_hi = l_hi.max(y);
                 l_bb += (y < BLACK_10) as u32;
                 l_aw += (y > WHITE_10) as u32;
+                l_ul += (y < w.qc_lo) as u32;
+                l_ol += (y > w.qc_hi) as u32;
             }
             lo[CH_Y] = l_lo;
             hi[CH_Y] = l_hi;
             self.below_black += l_bb as u64;
             self.above_white += l_aw as u64;
+            self.under_limit += l_ul as u64;
+            self.over_limit += l_ol as u64;
             if w.wf[CH_Y] {
                 accumulate_wf(&mut self.wf[CH_Y], ys, cs);
             }
@@ -535,6 +558,8 @@ impl Band {
         }
         self.below_black += other.below_black;
         self.above_white += other.above_white;
+        self.under_limit += other.under_limit;
+        self.over_limit += other.over_limit;
         self.rgb_out += other.rgb_out;
         self.included += other.included;
     }
@@ -553,6 +578,8 @@ pub struct FrameAnalyzer {
     /// Measure through a horizontal low-pass filter, as EBU R 103 recommends,
     /// so one-pixel overshoots on sharp edges don't count as errors.
     pub lowpass: bool,
+    /// QC luma limits as 10-bit codes (default -1 % and 103 %).
+    pub qc_limits: (i32, i32),
 }
 
 impl Default for FrameAnalyzer {
@@ -573,6 +600,7 @@ impl FrameAnalyzer {
             bands: (0..threads).map(|_| Band::new()).collect(),
             chroma_cache: None,
             lowpass: false,
+            qc_limits: (55, 966),
             threads,
             cols: Vec::new(),
             width: 0,
@@ -611,7 +639,8 @@ impl FrameAnalyzer {
         let hist = want & mask::HISTOGRAM != 0;
         let vec = want & mask::VECTOR != 0;
         let rgb = wf[CH_R] || wf[CH_G] || wf[CH_B] || hist;
-        let wants = Wants { wf, vec, hist, rgb, chroma: rgb || wf[CH_CB] || wf[CH_CR] || vec };
+        let (qc_lo, qc_hi) = self.qc_limits;
+        let wants = Wants { qc_lo, qc_hi, wf, vec, hist, rgb, chroma: rgb || wf[CH_CB] || wf[CH_CR] || vec };
         let coeffs = RgbCoeffs::new(matrix);
 
         // Regions and qualifier. The qualifier's chroma table is cached.
@@ -660,6 +689,8 @@ impl FrameAnalyzer {
             max_code: acc.hi[CH_Y].clamp(0, 1023) as u16,
             below_black: acc.below_black,
             above_white: acc.above_white,
+            under_limit: acc.under_limit,
+            over_limit: acc.over_limit,
             total: acc.included,
         };
         if selector.active {
@@ -713,6 +744,51 @@ impl FrameAnalyzer {
             .collect();
         self.lut_ref = per_col;
     }
+}
+
+/// Black borders around the picture (letterbox, pillarbox): how many whole
+/// lines or columns at each edge are black, [top, bottom, left, right] in
+/// source pixels. A line counts as black when every sampled pixel is at or
+/// below `black` (a 10-bit luma code). Searches at most a third of the
+/// picture from each edge; an all-black picture has no borders.
+pub fn blanking(data: &[u8], width: usize, height: usize, row_bytes: usize, black: i32) -> [u32; 4] {
+    if width < 8 || height < 8 || data.len() < row_bytes * height {
+        return [0; 4];
+    }
+    let row = |y: usize| &data[y * row_bytes..y * row_bytes + row_bytes];
+    let line_black = |y: usize| (0..width).step_by(4).all(|x| sample_v210(row(y), x).0 <= black);
+    let col_black = |x: usize| (0..height).step_by(4).all(|y| sample_v210(row(y), x).0 <= black);
+    let limit_h = height / 3;
+    let limit_w = width / 3;
+    let top = (0..limit_h).take_while(|&y| line_black(y)).count();
+    if top == limit_h && line_black(height / 2) {
+        return [0; 4]; // (nearly) all black: that's a black picture, not borders
+    }
+    let bottom = (0..limit_h).take_while(|&i| line_black(height - 1 - i)).count();
+    let left = (0..limit_w).take_while(|&x| col_black(x)).count();
+    let right = (0..limit_w).take_while(|&i| col_black(width - 1 - i)).count();
+    [top as u32, bottom as u32, left as u32, right as u32]
+}
+
+/// A fingerprint of the picture (a sparse grid of luma samples), to notice a
+/// frozen picture: a live camera always has a little noise, a frozen source
+/// repeats exactly the same frame.
+pub fn fingerprint(data: &[u8], width: usize, height: usize, row_bytes: usize) -> u64 {
+    if width == 0 || height == 0 || data.len() < row_bytes * height {
+        return 0;
+    }
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for y in (0..height).step_by(5) {
+        let line = &data[y * row_bytes..y * row_bytes + row_bytes];
+        for x in (0..width).step_by(7) {
+            let (yy, cb, cr) = sample_v210(line, x);
+            for v in [yy, cb, cr] {
+                h ^= v as u64;
+                h = h.wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+    }
+    h
 }
 
 /// Horizontal 5-tap binomial low-pass (1 4 6 4 1) / 16, edges held.
@@ -1481,6 +1557,38 @@ mod tests {
         assert_eq!(s1.ranges, s4.ranges);
         assert_eq!(s1.rgb_outside_r103, s4.rgb_outside_r103);
         assert_eq!(p1.encode(ALL), p4.encode(ALL));
+    }
+
+    #[test]
+    fn blanking_finds_letterbox_and_pillarbox() {
+        let (w, h) = (96, 60);
+        let row_bytes = v210_row_bytes(w);
+        let mut frame = vec![0u8; row_bytes * h];
+        // Picture (luma 500) inside black borders: 6 lines top and bottom, 12 columns left and right.
+        for y in 0..h {
+            for g in 0..w / 6 {
+                let ys: [u16; 6] = std::array::from_fn(|i| {
+                    let x = g * 6 + i;
+                    if (6..h - 6).contains(&y) && (12..w - 12).contains(&x) { 500 } else { 64 }
+                });
+                frame[y * row_bytes + g * 16..y * row_bytes + g * 16 + 16].copy_from_slice(&pack_v210_group(ys));
+            }
+        }
+        assert_eq!(blanking(&frame, w, h, row_bytes, 80), [6, 6, 12, 12]);
+        // The fingerprint changes with one pixel.
+        let a = fingerprint(&frame, w, h, row_bytes);
+        assert_eq!(a, fingerprint(&frame, w, h, row_bytes));
+        frame[20 * row_bytes..20 * row_bytes + 16].copy_from_slice(&pack_v210_group([700; 6]));
+        assert_ne!(a, fingerprint(&frame, w, h, row_bytes));
+        // All black: no borders.
+        let black = vec![0u8; row_bytes * h];
+        let mut fb = black.clone();
+        for y in 0..h {
+            for g in 0..w / 6 {
+                fb[y * row_bytes + g * 16..y * row_bytes + g * 16 + 16].copy_from_slice(&pack_v210_group([64; 6]));
+            }
+        }
+        assert_eq!(blanking(&fb, w, h, row_bytes, 80), [0; 4]);
     }
 
     #[test]
