@@ -5,7 +5,8 @@ import { MASK, CH, histChannel } from "../frame.js";
 import { fitCanvas, font, drawMessage, idleText, COLORS, Offscreen, pctToCode, matrixIdFromName } from "./common.js";
 import { PRESETS, DEFAULT_CUSTOM, bandsFor, codeTable, bandShares, cubeLut, gamutMatrix, outOfGamut } from "../falsecolor.js";
 import { drawRegions, personRegions, PARTS } from "../selection.js";
-import { pins, valuesAt, describeValues, drawPinMark, drawTag } from "../pins.js";
+import { pins, valuesAt, describeValues, drawPinMark, drawTag, PIN_FORMATS } from "../pins.js";
+import { askText } from "../asktext.js";
 import { isZoomed, zoomedRect, zoomAround, nextStep, pan, sendZoom } from "../zoom.js";
 import { sdrView, HDR } from "../hdr.js";
 
@@ -73,7 +74,7 @@ export default {
     },
     { key: "channel", label: "Ch", type: "cycle", title: "Show one channel in grey", short: { rgb: "RGB", r: "R", g: "G", b: "B", luma: "Y" } },
     { key: "safe", label: "Safe", type: "cycle", title: "Safe areas", short: { off: "Off", both: "Both", action: "Action", title: "Title" } },
-    { type: "mark", label: "Pin", title: "Click in the picture to pin a point and see its values live, also in the waveform and vectorscope (Shift: several); right-click a pin to remove it" },
+    { type: "mark", label: "Pin", title: "Click in the picture to pin a point and see its values live, also in the waveform and vectorscope (Shift: several); click a pin in Pin mode to name it; right-click a pin to remove it" },
   ],
   onCursor(cursor) {
     pins.hover = !!cursor;
@@ -82,6 +83,8 @@ export default {
     faces: true,
     safe: "off",
     channel: "rgb",
+    pinFormat: "pct",
+    pinSize: 3,
     aspect: "off",
     thirds: false,
     centre: false,
@@ -126,6 +129,8 @@ export default {
     { key: "centre", label: "Centre cross", type: "check" },
     { key: "zebraHigh", label: "Zebra: overexposure", type: "check" },
     { key: "zebraHighLevel", label: "Overexposure from (%)", type: "range", min: 50, max: 109, step: 1, when: (s) => s.zebraHigh },
+    { key: "pinFormat", label: "Pin and mouse values as", type: "select", choices: PIN_FORMATS },
+    { key: "pinSize", label: "Pin values averaged over", type: "select", choices: [[1, "1 × 1 pixel"], [3, "3 × 3 pixels"], [5, "5 × 5 pixels"], [7, "7 × 7 pixels"], [9, "9 × 9 pixels"]] },
     { key: "channel", label: "Channel", type: "select", choices: [["rgb", "RGB"], ["r", "Red only"], ["g", "Green only"], ["b", "Blue only"], ["luma", "Luma (Y) only"]] },
     { key: "zebraLow", label: "Zebra: underexposure", type: "check" },
     { key: "zebraLowLevel", label: "Underexposure below (%)", type: "range", min: -7, max: 20, step: 1, when: (s) => s.zebraLow },
@@ -453,18 +458,21 @@ export default {
 
     // Pins and the value under the mouse.
     const matrix = matrixIdFromName(app.status && app.status.matrix);
+    pins.size = Number(s.pinSize) || 3;
+    const fmt = { format: s.pinFormat || "pct", matrix, transfer: transferOf(app) };
     pins.list.forEach((pin, i) => {
       const px = rect.x + pin.x * rect.w, py = rect.y + pin.y * rect.h;
       drawPinMark(ctx, px, py, i + 1, dpr, font);
       const v = valuesAt(frame, pin.x, pin.y, matrix);
-      if (v) drawTag(ctx, describeValues(v), px + 11 * dpr, py - 9 * dpr, dpr, font, { bounds: outer, flipAt: px - 11 * dpr });
+      const text = `${pin.label ? `${pin.label}   ` : ""}${v ? describeValues(v, fmt) : ""}`;
+      if (text) drawTag(ctx, text, px + 11 * dpr, py - 9 * dpr, dpr, font, { bounds: outer, flipAt: px - 11 * dpr });
     });
     const cur = state.cursor;
     if (cur && app.selection.tool === "none" && cur.x >= rect.x && cur.x <= rect.x + rect.w && cur.y >= rect.y && cur.y <= rect.y + rect.h) {
       const fx = (cur.x - rect.x) / rect.w, fy = (cur.y - rect.y) / rect.h;
       const v = valuesAt(frame, fx, fy, matrix);
       const pos = `${Math.floor(fx * frame.width)}, ${Math.floor(fy * frame.height)}`;
-      drawTag(ctx, v ? `${pos}   ${describeValues(v)}` : pos, cur.x + 14 * dpr, cur.y + 14 * dpr, dpr, font, { bounds: outer, flipAt: cur.x - 8 * dpr });
+      drawTag(ctx, v ? `${pos}   ${describeValues(v, fmt)}` : pos, cur.x + 14 * dpr, cur.y + 14 * dpr, dpr, font, { bounds: outer, flipAt: cur.x - 8 * dpr });
     }
 
     ctx.restore(); // end of the zoom clip
@@ -527,6 +535,17 @@ export default {
       return true;
     }
     if (kind === "mark") {
+      // On an existing pin: name it. Elsewhere: a new pin.
+      const tol = 10 * (window.devicePixelRatio || 1);
+      const i = pins.near(nx, ny, tol / r.w, tol / r.h);
+      if (i >= 0) {
+        askText({ x: e.ev.clientX, y: e.ev.clientY, value: pins.list[i].label, title: `Name pin ${i + 1}`, placeholder: "e.g. Face cam 1" }).then((label) => {
+          if (label === null) return;
+          pins.setLabel(i, label);
+          app.dirty = true;
+        });
+        return true;
+      }
       pins.add(nx, ny);
       app.dirty = true;
       return true;

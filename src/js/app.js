@@ -12,7 +12,7 @@ import { SettingsUI, renderSignalPath } from "./settings.js";
 import { AudioState, fmtLu } from "./audio.js";
 import { pins } from "./pins.js";
 import { QC } from "./qc.js";
-import { detachedLabel, readWindow, writeWindow, forgetWindows, openWindow } from "./windows.js";
+import { detachedLabel, readWindow, writeWindow, openWindow, restoreWindows, markAppClosing, trackWindow } from "./windows.js";
 
 const { invoke } = window.__TAURI__.core;
 
@@ -74,8 +74,9 @@ if (detached) {
   document.title = `${detachedPayload.title} \u2013 Video Analyser`;
   // Regions are drawn and removed in the main window only.
   app.selection.removeShapeAt = () => false;
+  trackWindow(detached);
 } else {
-  forgetWindows();
+  window.addEventListener("beforeunload", markAppClosing);
 }
 
 // Views (tabs), each with its own layout; app.layout is the one shown.
@@ -90,7 +91,7 @@ const views = new Views(el("workspace"), el("views"), {
   storage: detached
     ? {
         load: () => ({ active: 0, views: [{ name: detachedPayload.title, items: detachedPayload.items }] }),
-        save: (v) => writeWindow(detached, { title: detachedPayload.title, items: v.views[0].items }),
+        save: (v) => writeWindow(detached, { ...(readWindow(detached) || {}), title: detachedPayload.title, items: v.views[0].items }),
       }
     : undefined,
 });
@@ -623,6 +624,8 @@ function updateAudioReadout(s) {
     }
   } else {
     await Promise.all([loadSources(), loadPatterns()]);
+    // The separate windows of the last session come back where they were.
+    restoreWindows(app);
   }
   pollStatus();
   requestAnimationFrame(loop);

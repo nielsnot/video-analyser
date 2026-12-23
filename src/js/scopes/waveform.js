@@ -8,6 +8,7 @@ import {
 } from "./common.js";
 import { pins, valuesAt, drawPinMark, drawTag } from "../pins.js";
 import { HDR, HDR_TARGETS, fmtNits } from "../hdr.js";
+import { askText } from "../asktext.js";
 
 const CHANNEL_SETS = {
   luma: [CH.Y],
@@ -69,6 +70,7 @@ export default {
     { label: "Mark (in the bar at the bottom while hovering) places a level marker; right-click a marker to remove it.", type: "heading" },
     { label: "Clear markers", type: "action", when: (s) => s.markers && s.markers.length > 0, run: (p, app) => {
       p.settings.markers = [];
+      p.settings.markerLabels = {};
       app.layout.settingsChanged(p);
     } },
   ],
@@ -89,6 +91,19 @@ export default {
     const hit = codeAt(panel.state, e.x, e.y);
     if (!hit) return false;
     if (kind === "mark") {
+      // On an existing marker: name it. Elsewhere: a new marker.
+      const tol = (6 * panel.state.geom.dpr * 1024) / hit.rect.h;
+      const old = (s.markers || []).find((m) => Math.abs(m - hit.code) <= tol);
+      if (old != null) {
+        const labels = s.markerLabels || {};
+        askText({ x: e.ev.clientX, y: e.ev.clientY, value: labels[old] || "", title: "Name this marker", placeholder: "e.g. Skin cam 1" }).then((label) => {
+          if (label === null) return;
+          s.markerLabels = { ...(s.markerLabels || {}), [old]: label };
+          if (!label) delete s.markerLabels[old];
+          app.layout.settingsChanged(panel);
+        });
+        return true;
+      }
       s.markers = [...(s.markers || []), hit.code];
       app.layout.settingsChanged(panel);
       return true;
@@ -97,6 +112,7 @@ export default {
       const tol = (6 * panel.state.geom.dpr * 1024) / hit.rect.h; // 6 px in codes
       const i = (s.markers || []).findIndex((m) => Math.abs(m - hit.code) <= tol);
       if (i < 0) return false;
+      if (s.markerLabels) delete s.markerLabels[s.markers[i]];
       s.markers = s.markers.filter((_, j) => j !== i);
       app.layout.settingsChanged(panel);
       return true;
@@ -449,6 +465,12 @@ function drawMarkers(ctx, rects, s, dpr) {
       const label = s.scale === "pct" ? `${pct < 0 ? "\u2212" : ""}${Math.abs(pct).toFixed(1)}%` : scale.fmt(Math.round(pct * 10) / 10);
       ctx.fillStyle = "#ffffff";
       ctx.fillText(label, r.x + r.w - 4 * dpr, y - 2 * dpr);
+      const name = s.markerLabels && s.markerLabels[code];
+      if (name) {
+        ctx.textAlign = "left";
+        ctx.fillText(name, r.x + 4 * dpr, y - 2 * dpr);
+        ctx.textAlign = "right";
+      }
     }
   }
   ctx.restore();
