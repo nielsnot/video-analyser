@@ -51,6 +51,13 @@ export class Layout {
     this.onSave = onSave || (() => {});
     this.panels = [];
     this.editing = false;
+    // Panel sizes change with the layout, the window and the splitters.
+    this.quickFit = new ResizeObserver((entries) => {
+      for (const e of entries) {
+        const p = this.panels.find((q) => q.el && q.el.querySelector(".panel-body") === e.target);
+        if (p) this.fitQuick(p);
+      }
+    });
     this.load(Array.isArray(items) && items.length ? items : DEFAULT_LAYOUT);
     this.full = null; // panel shown large ("window") or full screen ("screen")
     this.fullMode = null;
@@ -193,6 +200,7 @@ export class Layout {
     p.canvas = el.querySelector("canvas");
     p.settingsEl = el.querySelector(".panel-settings");
     p.quickEl = el.querySelector(".quick");
+    this.quickFit.observe(el.querySelector(".panel-body"));
     p.titleEl = el.querySelector(".panel-title");
     this.enablePointer(p);
 
@@ -631,6 +639,22 @@ export class Layout {
 
   syncQuick(p) {
     for (const f of p.quickSync || []) f();
+    this.fitQuick(p);
+  }
+
+  /**
+   * Keep the quick bar inside its panel: first fold the segmented choices
+   * into single buttons, then drop the labels.
+   */
+  fitQuick(p) {
+    const bar = p.quickEl;
+    const body = bar && bar.parentElement;
+    if (!body || !body.clientWidth) return;
+    const room = body.clientWidth - 16;
+    bar.classList.remove("q-compact", "q-tight");
+    if (bar.offsetWidth <= room) return;
+    bar.classList.add("q-compact");
+    if (bar.offsetWidth > room) bar.classList.add("q-tight");
   }
 
   /**
@@ -649,6 +673,80 @@ export class Layout {
     }
   }
 
+  /** The marker list under Mark: a name, the values and a remove button per marker. */
+  renderMarkers(p, pop) {
+    const api = p.scope.markers;
+    const items = api.list(p.settings, p);
+    pop.replaceChildren();
+    const changed = () => {
+      this.settingsChanged(p);
+      this.redraw();
+      this.renderMarkers(p, pop);
+    };
+    if (!items.length) {
+      const empty = document.createElement("p");
+      empty.className = "q-pop-empty";
+      empty.textContent = `None yet. Click ${api.noun === "pin" ? "Pin" : "Mark"}, then click in the ${api.noun === "pin" ? "picture" : "scope"}.`;
+      pop.append(empty);
+      return;
+    }
+    const noun = api.noun || "marker";
+    for (const it of items) {
+      const row = document.createElement("div");
+      row.className = "q-pop-row";
+      if (it.tag) {
+        const tag = document.createElement("span");
+        tag.className = "q-pop-tag";
+        tag.textContent = it.tag;
+        row.append(tag);
+      }
+      const name = document.createElement("input");
+      name.type = "text";
+      name.maxLength = 40;
+      name.value = it.label || "";
+      name.placeholder = "Name";
+      name.setAttribute("aria-label", `Name of ${noun} ${it.tag || ""}`.trim());
+      name.addEventListener("change", () => {
+        api.edit(p.settings, it.id, { label: name.value.trim() }, p);
+        changed();
+      });
+      row.append(name);
+      const values = it.fields.map((f) => f.value);
+      it.fields.forEach((f, n) => {
+        const wrap = document.createElement("label");
+        wrap.className = "q-pop-num";
+        const input = document.createElement("input");
+        input.type = "number";
+        input.value = String(f.value);
+        input.step = String(f.step || 0.1);
+        if (f.min != null) input.min = String(f.min);
+        if (f.max != null) input.max = String(f.max);
+        input.title = f.title || "";
+        input.addEventListener("change", () => {
+          const v = Number(input.value);
+          if (!Number.isFinite(v)) return;
+          const next = [...values];
+          next[n] = f.min != null || f.max != null ? Math.min(f.max ?? v, Math.max(f.min ?? v, v)) : v;
+          api.edit(p.settings, it.id, { values: next }, p);
+          changed();
+        });
+        wrap.append(input, document.createTextNode(f.unit || ""));
+        row.append(wrap);
+      });
+      const rm = document.createElement("button");
+      rm.className = "q-pop-remove";
+      rm.textContent = "✕";
+      rm.title = `Remove this ${noun}`;
+      rm.setAttribute("aria-label", `Remove ${noun} ${it.tag || ""}`.trim());
+      rm.addEventListener("click", () => {
+        api.edit(p.settings, it.id, null, p);
+        changed();
+      });
+      row.append(rm);
+      pop.append(row);
+    }
+  }
+
   quickControl(p, q, label) {
     const set = (v) => this.updateSetting(p, q.key, v);
     if (q.type === "mark") {
@@ -656,7 +754,7 @@ export class Layout {
       const b = document.createElement("button");
       b.className = "q-button";
       b.innerHTML = ICONS.tag;
-      b.title = q.title || "Click in the scope to place a marker (hold Shift to place several), or click a marker to name it; right-click a marker to remove it";
+      b.title = q.title || "Click in the scope to place a marker (hold Shift to place several), or click a marker to name it; right-click a marker to remove it. Hover here for the list of markers";
       b.setAttribute("aria-label", q.label === "Pin" ? "Place a pin" : "Place a marker");
       b.addEventListener("click", () => this.setMarking(p, !p.marking));
       p.quickSync.push(() => {
@@ -664,7 +762,15 @@ export class Layout {
         b.setAttribute("aria-pressed", String(!!p.marking));
         this.quickAvailable(b, q, p);
       });
-      return b;
+      if (!p.scope.markers) return b;
+      // Hovering Mark lists the markers, to rename, move or remove them.
+      const pop = document.createElement("div");
+      pop.className = "q-pop";
+      const frag = document.createDocumentFragment();
+      frag.append(b, pop);
+      b.addEventListener("pointerenter", () => this.renderMarkers(p, pop));
+      b.addEventListener("focus", () => this.renderMarkers(p, pop));
+      return frag;
     }
     if (q.type === "action") {
       // A one-off command of the scope (e.g. export a report).

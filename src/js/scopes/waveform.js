@@ -22,6 +22,34 @@ export default {
   id: "waveform",
   graticule: true,
   marks: true,
+  markers: {
+    list(s) {
+      const labels = s.markerLabels || {};
+      return (s.markers || []).map((code, i) => ({
+        id: i,
+        label: labels[code] || "",
+        fields: [{ value: Math.round(((code - BLACK) / (WHITE - BLACK)) * 1000) / 10, unit: "%", step: 0.1, min: -6.8, max: 109, title: "Level (0 % = black, 100 % = white)" }],
+      }));
+    },
+    edit(s, i, change) {
+      const markers = [...(s.markers || [])];
+      const code = markers[i];
+      if (code == null) return;
+      const labels = { ...(s.markerLabels || {}) };
+      const label = labels[code];
+      delete labels[code];
+      if (change === null) {
+        markers.splice(i, 1);
+      } else {
+        const next = change.values ? Math.max(MIN_CODE, Math.min(MAX_CODE, Math.round(BLACK + (change.values[0] / 100) * (WHITE - BLACK)))) : code;
+        markers[i] = next;
+        const name = change.label !== undefined ? change.label : label;
+        if (name) labels[next] = name;
+      }
+      s.markers = markers;
+      s.markerLabels = labels;
+    },
+  },
   cursor: true,
   quick: [
     "mark",
@@ -34,7 +62,7 @@ export default {
     { key: "scale", label: "Scale", seg: true, short: { pct: "%", ire: "IRE", mv: "mV", b8: "8-bit", b10: "10-bit", pq: "PQ", hlg: "HLG" } },
   ],
   name: "Waveform",
-  help: "Signal level (vertical) against horizontal position in the picture. 0 % is black (code 64), 100 % is white (code 940); the tinted zones above and below are super-whites and super-blacks, drawn in the warning colour. Dashed lines: EBU R103 tolerance (−5 % / 105 %) and the absolute limits (−7 % / 109 %). Mark (in the bar that appears while hovering) places a level marker; right-click a marker to remove it. Double-click to fill the window.",
+  help: "Signal level (vertical) against horizontal position in the picture. 0 % is black (code 64), 100 % is white (code 940); the tinted zones above and below are super-whites and super-blacks, drawn in the warning colour. Dashed lines: EBU R103 tolerance (−5 % / 105 %) and the absolute limits (−7 % / 109 %). Mark (in the bar that appears while hovering) places a level marker; right-click a marker to remove it. Hover Mark for the list of markers, to rename, move or remove them. Double-click to fill the window.",
   hint: "Mark: place a level marker · right-click a marker: remove it · double-click: fill the window",
   defaults: {
     channels: "luma",
@@ -70,7 +98,7 @@ export default {
     { key: "hold", label: "Peak hold: the highest and lowest level per column, held for", type: "select", choices: [[0, "Off"], [1, "1 second"], [3, "3 seconds"], [10, "10 seconds"], [-1, "Until changed (reset: switch off and on)"]] },
     { key: "edgeHistogram", label: "Histogram along the edge", type: "check" },
     { key: "showReference", label: "Show the reference snapshot in pink", type: "check" },
-    { label: "Mark (in the bar at the bottom while hovering) places a level marker; right-click a marker to remove it.", type: "heading" },
+    { label: "Mark (in the bar at the bottom while hovering) places a level marker; right-click a marker to remove it. Hover Mark to rename, move or remove markers.", type: "heading" },
     { label: "Clear markers", type: "action", when: (s) => s.markers && s.markers.length > 0, run: (p, app) => {
       p.settings.markers = [];
       p.settings.markerLabels = {};
