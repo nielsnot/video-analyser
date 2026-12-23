@@ -336,6 +336,7 @@ cargo test --manifest-path src-tauri/Cargo.toml
 - **Amber dashed lines:** EBU R103 tolerance (−5 % / 105 %). **Red dashed lines:** the absolute limits of the signal (109 % / −7 %).
 - **Chroma (Cb/Cr) channels** are centred on code 512 (about 51 % on the percent scale).
 - **HDR scales (PQ, HLG):** the axis in nits (cd/m²) through the BT.2100 curve; HLG assumes a 1000-nit display. Blue dashed lines mark the BT.2408 reference levels: 18 % grey (26 nits, 38 %) and reference white (203 nits, 75 % HLG / 58 % PQ).
+- **Colour** (quick bar): the luma trace in the pixels' own colours.
 - **Peak hold** (⚙): the highest and lowest level per column, held for 1, 3 or 10 seconds or until switched off.
 - **HDR source** (Settings): set it to PQ or HLG for an HDR signal. The picture panel then shows it converted for an ordinary screen (⚙: or the raw signal) and can mark everything brighter than a chosen level in nits; the gamut warning uses the right curve; QC measures MaxCLL (brightest pixel) and MaxFALL (brightest frame average) against limits; false colour has HLG and PQ presets with the BT.2408 levels; the histogram has nit scales.
 
