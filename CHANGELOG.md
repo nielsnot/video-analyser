@@ -5,6 +5,8 @@ for a release from the section with its version number.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-23
+
 ### Added
 - **Colour waveform:** the luma trace can show the pixels' own colours (quick bar **Colour**, or ⚙ Luma trace colour), like a colourised vectorscope, so you see which part of the picture sits at which level.
 - **Your own false colour legends:** **Legend** in the picture panel's quick bar opens an editor: bands with a range, a colour and a name, saved under a name and chosen like any preset. A built-in **Football** preset marks the pitch around 50 %. A colour bar along the bottom of the picture shows the whole legend as a gradient (band colours, grey between). Legends are part of the settings backup.
