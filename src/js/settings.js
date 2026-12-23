@@ -199,6 +199,17 @@ export class SettingsUI {
     });
     sendLowpass();
     this.app.lowpass = () => !!this.s.lowpass;
+    const hdr = el("set-hdr");
+    hdr.value = this.s.hdr || "sdr";
+    const sendHdr = () => this.app.invoke("set_hdr_transfer", { transfer: this.s.hdr || "sdr" }).catch(() => {});
+    this.app.setHdr = (v) => {
+      hdr.value = v;
+      this.update({ hdr: v });
+      sendHdr();
+    };
+    hdr.addEventListener("change", () => this.app.setHdr(hdr.value));
+    sendHdr();
+    this.app.hdr = () => this.s.hdr || "sdr";
     const faceSize = el("set-face-size");
     faceSize.value = this.s.faceSize || "fast";
     faceSize.addEventListener("change", () => this.update({ faceSize: faceSize.value }));

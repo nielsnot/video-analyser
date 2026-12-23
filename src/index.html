@@ -196,6 +196,12 @@
         <div class="range-row"><input id="set-graticule-level" type="range" min="0.4" max="2" step="0.1" /></div>
         <span>Buttons</span>
         <label class="check"><input id="set-large" type="checkbox" /> Larger toolbar buttons</label>
+        <span>HDR source</span>
+        <select id="set-hdr" title="The transfer curve of the source. With PQ or HLG the picture is converted for this screen, the gamut check uses the right curve, and QC measures MaxCLL and MaxFALL.">
+          <option value="sdr">SDR (Rec. 709 / BT.1886)</option>
+          <option value="pq">HDR PQ (BT.2100, ST 2084)</option>
+          <option value="hlg">HDR HLG (BT.2100)</option>
+        </select>
         <span>Measuring</span>
         <label class="check" title="Measure through a horizontal low-pass filter (1-4-6-4-1), as EBU R 103 recommends: a one-pixel overshoot on a sharp edge no longer counts as an error. Affects the scopes, the statistics and QC; the picture stays sharp."><input id="set-lowpass" type="checkbox" /> Measure through the EBU R 103 filter</label>
         <span>Text in scopes</span>

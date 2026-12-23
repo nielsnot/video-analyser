@@ -36,6 +36,8 @@ export default {
     { key: "warnShare", label: "Warning when outside the luma limits (% of the picture)", type: "range", min: 0, max: 1, step: 0.01 },
     { key: "blankingMin", label: "Black borders from (pixels)", type: "range", min: 1, max: 40, step: 1 },
     { key: "freezeSeconds", label: "Frozen picture after (s)", type: "range", min: 0.5, max: 10, step: 0.5 },
+    { key: "cllLimit", label: "HDR: brightest pixel at most (MaxCLL, nits)", type: "range", min: 100, max: 10000, step: 50 },
+    { key: "fallLimit", label: "HDR: frame average at most (MaxFALL, nits; 0 = no limit)", type: "range", min: 0, max: 4000, step: 10 },
     { key: "gamutShare", label: "RGB outside -5–105 % allowed for (% of the picture)", type: "range", min: 0, max: 5, step: 0.1 },
     { key: "blackBelow", label: "Black picture: everything below (%)", type: "range", min: 1, max: 20, step: 1 },
     { key: "loudnessTolerance", label: "Loudness tolerance (± LU)", type: "range", min: 0.5, max: 3, step: 0.5 },

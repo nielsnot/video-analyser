@@ -17,6 +17,8 @@ export const QC_DEFAULTS = {
   warnShare: 0.01, // ... and a warning
   blankingMin: 4, // black border of this many pixels or more
   freezeSeconds: 2, // the same frame for this long
+  cllLimit: 1000, // HDR: brightest pixel (MaxCLL), cd/m²
+  fallLimit: 0, // HDR: frame average (MaxFALL), cd/m²; 0 = no limit
   gamutShare: 1, // EBU R 103 tolerates 1 % of the picture outside -5 .. 105 % RGB
   blackBelow: 5, // the whole picture darker than this: black
   silenceDb: -60,
@@ -31,6 +33,8 @@ export const QC_CHECKS = [
   { id: "black", name: "Black picture" },
   { id: "blanking", name: "Black borders" },
   { id: "frozen", name: "Frozen picture" },
+  { id: "cll", name: "HDR MaxCLL" },
+  { id: "fall", name: "HDR MaxFALL" },
   { id: "loudness", name: "Loudness" },
   { id: "truepeak", name: "True peak" },
   { id: "silence", name: "Audio silence" },
@@ -56,6 +60,8 @@ export class QC {
     this.silentSince = null;
     this.source = "";
     this.fps = 25;
+    this.maxCll = 0; // highest since the log started (CTA-861.3)
+    this.maxFall = 0;
   }
 
   /** Camera cut marker 1–8 in the log (keys 1–8), like a bookmark. */
@@ -95,7 +101,7 @@ export class QC {
 
     const video = !s.noSignal && s.maxPct != null;
     if (!video) {
-      r.luma = r.gamut = r.black = r.blanking = r.frozen = ["off", ""];
+      r.luma = r.gamut = r.black = r.blanking = r.frozen = r.cll = r.fall = ["off", ""];
     } else {
       const range = `${pct(s.minPct)} to ${pct(s.maxPct)}`;
       // The share of the picture outside the limits decides, not one stray pixel.
@@ -122,6 +128,17 @@ export class QC {
         const kind = b[0] >= set.blankingMin && b[1] >= set.blankingMin ? " (letterbox)" : b[2] >= set.blankingMin && b[3] >= set.blankingMin ? " (pillarbox)" : "";
         r.blanking = ["warn", `${parts.join(", ")} px${kind}`];
       } else r.blanking = ["ok", ""];
+
+      // HDR light levels (only with an HDR source; Settings > HDR source).
+      if (s.frameCll == null) {
+        r.cll = r.fall = ["off", "HDR source is SDR"];
+      } else {
+        this.maxCll = Math.max(this.maxCll, s.frameCll);
+        this.maxFall = Math.max(this.maxFall, s.frameFall);
+        const n = (v) => `${Math.round(v)} nits`;
+        r.cll = [s.frameCll > set.cllLimit ? "fail" : "ok", `${n(s.frameCll)} now, ${n(this.maxCll)} highest (limit ${set.cllLimit})`];
+        r.fall = [set.fallLimit && s.frameFall > set.fallLimit ? "fail" : "ok", `${n(s.frameFall)} now, ${n(this.maxFall)} highest${set.fallLimit ? ` (limit ${set.fallLimit})` : ""}`];
+      }
 
       // The built-in test signal is a still, so it never counts as frozen.
       const test = /^test signal/i.test(s.source || "");
@@ -283,6 +300,7 @@ th{font-weight:600;color:#555}.dot{display:inline-block;width:10px;height:10px;b
 </style></head><body>
 <h1>QC report</h1>
 <p class="meta">${esc(this.source || "Video Analyser")} · ${this.started ? `${esc(new Date(this.started).toLocaleString())} to ${esc(time(now))} (${dur(total)})` : "Not measured"} · Video Analyser</p>
+${this.maxCll ? `<p class="meta">HDR light levels (CTA-861.3): MaxCLL ${Math.round(this.maxCll)} cd/m², MaxFALL ${Math.round(this.maxFall)} cd/m².</p>` : ""}
 <h2>Checks</h2>
 <table><tr><th>Check</th><th>Problems</th><th>Total time</th><th>Last state</th></tr>${rows}</table>
 <h2>Timeline</h2>${svg || "<p>No data.</p>"}
