@@ -7,6 +7,10 @@ import { PRESETS, DEFAULT_CUSTOM, bandsFor, codeTable, bandShares, cubeLut, gamu
 import { drawRegions, personRegions, PARTS } from "../selection.js";
 import { pins, valuesAt, describeValues, drawPinMark, drawTag } from "../pins.js";
 import { isZoomed, zoomedRect, zoomAround, nextStep, pan, sendZoom } from "../zoom.js";
+import { sdrView, HDR } from "../hdr.js";
+
+/** The source's HDR transfer from Settings: "sdr", "pq" or "hlg". */
+const transferOf = (app) => (app && app.hdr ? app.hdr() : "sdr");
 
 /** Grey value of one pixel for the channel view (Y uses Rec. 709 weights). */
 const CHANNEL_PICK = {
@@ -96,6 +100,8 @@ export default {
     peakingColor: "red",
     peakingLevel: 40,
     gamut: "none",
+    hdrView: "sdr",
+    nitsAbove: 0,
     compare: "off",
     wipe: 50,
     blend: 0.5,
@@ -126,7 +132,9 @@ export default {
     { key: "peaking", label: "Focus peaking", type: "check" },
     { key: "peakingColor", label: "Peaking colour", type: "select", when: (s) => s.peaking, choices: [["red", "Red"], ["green", "Green"], ["blue", "Blue"], ["yellow", "Yellow"], ["white", "White"]] },
     { key: "peakingLevel", label: "Peaking threshold (lower = more edges)", type: "range", min: 5, max: 150, step: 5, when: (s) => s.peaking },
-    { key: "gamut", label: "Mark colours outside gamut", type: "select", choices: [["none", "Off"], ["709", "Rec. 709"], ["p3", "DCI-P3 (D65)"]] },
+    { key: "gamut", label: "Mark colours outside gamut", type: "select", choices: [["none", "Off"], ["709", "Rec. 709"], ["p3", "DCI-P3 (D65), e.g. P3 inside a Rec. 2020 HDR signal"]] },
+    { key: "hdrView", label: "HDR source on this screen (Settings › HDR source)", type: "select", choices: [["sdr", "Converted to SDR (reference white near SDR white)"], ["raw", "The raw signal"]] },
+    { key: "nitsAbove", label: "HDR: mark brighter than", type: "select", choices: [[0, "Off"], [203, "203 nits (reference white)"], [400, "400 nits"], [600, "600 nits"], [1000, "1000 nits"]] },
     { key: "compare", label: "Compare with the reference snapshot", type: "select", choices: [["off", "Off"], ["wipe", "Wipe (reference on the left)"], ["blend", "Blend"]] },
     { key: "wipe", label: "Wipe position (%) — or drag on the picture", type: "range", min: 0, max: 100, step: 1, when: (s) => s.compare === "wipe" },
     { key: "blend", label: "Reference opacity", type: "range", min: 0, max: 1, step: 0.05, when: (s) => s.compare === "blend" },
@@ -140,6 +148,7 @@ export default {
     if (isFalse(s) && s.falseTable) m |= MASK.HISTOGRAM;
     if (s.peaking) m |= MASK.DETAIL;
     if (s.gamut !== "none") m |= MASK.PREVIEW_Y | MASK.PREVIEW_C;
+    if (Number(s.nitsAbove)) m |= MASK.PREVIEW_Y;
     return m;
   },
 
@@ -198,6 +207,7 @@ export default {
       }
     } else {
       fillRgb(px, p.rgb, n, s.channel);
+      toScreen(state, px, n, s, app);
     }
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
@@ -221,7 +231,10 @@ export default {
           zp[o + 2] = t[c + 2] * mix + grey * (1 - mix);
           zp[o + 3] = 255;
         }
-      } else fillRgb(zp, zc.rgb, zn, s.channel);
+      } else {
+        fillRgb(zp, zc.rgb, zn, s.channel);
+        toScreen(state, zp, zn, s, app);
+      }
       const zx = rect.x + (zc.x0 / frame.width) * rect.w, zy = rect.y + (zc.y0 / frame.height) * rect.h;
       const zw = (zc.w / frame.width) * rect.w, zh = (zc.h / frame.height) * rect.h;
       // Enlarged: show the source pixels as squares.
@@ -287,8 +300,35 @@ export default {
       }
       const C = frame.previewC.values;
       const M = state.gamutM;
-      const mask = maskFor(state, "gamut", pw, ph, (i) => outOfGamut(Y[i], C[i * 2], C[i * 2 + 1], matrix, M));
+      const mask = maskFor(state, "gamut", pw, ph, (i) => outOfGamut(Y[i], C[i * 2], C[i * 2 + 1], matrix, M, transferOf(app)));
       drawStriped(ctx, state, "gamut", mask, rect, COLORS.warnTrace, 0, dpr);
+    }
+    const nitsLimit = Number(s.nitsAbove);
+    if (nitsLimit && Y && transferOf(app) !== "sdr") {
+      // Brighter than the limit: amber, turning red towards the peak.
+      const curve = HDR[transferOf(app)];
+      const peak = 1000; // a common mastering peak (and the HLG display peak)
+      const off = maskCanvas(state, "nits", pw, ph);
+      const d = off.image.data;
+      if (!state.nitsTable || state.nitsKey !== `${transferOf(app)}|${nitsLimit}`) {
+        state.nitsKey = `${transferOf(app)}|${nitsLimit}`;
+        state.nitsTable = new Uint8Array(1024 * 4);
+        for (let c = 0; c < 1024; c++) {
+          const nits = curve.nits((c - 64) / 876);
+          if (nits <= nitsLimit) continue;
+          const t = Math.min(1, Math.log(nits / nitsLimit) / Math.log(Math.max(2, peak / nitsLimit)));
+          state.nitsTable.set([255, Math.round(190 * (1 - t) + 40 * t), 30, 200], c * 4);
+        }
+      }
+      const T = state.nitsTable;
+      for (let i = 0, o = 0; i < n; i++, o += 4) {
+        const c = Math.min(1023, Y[i]) * 4;
+        d[o] = T[c]; d[o + 1] = T[c + 1]; d[o + 2] = T[c + 2]; d[o + 3] = T[c + 3];
+      }
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(off.commit(), rect.x, rect.y, rect.w, rect.h);
+      ctx.restore();
     }
     if (s.zebraHigh && Y) {
       const lim = pctToCode(s.zebraHighLevel);
@@ -667,6 +707,19 @@ function drawGuides(ctx, rect, s, dpr, frame) {
     stroke(p);
   }
   ctx.restore();
+}
+
+/** An HDR source converted for this (SDR) screen, unless the raw signal is wanted. */
+function toScreen(state, px, n, s, app) {
+  const t = transferOf(app);
+  if (t === "sdr" || s.hdrView === "raw" || s.channel !== "rgb") return;
+  const matrix = app.status && app.status.matrix;
+  const key = `${t}|${matrix}`;
+  if (state.sdrKey !== key) {
+    state.sdrKey = key;
+    state.sdr = sdrView(t, /2020/.test(String(matrix)));
+  }
+  state.sdr(px, n);
 }
 
 /** RGB to RGBA, or one channel as grey. */

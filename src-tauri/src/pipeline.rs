@@ -6,7 +6,7 @@
 //! update at whatever rate the analyser can keep up with.
 
 use crate::audio::{AudioMeter, AudioOptions};
-use crate::analysis::{code_to_percent, mask, resolve_matrix, FrameAnalyzer, FrameStats, LutUse, Matrix, Products, blanking, fingerprint, zoom_crop};
+use crate::analysis::{code_to_percent, mask, resolve_matrix, FrameAnalyzer, FrameStats, LutUse, Matrix, Products, Transfer, blanking, fingerprint, light_levels, zoom_crop};
 use crate::lut::{Cube, YccLut};
 use crate::recorder::Recorder;
 use crate::faces::{Face, FaceDetector, ModelSize};
@@ -44,6 +44,8 @@ pub struct Status {
     /// How many frames in a row were exactly the same (a frozen picture).
     pub frozen_frames: u64,
     pub last_fingerprint: u64,
+    /// HDR light levels of the latest frame (cd/m²): brightest max(R,G,B), frame average.
+    pub light: Option<(f32, f32)>,
 }
 
 impl Status {
@@ -94,6 +96,8 @@ pub struct Shared {
     pub zoom_rect: Mutex<[f32; 4]>,
     /// QC luma limits as 10-bit codes (low in the lower 16 bits, high in the upper).
     pub qc_limits: AtomicU32,
+    /// The source's HDR transfer (`analysis::Transfer`), for MaxCLL / MaxFALL.
+    pub hdr_transfer: AtomicU8,
 }
 
 /// Widest zoom cut-out sent to the UI (pixels).
@@ -232,6 +236,7 @@ impl Default for Shared {
             lowpass: AtomicBool::new(false),
             zoom_rect: Mutex::new([0.0, 0.0, 1.0, 1.0]),
             qc_limits: AtomicU32::new(55 | (966 << 16)),
+            hdr_transfer: AtomicU8::new(0),
         }
     }
 }
@@ -381,6 +386,7 @@ fn run(slot: Arc<Slot>, shared: Arc<Shared>) {
     let mut seq: u32 = 0;
     // YCbCr table for the loaded LUT, rebuilt when the LUT or matrix changes.
     let mut lut_cache: Option<(u64, Matrix, YccLut)> = None;
+    let mut nits_cache: Option<(Transfer, Vec<f32>)> = None;
     loop {
         let frame = {
             let mut guard = slot.frame.lock().unwrap();
@@ -428,6 +434,17 @@ fn run(slot: Arc<Slot>, shared: Arc<Shared>) {
             let view_lut = lut.filter(|l| l.view).map(|l| l.lut);
             products.zoom = zoom_crop(&frame.data, frame.width, frame.height, frame.row_bytes, matrix, rect, ZOOM_MAX_W, view_lut);
         }
+        // HDR light levels, only for a PQ or HLG source.
+        let transfer = Transfer::from_u8(shared.hdr_transfer.load(Ordering::Relaxed));
+        let light = if transfer == Transfer::Sdr {
+            None
+        } else {
+            if nits_cache.as_ref().map(|(t, _)| *t) != Some(transfer) {
+                nits_cache = Some((transfer, transfer.nits_table()));
+            }
+            let table = &nits_cache.as_ref().unwrap().1;
+            Some(light_levels(&frame.data, frame.width, frame.height, frame.row_bytes, matrix, table))
+        };
         // QC: black borders (at or below 2 %) and a frozen picture.
         let borders = blanking(&frame.data, frame.width, frame.height, frame.row_bytes, 82);
         let fp = fingerprint(&frame.data, frame.width, frame.height, frame.row_bytes);
@@ -440,6 +457,7 @@ fn run(slot: Arc<Slot>, shared: Arc<Shared>) {
         st.blanking = borders;
         st.frozen_frames = if fp == st.last_fingerprint { st.frozen_frames + 1 } else { 0 };
         st.last_fingerprint = fp;
+        st.light = light;
         // Smoothed over ~25 frames; the peak decays so one slow frame fades out.
         st.analysis_ms = if st.frames_analyzed == 1 { took } else { st.analysis_ms * 0.96 + took * 0.04 };
         st.analysis_peak_ms = took.max(st.analysis_peak_ms * 0.96);
