@@ -633,6 +633,22 @@ export class Layout {
     for (const f of p.quickSync || []) f();
   }
 
+  /**
+   * A quick control that doesn't apply right now (its `when`) stays in place,
+   * greyed out, so the bar keeps its size and nothing jumps.
+   */
+  quickAvailable(el, q, p) {
+    const item = el.closest(".q");
+    if (!item) return;
+    const off = q.when ? !q.when(p.settings) : false;
+    item.classList.toggle("q-off", off);
+    item.setAttribute("aria-disabled", String(off));
+    for (const b of item.querySelectorAll("button, .q-slider")) {
+      if (b.tagName === "BUTTON") b.disabled = off;
+      else b.tabIndex = off ? -1 : 0;
+    }
+  }
+
   quickControl(p, q, label) {
     const set = (v) => this.updateSetting(p, q.key, v);
     if (q.type === "mark") {
@@ -646,7 +662,7 @@ export class Layout {
       p.quickSync.push(() => {
         b.classList.toggle("on", !!p.marking);
         b.setAttribute("aria-pressed", String(!!p.marking));
-        b.closest(".q")?.toggleAttribute("hidden", q.when ? !q.when(p.settings) : false);
+        this.quickAvailable(b, q, p);
       });
       return b;
     }
@@ -677,6 +693,7 @@ export class Layout {
       label.textContent = q.label;
       const b = document.createElement("button");
       b.className = `q-button ${q.icon === "wheel" ? "q-wheel" : "q-text"}`;
+      if (q.icon !== "wheel") b.style.minWidth = "calc(3ch + 14px)"; // "On" and "Off" equally wide
       b.title = q.title || q.label;
       b.addEventListener("click", () => set(!p.settings[q.key]));
       p.quickSync.push(() => {
@@ -684,7 +701,7 @@ export class Layout {
         b.classList.toggle("on", on);
         b.setAttribute("aria-pressed", String(on));
         if (q.icon !== "wheel") b.textContent = on ? "On" : "Off";
-        b.closest(".q")?.toggleAttribute("hidden", q.when ? !q.when(p.settings) : false);
+        this.quickAvailable(b, q, p);
       });
       return b;
     }
@@ -695,6 +712,9 @@ export class Layout {
       const short = q.short || {};
       const b = document.createElement("button");
       b.className = "q-button q-text";
+      // As wide as the longest choice, so the bar doesn't change size.
+      const longest = Math.max(...choices.map(([v, name]) => String(short[v] ?? name).length));
+      b.style.minWidth = `calc(${longest}ch + 14px)`;
       b.title = `${q.title || q.label}: click for the next, Shift-click for the previous`;
       b.addEventListener("click", (ev) => {
         const i = choices.findIndex(([v]) => String(v) === String(p.settings[q.key]));
@@ -704,7 +724,7 @@ export class Layout {
       p.quickSync.push(() => {
         const c = choices.find(([v]) => String(v) === String(p.settings[q.key])) || choices[0];
         b.textContent = short[c[0]] ?? c[1];
-        b.closest(".q")?.toggleAttribute("hidden", q.when ? !q.when(p.settings) : false);
+        this.quickAvailable(b, q, p);
       });
       if (!q.seg) return b;
       // Wide panels show every choice side by side; narrow ones fall back to
@@ -759,7 +779,7 @@ export class Layout {
         fill.style.height = `${((v - q.min) / (q.max - q.min)) * 100}%`;
         out.textContent = v.toFixed(q.step < 0.1 ? 2 : q.step < 1 ? 1 : 0);
         el.setAttribute("aria-valuenow", v);
-        el.closest(".q")?.toggleAttribute("hidden", q.when ? !q.when(p.settings) : false);
+        this.quickAvailable(el, q, p);
       });
       el.addEventListener("pointerdown", (ev) => {
         if (ev.button !== 0) return;

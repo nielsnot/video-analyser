@@ -5,6 +5,9 @@ for a release from the section with its version number.
 
 ## [Unreleased]
 
+### Changed
+- The bar that appears when you hover over a scope no longer changes size or jumps: controls that don't apply right now are greyed out instead of hidden, and buttons that step through choices keep one width.
+
 ### Fixed
 - A small vertical scrollbar next to the view tabs (the active tab overlapped the bottom line by one pixel).
 
