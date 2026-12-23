@@ -60,6 +60,7 @@
         <button id="library-toggle" title="Snapshots, reference and PNG export">Library</button>
         <button id="lut-toggle" aria-pressed="false" title="Apply a 3D LUT (.cube) to the picture or the measurements">LUT</button>
         <button id="lut-bypass" aria-pressed="false" disabled title="Bypass the LUT: switch it off without unloading it, to compare with and without">Bypass</button>
+        <button id="lut-ab" disabled hidden title="Switch between LUT A and LUT B (mark them in the LUT sheet)">A/B</button>
         <button id="record" class="record" title="Record the input to H.264 / H.265"><span class="rec-dot" aria-hidden="true"></span><span id="record-label">Record</span></button>
         <button id="record-settings-toggle" class="icon-button" title="Recording settings" aria-label="Recording settings">⚙</button>
       </div>
@@ -140,10 +141,11 @@
         <button id="lut-close" class="icon-button" aria-label="Close">✕</button>
       </div>
       <p class="sheet-help">Load a .cube LUT. It expects normalised R'G'B' (0 = 0 %, 1 = 100 %); levels outside 0–100 % are clamped by the LUT.</p>
-      <div class="sheet-row"><span id="lut-name">No LUT loaded</span><label class="file-button">Load .cube…<input id="lut-file" type="file" accept=".cube" hidden /></label></div>
+      <div class="sheet-row"><span id="lut-count">No LUTs loaded</span><label class="file-button">Load .cube…<input id="lut-file" type="file" accept=".cube" multiple hidden /></label></div>
+      <ul id="lut-list" class="lut-list" aria-label="Loaded LUTs"></ul>
+      <p class="sheet-help">Mark one LUT A and another B, then use A/B in the toolbar (or press A) to switch between them. “No LUT” switches them off but keeps them loaded.</p>
       <label class="check"><input id="lut-view" type="checkbox" checked /> Apply to the picture</label>
       <label class="check"><input id="lut-measure" type="checkbox" /> Apply to scopes and measurements</label>
-      <div class="sheet-foot"><button id="lut-remove" disabled>Remove LUT</button></div>
     </div>
 
     <div id="record-sheet" class="sheet" hidden>

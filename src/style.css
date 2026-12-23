@@ -426,6 +426,11 @@ body.drawing .panel-body canvas { cursor: crosshair; }
 .sheet-wide { width: 560px; }
 .sheet-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 0; }
 .sheet .check { color: var(--text); margin: 6px 0; }
+.lut-list { list-style: none; margin: 4px 0; padding: 0; max-height: 40vh; overflow-y: auto; }
+.lut-list li { display: flex; align-items: center; gap: 6px; padding: 3px 0; border-top: 1px solid var(--rule); }
+.lut-list li:first-child { border-top: none; }
+.lut-list label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; cursor: pointer; }
+.lut-list .lut-slot { min-width: 3ch; padding: 1px 6px; }
 .file-button {
   color: var(--text);
   background: #3a3a3a;

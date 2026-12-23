@@ -34,6 +34,7 @@ export const ACTIONS = [
   ["stopReference", "Stop comparing with the reference", "c"],
   ["saveLayout", "Save the whole layout as PNG", "p"],
   ["lutBypass", "Bypass the LUT / LUT on", "u"],
+  ["lutSwap", "Switch between LUT A and LUT B", "a"],
   ["toggleReadout", "Show / hide the side panel", "i"],
   ["liveMode", "Live mode: only the scopes", "shift+v"],
   ["facesOnly", "Faces only on / off (measures the part chosen in Settings)", "shift+f"],
