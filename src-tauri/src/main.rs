@@ -6,6 +6,7 @@ mod audio;
 mod decklink;
 mod faces;
 mod files;
+mod hdr;
 mod lut;
 mod pipeline;
 mod recorder;
@@ -41,8 +42,6 @@ struct AppState {
     /// Result of the last finished recording, for the UI to show once.
     last_recording: Mutex<Option<serde_json::Value>>,
     lut_generation: std::sync::atomic::AtomicU64,
-    /// What each window asks for; the analysis makes the union.
-    wants: Mutex<wants::Wants>,
 }
 
 #[derive(Serialize)]
@@ -157,14 +156,8 @@ fn set_test_pattern(state: State<'_, AppState>, pattern: String) -> Result<(), S
 /// Colour matrix used to derive RGB: "auto", "601", "709" or "2020".
 #[tauri::command]
 fn set_matrix(state: State<'_, AppState>, matrix: String) -> Result<(), String> {
-    let v = match matrix.as_str() {
-        "auto" => 0,
-        "601" => 1,
-        "709" => 2,
-        "2020" => 3,
-        _ => return Err(format!("Unknown matrix: {matrix}")),
-    };
-    state.shared.matrix.store(v, Ordering::Relaxed);
+    let m = analysis::MatrixSetting::from_name(&matrix).ok_or_else(|| format!("Unknown matrix: {matrix}"))?;
+    state.shared.update_settings(|s| s.matrix = m);
     Ok(())
 }
 
@@ -300,7 +293,8 @@ async fn start_recording(app: tauri::AppHandle, state: State<'_, AppState>, opti
     let codec = if options.codec == "h265" { recorder::Codec::H265 } else { recorder::Codec::H264 };
     let mode = st.mode.clone().unwrap_or_default();
     let interlaced = mode.contains('i') && !mode.contains('p');
-    let matrix = analysis::resolve_matrix(state.shared.matrix.load(Ordering::Relaxed), st.height);
+    let settings = state.shared.settings();
+    let matrix = settings.matrix.resolve(st.height, settings.transfer);
     let opts = recorder::RecordOptions {
         ffmpeg: options.ffmpeg,
         output: folder.join(name),
@@ -364,7 +358,7 @@ async fn save_binary_file(app: tauri::AppHandle, name: String, base64: String, f
 /// Position of the line shown by line plots: 0 = top, 1 = bottom.
 #[tauri::command]
 fn set_probe_line(state: State<'_, AppState>, position: f32) {
-    state.shared.probe_line.store(position.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+    state.shared.update_settings(|s| s.probe = position.clamp(0.0, 1.0));
 }
 
 /// Save a text file (e.g. a .cube LUT) to the user's Downloads folder. Returns the full path.
@@ -433,10 +427,10 @@ fn get_status(state: State<'_, AppState>) -> serde_json::Value {
         "aboveWhitePct": stats.map(|s| s.above_white_pct()),
         "underLimitPct": stats.map(|s| s.under_limit_pct()),
         "overLimitPct": stats.map(|s| s.over_limit_pct()),
-        "blanking": st.blanking,
-        "frameCll": st.light.map(|l| l.0),
-        "frameFall": st.light.map(|l| l.1),
-        "frozenFrames": st.frozen_frames,
+        "blanking": frame.map(|s| s.blanking),
+        "frameCll": frame.and_then(|s| s.light).map(|l| l.0),
+        "frameFall": frame.and_then(|s| s.light).map(|l| l.1),
+        "frozenSeconds": frame.map(|s| s.frozen_seconds),
         "error": st.error,
     })
 }
@@ -446,13 +440,12 @@ fn get_status(state: State<'_, AppState>) -> serde_json::Value {
 /// sequence number the UI has, so an unchanged frame is not sent twice.
 #[tauri::command]
 fn get_frame(window: tauri::Window, state: State<'_, AppState>, want: u32, after: u32) -> Response {
-    let union = state.wants.lock().unwrap().update(window.label(), want, std::time::Instant::now());
-    state.shared.want.store(union, Ordering::Relaxed);
+    state.shared.wants.lock().unwrap().update(window.label(), want, std::time::Instant::now());
     let products = state.shared.products.lock().unwrap().clone();
     if products.seq == 0 || products.seq == after {
         return Response::new(encode_empty(products.seq));
     }
-    Response::new(products.encode(want))
+    Response::new(products.encode_for(want, Some(window.label())))
 }
 
 // ---------- audio ----------
@@ -535,43 +528,40 @@ fn reset_loudness(state: State<'_, AppState>) {
 /// slower model that also finds small faces (`small`).
 #[tauri::command]
 fn set_face_detection(state: State<'_, AppState>, detect: bool, only: bool, small: bool) {
-    state.shared.face_detection.store(detect, Ordering::Relaxed);
-    state.shared.faces_only.store(only, Ordering::Relaxed);
-    state.shared.small_faces.store(small, Ordering::Relaxed);
+    state.shared.update_settings(|s| {
+        s.faces.detect = detect;
+        s.faces.only = only;
+        s.faces.small = small;
+    });
 }
 
 /// Measure through the EBU R 103 low-pass filter (horizontal 1-4-6-4-1).
 #[tauri::command]
 fn set_lowpass(state: State<'_, AppState>, on: bool) {
-    state.shared.lowpass.store(on, Ordering::Relaxed);
+    state.shared.update_settings(|s| s.lowpass = on);
 }
 
 /// QC luma limits in percent; pixels outside are counted (`underLimitPct`, `overLimitPct`).
 #[tauri::command]
 fn set_qc_limits(state: State<'_, AppState>, low: f32, high: f32) {
-    let code = |p: f32| (64.0 + p * 8.76).round().clamp(0.0, 1023.0) as u32;
-    state.shared.qc_limits.store(code(low) | (code(high) << 16), Ordering::Relaxed);
+    let limits = (analysis::percent_to_code(low), analysis::percent_to_code(high));
+    state.shared.update_settings(|s| s.qc_limits = limits);
 }
 
 /// The source's HDR transfer: "sdr", "pq" or "hlg" (for MaxCLL / MaxFALL).
 #[tauri::command]
 fn set_hdr_transfer(state: State<'_, AppState>, transfer: String) -> Result<(), String> {
-    let t = match transfer.as_str() {
-        "sdr" => 0,
-        "pq" => 1,
-        "hlg" => 2,
-        _ => return Err(format!("Unknown transfer: {transfer}")),
-    };
-    state.shared.hdr_transfer.store(t, Ordering::Relaxed);
+    let t = analysis::Transfer::from_name(&transfer).ok_or_else(|| format!("Unknown transfer: {transfer}"))?;
+    state.shared.update_settings(|s| s.transfer = t);
     Ok(())
 }
 
-/// The part of the picture a zoomed picture panel shows, in fractions.
+/// The part of the picture this window's zoomed picture panel shows, in fractions.
 #[tauri::command]
-fn set_zoom(state: State<'_, AppState>, x0: f32, y0: f32, x1: f32, y1: f32) {
+fn set_zoom(window: tauri::Window, state: State<'_, AppState>, x0: f32, y0: f32, x1: f32, y1: f32) {
     let ok = [x0, y0, x1, y1].iter().all(|v| v.is_finite());
     if ok && x1 > x0 && y1 > y0 {
-        *state.shared.zoom_rect.lock().unwrap() = [x0, y0, x1, y1];
+        state.shared.wants.lock().unwrap().set_zoom(window.label(), [x0, y0, x1, y1], std::time::Instant::now());
     }
 }
 
@@ -579,7 +569,7 @@ fn set_zoom(state: State<'_, AppState>, x0: f32, y0: f32, x1: f32, y1: f32) {
 #[tauri::command]
 fn set_auto_part(state: State<'_, AppState>, part: String) -> Result<(), String> {
     let p = crate::selection::Part::from_name(&part).ok_or_else(|| format!("Unknown part: {part}"))?;
-    state.shared.auto_part.store(p as u8, Ordering::Relaxed);
+    state.shared.update_settings(|s| s.faces.part = p);
     Ok(())
 }
 
@@ -597,7 +587,6 @@ fn main() {
             shared,
             session: Mutex::new(None),
             last_recording: Mutex::new(None),
-            wants: Mutex::new(wants::Wants::default()),
             lut_generation: std::sync::atomic::AtomicU64::new(0),
         })
         .invoke_handler(tauri::generate_handler![
