@@ -724,7 +724,8 @@ body.editing .quick,
   background: var(--surround);
   border-bottom: 1px solid var(--rule);
 }
-.view-tabs { display: flex; align-items: flex-end; gap: 2px; min-width: 0; overflow-x: auto; }
+/* Scrolls sideways when there are many views; never up and down (the active tab overlaps the bottom rule by 1 px, which made a vertical scrollbar). */
+.view-tabs { display: flex; align-items: flex-end; gap: 2px; min-width: 0; overflow-x: auto; overflow-y: hidden; padding-bottom: 1px; margin-bottom: -1px; scrollbar-width: thin; }
 .view-tab {
   display: flex;
   align-items: center;
