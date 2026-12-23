@@ -6,6 +6,15 @@ import { fitCanvas, font, drawMessage, idleText, COLORS, Offscreen, pctToCode, m
 import { PRESETS, DEFAULT_CUSTOM, bandsFor, codeTable, bandShares, cubeLut, gamutMatrix, outOfGamut } from "../falsecolor.js";
 import { drawRegions, personRegions, PARTS } from "../selection.js";
 import { pins, valuesAt, describeValues, drawPinMark, drawTag } from "../pins.js";
+import { isZoomed, zoomedRect, zoomAround, nextStep, pan, sendZoom } from "../zoom.js";
+
+/** Grey value of one pixel for the channel view (Y uses Rec. 709 weights). */
+const CHANNEL_PICK = {
+  r: (r) => r,
+  g: (_r, g) => g,
+  b: (_r, _g, b) => b,
+  luma: (r, g, b) => Math.round(0.2126 * r + 0.7152 * g + 0.0722 * b),
+};
 
 const PEAKING_COLORS = {
   red: [255, 59, 48],
@@ -46,6 +55,19 @@ export default {
   cursor: true,
   marks: true,
   quick: [
+    {
+      type: "action",
+      label: "Zoom",
+      text: "Zoom",
+      title: "Zoom in steps (2×, 4×, 8×, back to 1×) on the followed face, or the upper third of the picture. Mouse wheel: zoom where the mouse is. Drag: move. Middle click: back to 1×.",
+      run: (p, app) => {
+        p.state.zoom = nextStep(p.state.zoom, app);
+        sendZoom(app, p.state.zoom);
+        app.dirty = true;
+        return true;
+      },
+    },
+    { key: "channel", label: "Ch", type: "cycle", title: "Show one channel in grey", short: { rgb: "RGB", r: "R", g: "G", b: "B", luma: "Y" } },
     { key: "safe", label: "Safe", type: "cycle", title: "Safe areas", short: { off: "Off", both: "Both", action: "Action", title: "Title" } },
     { type: "mark", label: "Pin", title: "Click in the picture to pin a point and see its values live, also in the waveform and vectorscope (Shift: several); right-click a pin to remove it" },
   ],
@@ -55,6 +77,7 @@ export default {
   defaults: {
     faces: true,
     safe: "off",
+    channel: "rgb",
     aspect: "off",
     thirds: false,
     centre: false,
@@ -97,6 +120,7 @@ export default {
     { key: "centre", label: "Centre cross", type: "check" },
     { key: "zebraHigh", label: "Zebra: overexposure", type: "check" },
     { key: "zebraHighLevel", label: "Overexposure from (%)", type: "range", min: 50, max: 109, step: 1, when: (s) => s.zebraHigh },
+    { key: "channel", label: "Channel", type: "select", choices: [["rgb", "RGB"], ["r", "Red only"], ["g", "Green only"], ["b", "Blue only"], ["luma", "Luma (Y) only"]] },
     { key: "zebraLow", label: "Zebra: underexposure", type: "check" },
     { key: "zebraLowLevel", label: "Underexposure below (%)", type: "range", min: -7, max: 20, step: 1, when: (s) => s.zebraLow },
     { key: "peaking", label: "Focus peaking", type: "check" },
@@ -108,8 +132,9 @@ export default {
     { key: "blend", label: "Reference opacity", type: "range", min: 0, max: 1, step: 0.05, when: (s) => s.compare === "blend" },
   ],
 
-  needs(s) {
+  needs(s, state) {
     let m = MASK.PREVIEW;
+    if (state && isZoomed(state.zoom)) m |= MASK.ZOOM;
     if (pins.wanted()) m |= MASK.PREVIEW_Y | MASK.PREVIEW_C;
     if (isFalse(s) || s.zebraHigh || s.zebraLow) m |= MASK.PREVIEW_Y;
     if (isFalse(s) && s.falseTable) m |= MASK.HISTOGRAM;
@@ -137,8 +162,16 @@ export default {
     const aspect = frame.width && frame.height ? frame.width / frame.height : p.width / p.height;
     const fit = s.fit === "cover" ? Math.max : Math.min;
     const scale = fit(w / aspect, h);
-    const rect = { x: (w - scale * aspect) / 2, y: (h - scale) / 2, w: scale * aspect, h: scale };
+    const outer = { x: (w - scale * aspect) / 2, y: (h - scale) / 2, w: scale * aspect, h: scale };
+    // Zoomed in: everything below is drawn in the zoomed rect, clipped to the panel.
+    const zoom = isZoomed(state.zoom) ? state.zoom : null;
+    const rect = zoomedRect(outer, zoom);
     state.rect = rect;
+    state.outer = outer;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(outer.x, outer.y, outer.w, outer.h);
+    ctx.clip();
 
     const pw = p.width, ph = p.height, n = pw * ph;
     if (!state.off || state.off.image.width !== pw || state.off.image.height !== ph) state.off = new Offscreen(pw, ph);
@@ -164,16 +197,38 @@ export default {
         px[o + 3] = 255;
       }
     } else {
-      for (let i = 0, o = 0; i < n * 3; i += 3, o += 4) {
-        px[o] = p.rgb[i];
-        px[o + 1] = p.rgb[i + 1];
-        px[o + 2] = p.rgb[i + 2];
-        px[o + 3] = 255;
-      }
+      fillRgb(px, p.rgb, n, s.channel);
     }
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
     ctx.drawImage(state.off.commit(), rect.x, rect.y, rect.w, rect.h);
+
+    // The sharp cut-out on top while zoomed in.
+    const zc = zoom && frame.zoom;
+    if (zc && zc.width && frame.width) {
+      if (!state.zoomOff || state.zoomOff.image.width !== zc.width || state.zoomOff.image.height !== zc.height) {
+        state.zoomOff = new Offscreen(zc.width, zc.height);
+      }
+      const zp = state.zoomOff.image.data, zn = zc.width * zc.height;
+      if (isFalse(s) && state.table) {
+        const t = state.table, a = s.falseOpacity;
+        for (let i = 0, o = 0; i < zn; i++, o += 4) {
+          const c = Math.min(1023, zc.y[i]) * 4;
+          const grey = Math.max(0, Math.min(255, Math.round(((zc.y[i] - 64) / 876) * 255)));
+          const mix = t[c + 3] ? a : 1;
+          zp[o] = t[c] * mix + grey * (1 - mix);
+          zp[o + 1] = t[c + 1] * mix + grey * (1 - mix);
+          zp[o + 2] = t[c + 2] * mix + grey * (1 - mix);
+          zp[o + 3] = 255;
+        }
+      } else fillRgb(zp, zc.rgb, zn, s.channel);
+      const zx = rect.x + (zc.x0 / frame.width) * rect.w, zy = rect.y + (zc.y0 / frame.height) * rect.h;
+      const zw = (zc.w / frame.width) * rect.w, zh = (zc.h / frame.height) * rect.h;
+      // Enlarged: show the source pixels as squares.
+      ctx.imageSmoothingEnabled = zw < zc.width;
+      ctx.drawImage(state.zoomOff.commit(), zx, zy, zw, zh);
+      ctx.imageSmoothingEnabled = true;
+    }
 
     // Comparison with the reference snapshot.
     const ref = s.compare !== "off" && app.reference && app.reference.preview;
@@ -362,15 +417,18 @@ export default {
       const px = rect.x + pin.x * rect.w, py = rect.y + pin.y * rect.h;
       drawPinMark(ctx, px, py, i + 1, dpr, font);
       const v = valuesAt(frame, pin.x, pin.y, matrix);
-      if (v) drawTag(ctx, describeValues(v), px + 11 * dpr, py - 9 * dpr, dpr, font, { bounds: rect, flipAt: px - 11 * dpr });
+      if (v) drawTag(ctx, describeValues(v), px + 11 * dpr, py - 9 * dpr, dpr, font, { bounds: outer, flipAt: px - 11 * dpr });
     });
     const cur = state.cursor;
     if (cur && app.selection.tool === "none" && cur.x >= rect.x && cur.x <= rect.x + rect.w && cur.y >= rect.y && cur.y <= rect.y + rect.h) {
       const fx = (cur.x - rect.x) / rect.w, fy = (cur.y - rect.y) / rect.h;
       const v = valuesAt(frame, fx, fy, matrix);
       const pos = `${Math.floor(fx * frame.width)}, ${Math.floor(fy * frame.height)}`;
-      drawTag(ctx, v ? `${pos}   ${describeValues(v)}` : pos, cur.x + 14 * dpr, cur.y + 14 * dpr, dpr, font, { bounds: rect, flipAt: cur.x - 8 * dpr });
+      drawTag(ctx, v ? `${pos}   ${describeValues(v)}` : pos, cur.x + 14 * dpr, cur.y + 14 * dpr, dpr, font, { bounds: outer, flipAt: cur.x - 8 * dpr });
     }
+
+    ctx.restore(); // end of the zoom clip
+    if (zoom) drawOverview(ctx, outer, zoom, state.off.canvas, dpr);
 
     if (s.info) {
       const text = `${frame.width}×${frame.height}`;
@@ -392,6 +450,42 @@ export default {
     if (!r) return false;
     const nx = Math.max(0, Math.min(1, (e.x - r.x) / r.w));
     const ny = Math.max(0, Math.min(1, (e.y - r.y) / r.h));
+    const st = panel.state;
+    // Zoom: the mouse wheel zooms where the mouse is, the middle button resets.
+    if (kind === "wheel") {
+      const z = st.zoom || { k: 1, cx: 0.5, cy: 0.5 };
+      st.zoom = zoomAround(z, Math.exp(-e.ev.deltaY * 0.0015), nx, ny);
+      sendZoom(app, st.zoom);
+      app.dirty = true;
+      return true;
+    }
+    if (kind === "down" && e.button === 1) {
+      st.zoom = null;
+      app.dirty = true;
+      return true;
+    }
+    // Zoomed in, nothing to draw: drag to move around (a click still follows a face).
+    if (st.panning) {
+      if (kind === "move") {
+        const dx = e.x - st.panning.x, dy = e.y - st.panning.y;
+        if (Math.abs(dx) + Math.abs(dy) > 3 * (window.devicePixelRatio || 1)) st.panning.moved = true;
+        if (st.panning.moved) {
+          st.zoom = pan(st.zoom, st.panning, dx, dy, st.outer);
+          sendZoom(app, st.zoom);
+        }
+        return true;
+      }
+      if (kind === "up") {
+        const moved = st.panning.moved;
+        st.panning = null;
+        if (!moved && app.faces && app.faces.followAt(nx, ny)) app.dirty = true;
+        return true;
+      }
+    }
+    if (kind === "down" && e.button === 0 && isZoomed(st.zoom) && sel.tool === "none" && panel.settings.compare !== "wipe") {
+      st.panning = { x: e.x, y: e.y, cx: st.zoom.cx, cy: st.zoom.cy, moved: false };
+      return true;
+    }
     if (kind === "mark") {
       pins.add(nx, ny);
       app.dirty = true;
@@ -572,6 +666,55 @@ function drawGuides(ctx, rect, s, dpr, frame) {
     p.lineTo(cx, cy + arm);
     stroke(p);
   }
+  ctx.restore();
+}
+
+/** RGB to RGBA, or one channel as grey. */
+function fillRgb(px, rgb, n, channel) {
+  const pick = CHANNEL_PICK[channel];
+  if (!pick) {
+    for (let i = 0, o = 0; i < n * 3; i += 3, o += 4) {
+      px[o] = rgb[i];
+      px[o + 1] = rgb[i + 1];
+      px[o + 2] = rgb[i + 2];
+      px[o + 3] = 255;
+    }
+    return;
+  }
+  for (let i = 0, o = 0; i < n * 3; i += 3, o += 4) {
+    const v = pick(rgb[i], rgb[i + 1], rgb[i + 2]);
+    px[o] = px[o + 1] = px[o + 2] = v;
+    px[o + 3] = 255;
+  }
+}
+
+/** While zoomed in: a small picture of the whole frame with the visible part marked. */
+function drawOverview(ctx, outer, zoom, image, dpr) {
+  const w = Math.min(outer.w * 0.22, 220 * dpr), h = (w * outer.h) / outer.w;
+  const x = outer.x + outer.w - w - 10 * dpr, y = outer.y + outer.h - h - 10 * dpr;
+  ctx.save();
+  ctx.globalAlpha = 0.85;
+  ctx.drawImage(image, x, y, w, h);
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = "rgba(0,0,0,0.7)";
+  ctx.lineWidth = 3 * dpr;
+  ctx.strokeRect(x, y, w, h);
+  ctx.strokeStyle = "rgba(240,240,234,0.6)";
+  ctx.lineWidth = 1 * dpr;
+  ctx.strokeRect(x, y, w, h);
+  const vw = w / zoom.k, vh = h / zoom.k;
+  ctx.strokeStyle = "#ffd60a";
+  ctx.lineWidth = 1.5 * dpr;
+  ctx.strokeRect(x + zoom.cx * w - vw / 2, y + zoom.cy * h - vh / 2, vw, vh);
+  ctx.font = font(dpr, 11);
+  ctx.textAlign = "right";
+  ctx.textBaseline = "bottom";
+  const label = `${zoom.k < 10 ? zoom.k.toFixed(1) : Math.round(zoom.k)}×`;
+  const tw = ctx.measureText(label).width;
+  ctx.fillStyle = "rgba(0,0,0,0.6)";
+  ctx.fillRect(x + w - tw - 10 * dpr, y - 20 * dpr, tw + 10 * dpr, 17 * dpr);
+  ctx.fillStyle = "#f0f0ea";
+  ctx.fillText(label, x + w - 5 * dpr, y - 6 * dpr);
   ctx.restore();
 }
 

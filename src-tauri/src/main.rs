@@ -534,6 +534,21 @@ fn set_face_detection(state: State<'_, AppState>, detect: bool, only: bool, smal
     state.shared.small_faces.store(small, Ordering::Relaxed);
 }
 
+/// Measure through the EBU R 103 low-pass filter (horizontal 1-4-6-4-1).
+#[tauri::command]
+fn set_lowpass(state: State<'_, AppState>, on: bool) {
+    state.shared.lowpass.store(on, Ordering::Relaxed);
+}
+
+/// The part of the picture a zoomed picture panel shows, in fractions.
+#[tauri::command]
+fn set_zoom(state: State<'_, AppState>, x0: f32, y0: f32, x1: f32, y1: f32) {
+    let ok = [x0, y0, x1, y1].iter().all(|v| v.is_finite());
+    if ok && x1 > x0 && y1 > y0 {
+        *state.shared.zoom_rect.lock().unwrap() = [x0, y0, x1, y1];
+    }
+}
+
 /// What Faces only measures: "skin", "hair", "clothing" or "background".
 #[tauri::command]
 fn set_auto_part(state: State<'_, AppState>, part: String) -> Result<(), String> {
@@ -584,6 +599,8 @@ fn main() {
             reset_loudness,
             set_face_detection,
             set_auto_part,
+            set_lowpass,
+            set_zoom,
             get_faces
         ])
         .on_window_event(|window, event| {

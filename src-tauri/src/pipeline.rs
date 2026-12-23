@@ -6,7 +6,7 @@
 //! update at whatever rate the analyser can keep up with.
 
 use crate::audio::{AudioMeter, AudioOptions};
-use crate::analysis::{code_to_percent, mask, resolve_matrix, FrameAnalyzer, FrameStats, LutUse, Matrix, Products};
+use crate::analysis::{code_to_percent, mask, resolve_matrix, FrameAnalyzer, FrameStats, LutUse, Matrix, Products, zoom_crop};
 use crate::lut::{Cube, YccLut};
 use crate::recorder::Recorder;
 use crate::faces::{Face, FaceDetector, ModelSize};
@@ -83,7 +83,14 @@ pub struct Shared {
     pub small_faces: AtomicBool,
     /// What Faces only measures (`selection::Part`): skin, hair, clothing or background.
     pub auto_part: AtomicU8,
+    /// Measure through the EBU R 103 low-pass filter.
+    pub lowpass: AtomicBool,
+    /// The part of the picture a zoomed picture panel shows (x0, y0, x1, y1 in fractions).
+    pub zoom_rect: Mutex<[f32; 4]>,
 }
+
+/// Widest zoom cut-out sent to the UI (pixels).
+pub const ZOOM_MAX_W: usize = 1280;
 
 #[derive(Clone, Default, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -215,6 +222,8 @@ impl Default for Shared {
             faces_only: AtomicBool::new(false),
             small_faces: AtomicBool::new(false),
             auto_part: AtomicU8::new(0),
+            lowpass: AtomicBool::new(false),
+            zoom_rect: Mutex::new([0.0, 0.0, 1.0, 1.0]),
         }
     }
 }
@@ -401,8 +410,14 @@ fn run(slot: Arc<Slot>, shared: Arc<Shared>) {
             _ => None,
         };
         let started = std::time::Instant::now();
-        let (stats, products) =
+        analyzer.lowpass = shared.lowpass.load(Ordering::Relaxed);
+        let (stats, mut products) =
             analyzer.analyze(&frame.data, frame.width, frame.height, frame.row_bytes, want, matrix, &selection, probe, lut, seq);
+        if want & mask::ZOOM != 0 {
+            let rect = *shared.zoom_rect.lock().unwrap();
+            let view_lut = lut.filter(|l| l.view).map(|l| l.lut);
+            products.zoom = zoom_crop(&frame.data, frame.width, frame.height, frame.row_bytes, matrix, rect, ZOOM_MAX_W, view_lut);
+        }
         let took = started.elapsed().as_secs_f32() * 1000.0;
         *shared.products.lock().unwrap() = Arc::new(products);
         *slot.spare.lock().unwrap() = Some(frame.data);

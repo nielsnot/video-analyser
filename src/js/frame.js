@@ -16,6 +16,7 @@ export const MASK = {
   DETAIL: 1 << 12,
   PREVIEW_SEL: 1 << 13,
   LINE: 1 << 14,
+  ZOOM: 1 << 15,
 };
 
 export const CH = { Y: 0, CB: 1, CR: 2, R: 3, G: 4, B: 5 };
@@ -53,6 +54,7 @@ export function parseFrame(result) {
     detail: null,
     previewSel: null,
     line: null,
+    zoom: null,
     wf: [null, null, null, null, null, null],
     vector: null,
     histogram: null,
@@ -91,6 +93,17 @@ export function parseFrame(result) {
       case MASK.LINE: {
         const v = new Uint16Array(bytes.buffer, start, len / 2);
         frame.line = { width: a, row: b, y: v.subarray(0, a), cb: v.subarray(a, 2 * a), cr: v.subarray(2 * a, 3 * a) };
+        break;
+      }
+      case MASK.ZOOM: {
+        // Header: x0, y0, w, h of the cut-out in source pixels; then luma, then RGB.
+        const head = new Uint16Array(bytes.buffer, start, 4);
+        const n = a * b;
+        frame.zoom = {
+          x0: head[0], y0: head[1], w: head[2], h: head[3], width: a, height: b,
+          y: new Uint16Array(bytes.buffer, start + 8, n),
+          rgb: new Uint8Array(bytes.buffer, start + 8 + n * 2, n * 3),
+        };
         break;
       }
       case MASK.VECTOR:

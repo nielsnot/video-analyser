@@ -182,6 +182,15 @@ export class SettingsUI {
     grat.addEventListener("change", () => this.update({ graticule: grat.value }));
     level.addEventListener("input", () => this.update({ graticuleLevel: Number(level.value) }));
     large.addEventListener("change", () => this.update({ largeButtons: large.checked }));
+    const lowpass = el("set-lowpass");
+    lowpass.checked = !!this.s.lowpass;
+    const sendLowpass = () => this.app.invoke("set_lowpass", { on: !!this.s.lowpass }).catch(() => {});
+    lowpass.addEventListener("change", () => {
+      this.update({ lowpass: lowpass.checked });
+      sendLowpass();
+    });
+    sendLowpass();
+    this.app.lowpass = () => !!this.s.lowpass;
     const faceSize = el("set-face-size");
     faceSize.value = this.s.faceSize || "fast";
     faceSize.addEventListener("change", () => this.update({ faceSize: faceSize.value }));
