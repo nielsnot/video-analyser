@@ -3,7 +3,8 @@
 
 import { MASK, CH, histChannel } from "../frame.js";
 import { fitCanvas, font, drawMessage, idleText, COLORS, Offscreen, pctToCode, matrixIdFromName } from "./common.js";
-import { PRESETS, DEFAULT_CUSTOM, bandsFor, codeTable, bandShares, cubeLut, gamutMatrix, outOfGamut } from "../falsecolor.js";
+import { PRESETS, DEFAULT_CUSTOM, bandsFor, codeTable, bandShares, cubeLut, gamutMatrix, outOfGamut, presetChoices, presetName } from "../falsecolor.js";
+import { openLegendEditor, drawGradient } from "../legend-editor.js";
 import { drawRegions, personRegions, PARTS } from "../selection.js";
 import { pins, valuesAt, describeValues, drawPinMark, drawTag, PIN_FORMATS } from "../pins.js";
 import { askText } from "../asktext.js";
@@ -72,6 +73,7 @@ export default {
         return true;
       },
     },
+    { type: "action", label: "False", text: "Legend", title: "Make or edit your own false colour legend (e.g. mark the pitch around 50 %)", run: (p, app) => (openLegendEditor(p, app), false) },
     { key: "channel", label: "Ch", type: "cycle", title: "Show one channel in grey", short: { rgb: "RGB", r: "R", g: "G", b: "B", luma: "Y" } },
     { key: "safe", label: "Safe", type: "cycle", title: "Safe areas", short: { off: "Off", both: "Both", action: "Action", title: "Title" } },
     { type: "mark", label: "Pin", title: "Click in the picture to pin a point and see its values live, also in the waveform and vectorscope (Shift: several); click a pin in Pin mode to name it; right-click a pin to remove it" },
@@ -95,6 +97,7 @@ export default {
     falseOpacity: 1,
     falseCustom: DEFAULT_CUSTOM,
     falseTable: true,
+    falseBar: true,
     zebraHigh: false,
     zebraHighLevel: 100,
     zebraLow: false,
@@ -113,7 +116,13 @@ export default {
     { key: "fit", label: "Fit", type: "select", choices: [["contain", "Whole picture"], ["cover", "Fill panel"]] },
     { key: "info", label: "Show format", type: "check" },
     { key: "view", label: "View", type: "select", choices: [["picture", "Picture"], ["false", "False colour"]] },
-    { key: "falsePreset", label: "False colour preset", type: "select", when: isFalse, choices: Object.entries(PRESETS).map(([id, p]) => [id, p.name]) },
+    {
+      key: "falsePreset", label: "False colour preset", type: "select", when: isFalse,
+      // Built-in presets and your own legends (read when the settings open).
+      get choices() { return presetChoices(); },
+    },
+    { label: "Make or edit your own legend…", type: "action", when: isFalse, run: (p, app) => openLegendEditor(p, app) },
+    { key: "falseBar", label: "Show the colour bar", type: "check", when: isFalse },
     {
       key: "falseCustom", label: "Custom bands", type: "textarea", rows: 5,
       when: (s) => isFalse(s) && s.falsePreset === "custom",
@@ -193,10 +202,13 @@ export default {
     const Y = frame.previewY && frame.previewY.values;
 
     if (isFalse(s) && Y) {
-      const key = `${s.falsePreset}|${s.falseCustom}`;
+      // Keyed on the bands themselves, so an edited legend shows at once.
+      const bands = bandsFor(s);
+      const key = `${s.falsePreset}|${JSON.stringify(bands)}`;
       if (state.tableKey !== key) {
-        state.table = codeTable(bandsFor(s));
+        state.table = codeTable(bands);
         state.tableKey = key;
+        state.bands = bands;
       }
       const t = state.table;
       const a = s.falseOpacity;
@@ -437,8 +449,9 @@ export default {
       ctx.restore();
     }
 
+    if (isFalse(s) && s.falseBar !== false) drawColourBar(ctx, outer, state.bands === undefined ? bandsFor(s) : state.bands, presetName(s), dpr);
     if (isFalse(s) && s.falseTable && s.falsePreset !== "spectrum") {
-      drawBandTable(ctx, bandShares(histChannel(frame, CH.Y), bandsFor(s)), w, h, dpr);
+      drawBandTable(ctx, bandShares(histChannel(frame, CH.Y), state.bands || bandsFor(s)), w, h, dpr);
     }
 
     if (app.paused) {
@@ -883,12 +896,36 @@ function drawBandTable(ctx, rows, w, h, dpr) {
   ctx.restore();
 }
 
+/** The false colour levels as a bar along the bottom of the picture: band colours, grey between. */
+function drawColourBar(ctx, outer, bands, name, dpr) {
+  const w = Math.round(Math.min(320 * dpr, outer.w * 0.5)), h = Math.round(9 * dpr);
+  const x = Math.round(outer.x + 10 * dpr), y = Math.round(outer.y + outer.h - h - 22 * dpr);
+  ctx.save();
+  ctx.fillStyle = "rgba(20,20,20,0.85)";
+  ctx.fillRect(x - 6 * dpr, y - 18 * dpr, w + 12 * dpr, h + 36 * dpr);
+  drawGradient(ctx, x, y, w, h, bands);
+  ctx.font = font(dpr, 10);
+  ctx.fillStyle = "#cfcfcf";
+  ctx.textBaseline = "bottom";
+  ctx.textAlign = "left";
+  ctx.fillText(name, x, y - 4 * dpr);
+  ctx.textBaseline = "top";
+  ctx.fillStyle = "#9a9a9a";
+  for (const p of [0, 50, 100]) {
+    const px = x + ((p + 7) / 116) * w;
+    ctx.fillRect(Math.round(px), y + h, 1, 3 * dpr);
+    ctx.textAlign = "center";
+    ctx.fillText(`${p}`, px, y + h + 4 * dpr);
+  }
+  ctx.restore();
+}
+
 async function exportCube(panel, app) {
   const s = panel.settings;
-  const name = (PRESETS[s.falsePreset] || PRESETS.exposure).name;
+  const name = presetName(s);
   const bands = bandsFor(s);
   const matrix = matrixIdFromName(app.status && app.status.matrix);
-  const file = `false-colour-${s.falsePreset}.cube`;
+  const file = `false-colour-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}.cube`;
   try {
     const path = await app.invoke("save_text_file", { name: file, contents: cubeLut(bands, name, matrix) });
     app.notify(`Saved ${path}`);

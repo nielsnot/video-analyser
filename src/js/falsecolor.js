@@ -65,6 +65,15 @@ export const PRESETS = {
       [pqPct(1000), 109.1, "#ff3b30", "Above 1000 nits"],
     ],
   },
+  football: {
+    name: "Football (pitch around 50 %)",
+    bands: [
+      [-7, 0, "#2b4bff", "Below 0 %"],
+      [45, 55, "#33d17a", "Pitch (45–55 %)"],
+      [95, 100.01, "#ffd60a", "Near white clip"],
+      [100.01, 109.1, "#ff3b30", "Above 100 %"],
+    ],
+  },
   spectrum: { name: "Spectrum", bands: null },
   custom: { name: "Custom", bands: [] },
 };
@@ -81,9 +90,56 @@ export function parseBands(text) {
   return bands;
 }
 
+// ---------- your own legends ----------
+
+const LEGENDS_KEY = "videoAnalyser.falseLegends.v1";
+
+const validBand = (b) => Array.isArray(b) && Number.isFinite(b[0]) && Number.isFinite(b[1]) && /^#[0-9a-fA-F]{6}$/.test(b[2]);
+
+/** Legends you made: [{ id, name, bands: [[from %, to %, "#rrggbb", name], ...] }]. */
+export function loadLegends() {
+  try {
+    const v = JSON.parse(localStorage.getItem(LEGENDS_KEY) || "[]");
+    if (!Array.isArray(v)) return [];
+    return v
+      .filter((l) => l && typeof l.id === "string" && Array.isArray(l.bands))
+      .map((l) => ({ id: l.id, name: String(l.name || "My legend").slice(0, 60), bands: l.bands.filter(validBand).map((b) => [b[0], b[1], b[2], String(b[3] || "")]) }));
+  } catch {
+    return [];
+  }
+}
+
+export function saveLegends(list) {
+  try {
+    localStorage.setItem(LEGENDS_KEY, JSON.stringify(list));
+  } catch {
+    // Not kept then.
+  }
+}
+
+/** The preset choices: built in, then your own as "user:<id>". */
+export function presetChoices() {
+  return [...Object.entries(PRESETS).map(([id, p]) => [id, p.name]), ...loadLegends().map((l) => [`user:${l.id}`, `Mine: ${l.name}`])];
+}
+
+/** The name of the chosen preset or legend. */
+export function presetName(settings) {
+  const id = String(settings.falsePreset || "");
+  if (id.startsWith("user:")) {
+    const l = loadLegends().find((x) => `user:${x.id}` === id);
+    return l ? l.name : "My legend";
+  }
+  return (PRESETS[id] || PRESETS.exposure).name;
+}
+
 export function bandsFor(settings) {
-  if (settings.falsePreset === "custom") return parseBands(settings.falseCustom);
-  const p = PRESETS[settings.falsePreset] || PRESETS.exposure;
+  const id = String(settings.falsePreset || "");
+  if (id === "custom") return parseBands(settings.falseCustom);
+  if (id.startsWith("user:")) {
+    const l = loadLegends().find((x) => `user:${x.id}` === id);
+    return l ? l.bands : [];
+  }
+  const p = PRESETS[id] || PRESETS.exposure;
   return p.bands;
 }
 

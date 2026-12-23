@@ -59,7 +59,7 @@ Video Analyser is the standalone successor to [obs-video-analyser](https://githu
 - Fit the whole picture or fill the panel; optional format label.
 - **Zebra** for overexposure (black-and-white stripes from an adjustable level, 50–109 %) and underexposure (blue stripes below an adjustable level, −7–20 %).
 - **Focus peaking** in red, green, blue, yellow or white with an adjustable threshold. Edges are detected at full resolution, so fine detail is not lost to the downscaled preview.
-- **False colour** with presets (Exposure, Clipping only, Skin and mid grey, Spectrum) or your own bands, adjustable opacity over a grey picture, and a table with the share of the picture in each band. Super-blacks and super-whites have their own bands.
+- **False colour** with presets (Exposure, Clipping only, Skin and mid grey, HDR HLG, HDR PQ, Football, Spectrum) or your own legends, made in the **Legend** editor (quick bar) and kept under a name; a colour bar shows the whole legend as a gradient, adjustable opacity over a grey picture, and a table with the share of the picture in each band. Super-blacks and super-whites have their own bands.
 - **Export false colour as a `.cube` 3D LUT** (33 points) to the Downloads folder, for use in a monitor, grading app or OBS.
 - **Gamut warning** against Rec. 709 or DCI-P3: pixels whose colour falls outside the chosen gamut, or whose R, G or B is outside 0–100 %, are marked in amber.
 

@@ -1,5 +1,5 @@
 // Backup and restore of everything the app remembers: settings, views and
-// their scopes, the layout library, pins and the recording options. The
+// their scopes, the layout library, pins, false colour legends and the recording options. The
 // backup is a JSON file; restoring it replaces those and reloads the window.
 
 const KEYS = [
@@ -7,6 +7,7 @@ const KEYS = [
   "videoAnalyser.views.v1",
   "videoAnalyser.layoutLibrary.v1",
   "videoAnalyser.pins.v1",
+  "videoAnalyser.falseLegends.v1",
   "videoAnalyser.recording.v1",
 ];
 const FORMAT = 1;
