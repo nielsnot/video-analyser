@@ -6,6 +6,8 @@
 //! interpolated per pixel. Values outside the LUT's input domain are clamped
 //! to it, so a LUT always removes super-whites and super-blacks.
 
+use std::sync::Arc;
+
 use crate::analysis::{rgb_to_ycbcr_codes, ycbcr_to_rgb_codes, Matrix};
 
 #[derive(Clone, Debug)]
@@ -172,6 +174,78 @@ impl YccLut {
     }
 }
 
+/// How many LUTs can be loaded at once. A 33-point LUT takes about 0.4 MB and
+/// a 65-point one about 3.3 MB, so even a full bank stays around 100 MB.
+pub const MAX_LUTS: usize = 32;
+
+/// The loaded LUTs, each with a fixed id, in the order they were loaded.
+#[derive(Default)]
+pub struct LutBank {
+    entries: Vec<(u64, String, Arc<Cube>)>,
+    next_id: u64,
+}
+
+impl LutBank {
+    /// Add a LUT and return its id.
+    pub fn add(&mut self, title: String, cube: Cube) -> Result<u64, String> {
+        if self.entries.len() >= MAX_LUTS {
+            return Err(format!("At most {MAX_LUTS} LUTs can be loaded. Remove one first."));
+        }
+        self.next_id += 1;
+        self.entries.push((self.next_id, title, Arc::new(cube)));
+        Ok(self.next_id)
+    }
+
+    pub fn get(&self, id: u64) -> Option<(&str, &Arc<Cube>)> {
+        self.entries.iter().find(|e| e.0 == id).map(|e| (e.1.as_str(), &e.2))
+    }
+
+    /// Remove a LUT; false if there was none with this id.
+    pub fn remove(&mut self, id: u64) -> bool {
+        let before = self.entries.len();
+        self.entries.retain(|e| e.0 != id);
+        self.entries.len() != before
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
+
+/// How many resampled tables the analyser keeps (about 1.6 MB each), so
+/// switching between recently used LUTs needs no rebuild.
+pub const TABLES_KEPT: usize = 8;
+
+/// Resampled tables by LUT id and matrix, least recently used first.
+#[derive(Default)]
+pub struct TableCache {
+    tables: Vec<(u64, Matrix, YccLut)>,
+}
+
+impl TableCache {
+    /// The table for this LUT and matrix, built if it isn't kept yet.
+    pub fn get(&mut self, id: u64, matrix: Matrix, cube: &Cube) -> &YccLut {
+        match self.tables.iter().position(|t| t.0 == id && t.1 == matrix) {
+            Some(i) => {
+                let t = self.tables.remove(i);
+                self.tables.push(t);
+            }
+            None => {
+                if self.tables.len() >= TABLES_KEPT {
+                    self.tables.remove(0);
+                }
+                self.tables.push((id, matrix, YccLut::new(cube, matrix)));
+            }
+        }
+        &self.tables.last().unwrap().2
+    }
+
+    #[cfg(test)]
+    fn kept(&self) -> Vec<u64> {
+        self.tables.iter().map(|t| t.0).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -227,5 +301,38 @@ mod tests {
         assert!((y - 940).abs() <= 2, "{y}");
         let (y, _, _) = lut.apply(502, 512, 512); // 50 % grey stays 50 %
         assert!((y - 502).abs() <= 2, "{y}");
+    }
+
+    #[test]
+    fn bank_has_a_limit_and_stable_ids() {
+        let mut bank = LutBank::default();
+        let a = bank.add("A".into(), parse_cube(&identity(2)).unwrap()).unwrap();
+        let b = bank.add("B".into(), parse_cube(&identity(2)).unwrap()).unwrap();
+        assert!(bank.remove(a) && !bank.remove(a));
+        assert_eq!(bank.get(b).map(|(t, _)| t), Some("B"));
+        // A removed id is never handed out again.
+        let c = bank.add("C".into(), parse_cube(&identity(2)).unwrap()).unwrap();
+        assert!(c != a && c != b);
+        while bank.len() < MAX_LUTS {
+            bank.add("x".into(), parse_cube(&identity(2)).unwrap()).unwrap();
+        }
+        assert!(bank.add("too many".into(), parse_cube(&identity(2)).unwrap()).is_err());
+    }
+
+    #[test]
+    fn table_cache_keeps_the_recent_ones() {
+        let cube = parse_cube(&identity(2)).unwrap();
+        let mut cache = TableCache::default();
+        for id in 1..=TABLES_KEPT as u64 {
+            cache.get(id, Matrix::Rec709, &cube);
+        }
+        cache.get(1, Matrix::Rec709, &cube); // used again: now the most recent
+        cache.get(99, Matrix::Rec709, &cube); // pushes out the oldest, which is 2
+        let kept = cache.kept();
+        assert_eq!(kept.len(), TABLES_KEPT);
+        assert!(kept.contains(&1) && !kept.contains(&2) && kept.contains(&99));
+        // Another matrix needs its own table.
+        cache.get(99, Matrix::Rec2020, &cube);
+        assert_eq!(cache.kept().iter().filter(|&&i| i == 99).count(), 2);
     }
 }

@@ -141,7 +141,7 @@ All colour scopes use a 640 × 360 sample of the picture and respect the regions
 
 - **Snapshot** keeps the current frame and uses it as the **reference**. Waveforms, vectorscopes and histograms draw the reference in pink on top of the live signal; picture panels compare with a **wipe** (drag the divider) or a **blend**. The scopes name the reference at the top; **Ref ✕** next to Snapshot (or the C key) stops comparing, and the snapshot stays in the Library.
 - **Library:** all snapshots of the session with thumbnails; pick another reference, save a snapshot's picture as **PNG** (to Pictures/Video Analyser) or delete it.
-- **3D LUT:** load a `.cube` LUT and apply it to the picture, to the scopes and measurements, or both. The LUT is resampled once into a table over the 10-bit YCbCr codes, so it costs one interpolation per pixel. **Bypass** (next to LUT, or the U key) switches it off and on again without unloading it, to compare with and without.
+- **3D LUT:** load a `.cube` LUT and apply it to the picture, to the scopes and measurements, or both. The LUT is resampled once into a table over the 10-bit YCbCr codes, so it costs one interpolation per pixel. **Bypass** (next to LUT, or the U key) switches it off and on again without unloading it, to compare with and without. Up to 32 LUTs can be loaded at once: pick the one in use (or **No LUT**, which keeps them loaded), mark one **A** and one **B**, and switch between them with **A/B** in the toolbar or the **A** key.
 - **Record** the incoming signal with FFmpeg to an MP4 file:
   - **H.264, 8-bit** (plays everywhere) or **H.265, 10-bit** (keeps every 10-bit level);
   - FFmpeg comes with the installers, so recording works without installing anything; another FFmpeg can be chosen in the recording settings;
@@ -187,7 +187,7 @@ All colour scopes use a 640 × 360 sample of the picture and respect the regions
 - **Settings** (sliders icon): colour-blind-friendly status colours (Okabe–Ito palette), graticule colour and brightness, and larger toolbar buttons. Settings are remembered.
 - **Per scope** (⚙ on the panel): **update rate** (every frame down to once a second), **Save as PNG** and **Copy image** to the clipboard.
 - **Save the whole layout as PNG**, composited from all panels (in Settings, or with a shortcut). Images go to Pictures/Video Analyser.
-- **Keyboard shortcuts** for start/stop, pause (**K**), snapshot, record, edit layout, region tools, qualifier, library, PNG export, LUT bypass, side panel and help. Recording (**Shift+R**) and clearing the regions (**Shift+X**) need Shift, so a stray key press can't start a recording. Click a key in Settings to change it; **Esc** closes sheets and drawing tools, and leaves full screen.
+- **Keyboard shortcuts** for start/stop, pause (**K**), snapshot, record, edit layout, region tools, qualifier, library, PNG export, LUT bypass, LUT A/B, side panel and help. Recording (**Shift+R**) and clearing the regions (**Shift+X**) need Shift, so a stray key press can't start a recording. Click a key in Settings to change it; **Esc** closes sheets and drawing tools, and leaves full screen.
 - **Text in scopes** can be made larger in Settings, for a monitor further away.
 - **Hints:** hovering over a scope shows in its title bar what the mouse can do there (markers, dragging, following another face).
 - **Help** (? icon) shows the **signal path**: which source, matrix, LUT, regions and qualifier are in use, in order. Every scope has an **i** button with a short explanation of what it shows and how to read it.

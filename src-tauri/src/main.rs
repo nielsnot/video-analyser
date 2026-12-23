@@ -41,7 +41,7 @@ struct AppState {
     session: Mutex<Option<Session>>,
     /// Result of the last finished recording, for the UI to show once.
     last_recording: Mutex<Option<serde_json::Value>>,
-    lut_generation: std::sync::atomic::AtomicU64,
+    luts: Mutex<lut::LutBank>,
 }
 
 #[derive(Serialize)]
@@ -221,17 +221,32 @@ fn set_selection(state: State<'_, AppState>, selection: SelectionIn) -> Result<(
 // ---------- 3D LUT ----------
 
 /// Load a .cube LUT (its text) and choose where it applies.
+/// Load a .cube LUT into the bank (it isn't used until it is selected).
+/// Returns its id and title.
 #[tauri::command]
-fn set_lut(state: State<'_, AppState>, name: String, text: String, view: bool, measure: bool) -> Result<String, String> {
+fn add_lut(state: State<'_, AppState>, name: String, text: String) -> Result<serde_json::Value, String> {
     let cube = lut::parse_cube(&text)?;
-    let title = if cube.title.is_empty() { name.clone() } else { cube.title.clone() };
-    let generation = state.lut_generation.fetch_add(1, Ordering::Relaxed) + 1;
-    *state.shared.lut.lock().unwrap() =
-        Some(pipeline::LutSetting { name, cube: Arc::new(cube), view, measure, generation });
-    Ok(title)
+    let title = if cube.title.is_empty() { name } else { cube.title.clone() };
+    let id = state.luts.lock().unwrap().add(title.clone(), cube)?;
+    Ok(json!({ "id": id, "title": title }))
 }
 
-/// Change where the loaded LUT applies.
+/// Use one of the loaded LUTs, or none.
+#[tauri::command]
+fn select_lut(state: State<'_, AppState>, id: Option<u64>, view: bool, measure: bool) -> Result<(), String> {
+    let setting = match id {
+        None => None,
+        Some(id) => {
+            let bank = state.luts.lock().unwrap();
+            let (title, cube) = bank.get(id).ok_or("That LUT is no longer loaded.")?;
+            Some(pipeline::LutSetting { name: title.to_string(), cube: cube.clone(), view, measure, id })
+        }
+    };
+    *state.shared.lut.lock().unwrap() = setting;
+    Ok(())
+}
+
+/// Change where the LUT in use applies.
 #[tauri::command]
 fn set_lut_options(state: State<'_, AppState>, view: bool, measure: bool) {
     if let Some(l) = state.shared.lut.lock().unwrap().as_mut() {
@@ -240,9 +255,14 @@ fn set_lut_options(state: State<'_, AppState>, view: bool, measure: bool) {
     }
 }
 
+/// Unload a LUT; if it was in use, no LUT is used any more.
 #[tauri::command]
-fn clear_lut(state: State<'_, AppState>) {
-    *state.shared.lut.lock().unwrap() = None;
+fn remove_lut(state: State<'_, AppState>, id: u64) {
+    state.luts.lock().unwrap().remove(id);
+    let mut active = state.shared.lut.lock().unwrap();
+    if active.as_ref().is_some_and(|l| l.id == id) {
+        *active = None;
+    }
 }
 
 // ---------- recording ----------
@@ -400,7 +420,7 @@ fn get_status(state: State<'_, AppState>) -> serde_json::Value {
             "audioDropped": r.stats.audio_dropped.load(Ordering::Relaxed),
         })),
         "lastRecording": state.last_recording.lock().unwrap().clone(),
-        "lut": state.shared.lut.lock().unwrap().as_ref().map(|l| json!({ "name": l.name, "view": l.view, "measure": l.measure })),
+        "lut": state.shared.lut.lock().unwrap().as_ref().map(|l| json!({ "id": l.id, "name": l.name, "view": l.view, "measure": l.measure })),
         "ranges": {
             "y": range_json(&st, CH_Y), "cb": range_json(&st, CH_CB), "cr": range_json(&st, CH_CR),
             "r": range_json(&st, CH_R), "g": range_json(&st, CH_G), "b": range_json(&st, CH_B),
@@ -587,7 +607,7 @@ fn main() {
             shared,
             session: Mutex::new(None),
             last_recording: Mutex::new(None),
-            lut_generation: std::sync::atomic::AtomicU64::new(0),
+            luts: Mutex::new(lut::LutBank::default()),
         })
         .invoke_handler(tauri::generate_handler![
             build_info,
@@ -599,9 +619,10 @@ fn main() {
             set_probe_line,
             save_text_file,
             save_binary_file,
-            set_lut,
+            add_lut,
+            select_lut,
             set_lut_options,
-            clear_lut,
+            remove_lut,
             check_ffmpeg,
             start_recording,
             stop_recording,

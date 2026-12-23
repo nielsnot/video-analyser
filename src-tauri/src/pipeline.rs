@@ -7,10 +7,10 @@
 
 use crate::audio::{AudioMeter, AudioOptions};
 use crate::analysis::{
-    code_to_percent, mask, zoom_crop, FrameAnalyzer, FrameStats, LutUse, Matrix, MatrixSetting, Products, Transfer,
+    code_to_percent, mask, zoom_crop, FrameAnalyzer, FrameStats, LutUse, MatrixSetting, Products, Transfer,
     DEFAULT_QC_LIMITS,
 };
-use crate::lut::{Cube, YccLut};
+use crate::lut::{Cube, TableCache};
 use crate::recorder::Recorder;
 use crate::faces::{Face, FaceDetector, ModelSize};
 use crate::selection::{person_regions, Part, Selection, Shape};
@@ -108,7 +108,7 @@ pub struct Shared {
     pub test_pattern: Arc<AtomicU8>,
     /// Regions and qualifier limiting the analysis.
     pub selection: Mutex<Selection>,
-    /// Loaded 3D LUT, if any.
+    /// The 3D LUT in use, if any (one of the loaded LUTs).
     pub lut: Mutex<Option<LutSetting>>,
     /// Running recording, if any. Receives every captured frame.
     pub recorder: Mutex<Option<Recorder>>,
@@ -140,8 +140,8 @@ pub struct LutSetting {
     pub cube: Arc<Cube>,
     pub view: bool,
     pub measure: bool,
-    /// Changes whenever a new LUT is loaded, so the analyser rebuilds its table.
-    pub generation: u64,
+    /// Id in the LUT bank; the analyser keeps resampled tables by id.
+    pub id: u64,
 }
 
 impl Shared {
@@ -406,8 +406,8 @@ impl Drop for Analyzer {
 fn run(slot: Arc<Slot>, shared: Arc<Shared>) {
     let mut analyzer = FrameAnalyzer::new();
     let mut seq: u32 = 0;
-    // YCbCr table for the loaded LUT, rebuilt when the LUT or matrix changes.
-    let mut lut_cache: Option<(u64, Matrix, YccLut)> = None;
+    // YCbCr tables for recently used LUTs, so switching between them is instant.
+    let mut lut_tables = TableCache::default();
     loop {
         let frame = {
             let mut guard = slot.frame.lock().unwrap();
@@ -439,13 +439,9 @@ fn run(slot: Arc<Slot>, shared: Arc<Shared>) {
             selection.polygons = polygons;
         }
         let lut_setting = shared.lut.lock().unwrap().clone();
-        let lut = match lut_setting {
+        let lut = match &lut_setting {
             Some(ls) if ls.view || ls.measure => {
-                let fresh = !matches!(&lut_cache, Some((g, m, _)) if *g == ls.generation && *m == matrix);
-                if fresh {
-                    lut_cache = Some((ls.generation, matrix, YccLut::new(&ls.cube, matrix)));
-                }
-                lut_cache.as_ref().map(|(_, _, l)| LutUse { lut: l, view: ls.view, measure: ls.measure })
+                Some(LutUse { lut: lut_tables.get(ls.id, matrix, &ls.cube), view: ls.view, measure: ls.measure })
             }
             _ => None,
         };

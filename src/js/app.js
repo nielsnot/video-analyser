@@ -121,6 +121,7 @@ new SettingsUI(app, el, onlyMain({
   liveMode: () => setLive(!document.body.classList.contains("live")),
   facesOnly: () => setFacesOnly(!app.facesOnly),
   lutBypass: click("lut-bypass"),
+  lutSwap: click("lut-ab"),
   toggleReadout: click("readout-toggle"),
   help: click("help-toggle"),
   ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8].map((n) => [`cut${n}`, () => {

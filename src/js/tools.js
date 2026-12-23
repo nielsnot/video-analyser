@@ -173,54 +173,143 @@ export class Tools {
     const file = this.el("lut-file");
     const view = this.el("lut-view");
     const measure = this.el("lut-measure");
-    file.addEventListener("change", async () => {
-      const f = file.files && file.files[0];
-      file.value = "";
-      if (!f) return;
-      try {
-        const text = await f.text();
-        const title = await this.app.invoke("set_lut", { name: f.name, text, view: view.checked, measure: measure.checked });
-        this.el("lut-name").textContent = title;
-        this.el("lut-remove").disabled = false;
-        this.el("lut-toggle").setAttribute("aria-pressed", "true");
-        this.el("lut-bypass").disabled = false;
-        this.lutBypassed = false;
-        this.el("lut-bypass").setAttribute("aria-pressed", "false");
-        this.el("lut-bypass").textContent = "Bypass";
-        this.app.notify(`LUT loaded: ${title}`);
-      } catch (e) {
-        this.app.notify(`Could not load the LUT: ${e}`);
-      }
-    });
     const bypass = this.el("lut-bypass");
+    const ab = this.el("lut-ab");
+    // Loaded LUTs ({ id, title }), the one in use, and the two to compare.
+    this.luts = [];
+    this.lutActive = null;
+    this.lutA = null;
+    this.lutB = null;
     // Bypass switches the LUT off for the picture and the scopes, but keeps it
-    // loaded and remembers where it was applied.
+    // selected and remembers where it was applied.
     this.lutBypassed = false;
-    const options = () =>
-      this.app
-        .invoke("set_lut_options", this.lutBypassed ? { view: false, measure: false } : { view: view.checked, measure: measure.checked })
-        .catch(() => {});
+    const where = () => (this.lutBypassed ? { view: false, measure: false } : { view: view.checked, measure: measure.checked });
+    const titleOf = (id) => (this.luts.find((l) => l.id === id) || {}).title;
+
+    const render = () => {
+      const list = this.el("lut-list");
+      list.replaceChildren();
+      const row = (id, text) => {
+        const li = document.createElement("li");
+        const label = document.createElement("label");
+        const radio = document.createElement("input");
+        radio.type = "radio";
+        radio.name = "lut-use";
+        radio.checked = this.lutActive === id;
+        radio.addEventListener("change", () => this.selectLut(id));
+        label.append(radio, document.createTextNode(text));
+        label.title = text;
+        li.append(label);
+        return li;
+      };
+      if (this.luts.length) list.append(row(null, "No LUT (all stay loaded)"));
+      for (const l of this.luts) {
+        const li = row(l.id, l.title);
+        for (const slot of ["A", "B"]) {
+          const b = document.createElement("button");
+          b.className = "lut-slot";
+          b.textContent = slot;
+          b.title = `Compare as LUT ${slot}`;
+          b.setAttribute("aria-pressed", String(this[`lut${slot}`] === l.id));
+          b.addEventListener("click", () => this.markLut(slot, l.id));
+          li.append(b);
+        }
+        const rm = document.createElement("button");
+        rm.className = "icon-button";
+        rm.textContent = "✕";
+        rm.title = "Remove this LUT";
+        rm.setAttribute("aria-label", `Remove ${l.title}`);
+        rm.addEventListener("click", () => this.removeLut(l.id));
+        li.append(rm);
+        list.append(li);
+      }
+      const n = this.luts.length;
+      this.el("lut-count").textContent = n ? `${n} LUT${n === 1 ? "" : "s"} loaded` : "No LUTs loaded";
+      const on = this.lutActive !== null;
+      this.el("lut-toggle").setAttribute("aria-pressed", String(on));
+      bypass.disabled = !on;
+      if (!on) this.lutBypassed = false;
+      bypass.setAttribute("aria-pressed", String(this.lutBypassed));
+      bypass.textContent = this.lutBypassed ? "Bypassed" : "Bypass";
+      const canSwap = this.lutA !== null && this.lutB !== null;
+      ab.disabled = !canSwap;
+      ab.hidden = !canSwap; // only takes toolbar space while there is something to compare
+      ab.textContent = canSwap && this.lutActive === this.lutA ? "A" : canSwap && this.lutActive === this.lutB ? "B" : "A/B";
+      ab.setAttribute("aria-pressed", String(canSwap && (this.lutActive === this.lutA || this.lutActive === this.lutB)));
+      ab.title = canSwap
+        ? `Switch between LUT A (${titleOf(this.lutA)}) and LUT B (${titleOf(this.lutB)})`
+        : "Switch between LUT A and LUT B (mark them in the LUT sheet)";
+    };
+    this.renderLuts = render;
+
+    this.selectLut = async (id) => {
+      try {
+        await this.app.invoke("select_lut", { id, ...where() });
+        this.lutActive = id;
+      } catch (e) {
+        this.app.notify(`Could not use the LUT: ${e}`);
+      }
+      render();
+    };
+    this.markLut = (slot, id) => {
+      const other = slot === "A" ? "B" : "A";
+      const key = `lut${slot}`;
+      this[key] = this[key] === id ? null : id;
+      if (this[`lut${other}`] === this[key]) this[`lut${other}`] = null; // one LUT can't be both
+      render();
+    };
+    this.swapLut = async () => {
+      if (this.lutA === null || this.lutB === null) return;
+      const next = this.lutActive === this.lutA ? this.lutB : this.lutA;
+      this.lutBypassed = false;
+      await this.selectLut(next);
+      this.app.notify(`LUT ${next === this.lutA ? "A" : "B"}: ${titleOf(next)}`);
+    };
+    this.removeLut = async (id) => {
+      await this.app.invoke("remove_lut", { id }).catch(() => {});
+      this.luts = this.luts.filter((l) => l.id !== id);
+      if (this.lutActive === id) this.lutActive = null;
+      if (this.lutA === id) this.lutA = null;
+      if (this.lutB === id) this.lutB = null;
+      render();
+    };
+
+    file.addEventListener("change", async () => {
+      const files = [...(file.files || [])];
+      file.value = "";
+      const added = [];
+      for (const f of files) {
+        try {
+          const l = await this.app.invoke("add_lut", { name: f.name, text: await f.text() });
+          this.luts.push(l);
+          added.push(l);
+          // Fill the free compare slots in loading order.
+          if (this.lutA === null) this.lutA = l.id;
+          else if (this.lutB === null) this.lutB = l.id;
+        } catch (e) {
+          this.app.notify(`Could not load ${f.name}: ${e}`);
+        }
+      }
+      if (!added.length) return render();
+      // The first new LUT is used straight away, as before.
+      this.lutBypassed = false;
+      await this.selectLut(added[0].id);
+      this.app.notify(added.length === 1 ? `LUT loaded: ${added[0].title}` : `${added.length} LUTs loaded; using ${added[0].title}`);
+    });
+
     this.setLutBypass = (on) => {
       if (bypass.disabled) return;
       this.lutBypassed = on;
-      bypass.setAttribute("aria-pressed", String(on));
-      bypass.textContent = on ? "Bypassed" : "Bypass";
-      options();
+      this.app.invoke("set_lut_options", where()).catch(() => {});
+      render();
       this.app.notify(on ? "LUT bypassed" : "LUT on again");
     };
     bypass.addEventListener("click", () => this.setLutBypass(!this.lutBypassed));
+    ab.addEventListener("click", () => this.swapLut());
+    const options = () => this.app.invoke("set_lut_options", where()).catch(() => {});
     view.addEventListener("change", options);
     measure.addEventListener("change", options);
-    this.el("lut-remove").addEventListener("click", async () => {
-      await this.app.invoke("clear_lut").catch(() => {});
-      this.el("lut-name").textContent = "No LUT loaded";
-      this.el("lut-remove").disabled = true;
-      this.el("lut-toggle").setAttribute("aria-pressed", "false");
-      this.lutBypassed = false;
-      bypass.disabled = true;
-      bypass.setAttribute("aria-pressed", "false");
-      bypass.textContent = "Bypass";
-    });
+    render();
   }
 
   // ---------- recording ----------
