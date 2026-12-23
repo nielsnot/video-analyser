@@ -64,6 +64,19 @@ export const pins = {
     this.save();
   },
 
+  remove(i) {
+    if (!this.list[i]) return;
+    this.list.splice(i, 1);
+    this.save();
+  },
+
+  move(i, x, y) {
+    if (!this.list[i]) return;
+    this.list[i].x = Math.min(1, Math.max(0, x));
+    this.list[i].y = Math.min(1, Math.max(0, y));
+    this.save();
+  },
+
   /** Remove the pin nearest to (x, y) within `tol` (fractions). */
   removeNear(x, y, tolX, tolY) {
     const best = this.near(x, y, tolX, tolY);
