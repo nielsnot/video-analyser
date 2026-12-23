@@ -428,12 +428,12 @@ fn run(slot: Arc<Slot>, shared: Arc<Shared>) {
             let view_lut = lut.filter(|l| l.view).map(|l| l.lut);
             products.zoom = zoom_crop(&frame.data, frame.width, frame.height, frame.row_bytes, matrix, rect, ZOOM_MAX_W, view_lut);
         }
-        let took = started.elapsed().as_secs_f32() * 1000.0;
-        *shared.products.lock().unwrap() = Arc::new(products);
-        *slot.spare.lock().unwrap() = Some(frame.data);
         // QC: black borders (at or below 2 %) and a frozen picture.
         let borders = blanking(&frame.data, frame.width, frame.height, frame.row_bytes, 82);
         let fp = fingerprint(&frame.data, frame.width, frame.height, frame.row_bytes);
+        let took = started.elapsed().as_secs_f32() * 1000.0;
+        *shared.products.lock().unwrap() = Arc::new(products);
+        *slot.spare.lock().unwrap() = Some(frame.data);
         let mut st = shared.status.lock().unwrap();
         st.frames_analyzed += 1;
         st.stats = Some(stats);
