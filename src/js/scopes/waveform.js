@@ -29,6 +29,7 @@ export default {
     "grat",
     { key: "channels", label: "Show", seg: true, short: { luma: "Y", rgb: "RGB", chroma: "CbCr", yuv: "YCbCr", yrgb: "YRGB" } },
     { key: "arrangement", label: "Layout", when: (s) => s.channels !== "luma" },
+    { key: "traceColor", label: "Colour", title: "Luma trace in white or in the pixels' own colours", short: { channel: "Off", source: "On" }, when: (s) => (CHANNEL_SETS[s.channels] || CHANNEL_SETS.luma).includes(CH.Y) },
     { key: "zoom", label: "Zoom", title: "Zoom in on the blacks or the whites", short: { off: "1×", black20: "0–20", black10: "0–10", white: "80–109" } },
     { key: "scale", label: "Scale", seg: true, short: { pct: "%", ire: "IRE", mv: "mV", b8: "8-bit", b10: "10-bit", pq: "PQ", hlg: "HLG" } },
   ],
@@ -41,6 +42,7 @@ export default {
     scale: "pct",
     ruler: true,
     zoom: "off",
+    traceColor: "channel",
     gain: 1,
     persistence: 0,
     highlight: true,
@@ -59,6 +61,7 @@ export default {
     { key: "zoom", label: "Zoom", type: "select", choices: [["off", "Off (whole range)"], ["black20", "Blacks: 0–20 % (5×)"], ["black10", "Blacks: 0–10 % (10×)"], ["white", "Whites: 80–109 % (3.5×)"]] },
     { key: "ruler", label: "Pixel ruler along the top", type: "check" },
     { key: "cursor", label: "Value under the mouse", type: "check" },
+    { key: "traceColor", label: "Luma trace colour", type: "select", when: (s) => (CHANNEL_SETS[s.channels] || CHANNEL_SETS.luma).includes(CH.Y), choices: [["channel", "White"], ["source", "The pixels' own colours"]] },
     { key: "gain", label: "Trace brightness", type: "range", min: 0.3, max: 4, step: 0.1 },
     { key: "persistence", label: "Persistence", type: "range", min: 0, max: 0.95, step: 0.05 },
     { key: "highlight", label: "Highlight out-of-range trace", type: "check" },
@@ -77,7 +80,9 @@ export default {
 
   needs(s) {
     let m = 0;
-    for (const c of CHANNEL_SETS[s.channels] || CHANNEL_SETS.luma) m |= WF_MASK[c];
+    const set = CHANNEL_SETS[s.channels] || CHANNEL_SETS.luma;
+    for (const c of set) m |= WF_MASK[c];
+    if (s.traceColor === "source" && set.includes(CH.Y)) m |= MASK.WF_COLOR;
     if (s.edgeHistogram) m |= MASK.HISTOGRAM;
     return m;
   },
@@ -177,7 +182,7 @@ export default {
         const wf = frame.wf[c];
         if (!wf) return;
         any = true;
-        const img = channelImage(state, c, wf, s);
+        const img = channelImage(state, c, wf, s, null, `${c}`, 1, c === CH.Y && s.traceColor === "source" ? frame.wfColor : null);
         tctx.save();
         clipPlot(tctx);
         tctx.globalCompositeOperation = "lighter";
@@ -477,7 +482,7 @@ function drawMarkers(ctx, rects, s, dpr) {
 }
 
 /** Builds (and caches) the coloured trace image of one channel. */
-function channelImage(state, c, wf, s, color = null, key = `${c}`, alpha = 1) {
+function channelImage(state, c, wf, s, color = null, key = `${c}`, alpha = 1, tint = null) {
   let off = state.images[key];
   if (!off || off.image.width !== wf.cols || off.image.height !== wf.rows) {
     off = state.images[key] = new Offscreen(wf.cols, wf.rows);
@@ -497,6 +502,22 @@ function channelImage(state, c, wf, s, color = null, key = `${c}`, alpha = 1) {
     const R = out ? wr : cr, G = out ? wg : cg, B = out ? wb : cb;
     let i = r * cols;
     let o = i * 4;
+    if (tint && !out) {
+      // In the pixels' own colour, like a colourised vectorscope.
+      const n = tint.size, rgb = tint.rgb;
+      const tr = Math.min(n - 1, (r * n / rows) | 0) * n;
+      for (let x = 0; x < cols; x++, i++, o += 4) {
+        const v = data[i] * gain;
+        const t = (tr + Math.min(n - 1, (x * n / cols) | 0)) * 3;
+        // An empty colour cell (e.g. a dropped frame) falls back to white.
+        const any = rgb[t] | rgb[t + 1] | rgb[t + 2];
+        px[o] = any ? rgb[t] : 235;
+        px[o + 1] = any ? rgb[t + 1] : 235;
+        px[o + 2] = any ? rgb[t + 2] : 235;
+        px[o + 3] = v > 255 ? 255 : v;
+      }
+      continue;
+    }
     for (let x = 0; x < cols; x++, i++, o += 4) {
       const v = data[i] * gain;
       px[o] = R;

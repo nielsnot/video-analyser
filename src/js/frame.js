@@ -17,6 +17,7 @@ export const MASK = {
   PREVIEW_SEL: 1 << 13,
   LINE: 1 << 14,
   ZOOM: 1 << 15,
+  WF_COLOR: 1 << 16,
 };
 
 export const CH = { Y: 0, CB: 1, CR: 2, R: 3, G: 4, B: 5 };
@@ -55,6 +56,7 @@ export function parseFrame(result) {
     previewSel: null,
     line: null,
     zoom: null,
+    wfColor: null,
     wf: [null, null, null, null, null, null],
     vector: null,
     histogram: null,
@@ -95,6 +97,10 @@ export function parseFrame(result) {
         frame.line = { width: a, row: b, y: v.subarray(0, a), cb: v.subarray(a, 2 * a), cr: v.subarray(2 * a, 3 * a) };
         break;
       }
+      case MASK.WF_COLOR:
+        // The colour of the luma waveform: RGB per 2 x 2 waveform cells.
+        frame.wfColor = { size: a, rgb: payload };
+        break;
       case MASK.ZOOM: {
         // Header: x0, y0, w, h of the cut-out in source pixels; then luma, then RGB.
         const head = new Uint16Array(bytes.buffer, start, 4);
