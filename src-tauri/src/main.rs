@@ -431,6 +431,10 @@ fn get_status(state: State<'_, AppState>) -> serde_json::Value {
         "maxPct": st.max_pct(),
         "belowBlackPct": stats.map(|s| s.below_black_pct()),
         "aboveWhitePct": stats.map(|s| s.above_white_pct()),
+        "underLimitPct": stats.map(|s| s.under_limit_pct()),
+        "overLimitPct": stats.map(|s| s.over_limit_pct()),
+        "blanking": st.blanking,
+        "frozenFrames": st.frozen_frames,
         "error": st.error,
     })
 }
@@ -540,6 +544,13 @@ fn set_lowpass(state: State<'_, AppState>, on: bool) {
     state.shared.lowpass.store(on, Ordering::Relaxed);
 }
 
+/// QC luma limits in percent; pixels outside are counted (`underLimitPct`, `overLimitPct`).
+#[tauri::command]
+fn set_qc_limits(state: State<'_, AppState>, low: f32, high: f32) {
+    let code = |p: f32| (64.0 + p * 8.76).round().clamp(0.0, 1023.0) as u32;
+    state.shared.qc_limits.store(code(low) | (code(high) << 16), Ordering::Relaxed);
+}
+
 /// The part of the picture a zoomed picture panel shows, in fractions.
 #[tauri::command]
 fn set_zoom(state: State<'_, AppState>, x0: f32, y0: f32, x1: f32, y1: f32) {
@@ -600,6 +611,7 @@ fn main() {
             set_face_detection,
             set_auto_part,
             set_lowpass,
+            set_qc_limits,
             set_zoom,
             get_faces
         ])

@@ -5,29 +5,37 @@ import { MASK } from "../frame.js";
 import { fitCanvas, font } from "./common.js";
 import { QC_CHECKS, QC_DEFAULTS } from "../qc.js";
 
-export const LIGHT = { off: "#4a4a4a", ok: "#35b267", warn: "#e3a32a", fail: "#e24848" };
+export const LIGHT = { off: "#4a4a4a", ok: "#35b267", warn: "#e3a32a", fail: "#e24848", cut: "#4f8ff0" };
 const SPANS = { 300: "5 min", 900: "15 min", 3600: "1 hour", 0: "All" };
 
-async function saveReport(app) {
-  const name = `QC report ${new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-")}.html`;
+/** Save the QC log: "html" (report), "csv" or "edl" (markers for Resolve). */
+async function saveLog(app, kind) {
+  const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-");
+  const what = { html: "QC report", csv: "QC log", edl: "QC markers" }[kind];
+  const name = `${what} ${stamp}.${kind}`;
   try {
     app.qc.filtered = !!(app.lowpass && app.lowpass());
-    const path = await app.invoke("save_text_file", { name, contents: app.qc.report() });
-    app.notify(`QC report saved: ${path}`);
+    const contents = kind === "html" ? app.qc.report() : kind === "csv" ? app.qc.csv() : app.qc.edl();
+    const path = await app.invoke("save_text_file", { name, contents });
+    app.notify(`${what} saved: ${path}`);
   } catch (e) {
-    app.notify(`Could not save the QC report: ${e}`, { error: true });
+    app.notify(`Could not save the ${what.toLowerCase()}: ${e}`, { error: true });
   }
 }
 
 export default {
   id: "qc",
   name: "QC",
-  help: "Checks that run all the time the source runs, also without this panel: signal, luma range and RGB gamut (EBU R 103), a black picture, loudness and true peak (EBU R 128, targets from Settings) and audio silence. Every problem is logged with its start, duration and worst value; the bar shows the session (green fine, amber warning, red error). Report saves everything as an HTML page in Downloads.",
+  help: "Checks that run all the time the source runs, also without this panel: signal, luma range and RGB gamut (EBU R 103, as a share of the picture), a black picture, black borders, a frozen picture, loudness and true peak (EBU R 128, targets from Settings) and audio silence. Every problem is logged with its start, duration and worst value; the bar shows the session (green fine, amber warning, red error). Keys 1–8 add a camera cut marker. Report saves an HTML page, CSV a spreadsheet log and EDL markers for DaVinci Resolve, all in Downloads. Pause stops logging for a moment.",
   defaults: { ...QC_DEFAULTS, span: 900 },
   options: [
     { key: "span", label: "Timeline", type: "select", choices: Object.entries(SPANS).map(([v, l]) => [Number(v), l]) },
     { key: "lumaLo", label: "Luma lowest allowed (%)", type: "range", min: -7, max: 5, step: 0.5 },
     { key: "lumaHi", label: "Luma highest allowed (%)", type: "range", min: 95, max: 109, step: 0.5 },
+    { key: "errorShare", label: "Error when outside the luma limits (% of the picture)", type: "range", min: 0, max: 2, step: 0.01 },
+    { key: "warnShare", label: "Warning when outside the luma limits (% of the picture)", type: "range", min: 0, max: 1, step: 0.01 },
+    { key: "blankingMin", label: "Black borders from (pixels)", type: "range", min: 1, max: 40, step: 1 },
+    { key: "freezeSeconds", label: "Frozen picture after (s)", type: "range", min: 0.5, max: 10, step: 0.5 },
     { key: "gamutShare", label: "RGB outside -5–105 % allowed for (% of the picture)", type: "range", min: 0, max: 5, step: 0.1 },
     { key: "blackBelow", label: "Black picture: everything below (%)", type: "range", min: 1, max: 20, step: 1 },
     { key: "loudnessTolerance", label: "Loudness tolerance (± LU)", type: "range", min: 0.5, max: 3, step: 0.5 },
@@ -35,7 +43,20 @@ export default {
     { key: "silenceSeconds", label: "Silence after (s)", type: "range", min: 1, max: 30, step: 1 },
   ],
   quick: [
-    { type: "action", label: "Log", text: "Report", title: "Save the QC log as an HTML report in Downloads", run: (_p, app) => (saveReport(app), false) },
+    {
+      type: "action",
+      label: "Log",
+      text: "Pause",
+      title: "Pause or resume logging (the checks keep showing the current state)",
+      run: (_p, app) => {
+        app.qc.paused = !app.qc.paused;
+        app.notify(app.qc.paused ? "QC logging paused." : "QC logging resumed.");
+        return true;
+      },
+    },
+    { type: "action", label: "Save", text: "Report", title: "Save the QC log as an HTML report in Downloads", run: (_p, app) => (saveLog(app, "html"), false) },
+    { type: "action", label: "", text: "CSV", title: "Save the QC log as CSV (for a spreadsheet) in Downloads", run: (_p, app) => (saveLog(app, "csv"), false) },
+    { type: "action", label: "", text: "EDL", title: "Save the problems and camera cuts as EDL markers for DaVinci Resolve (Timeline > Import > Timeline Markers from EDL), at time-of-day timecode", run: (_p, app) => (saveLog(app, "edl"), false) },
     { type: "action", label: "", text: "Clear", title: "Start a new QC log", run: (_p, app) => (app.qc.clear(), true) },
   ],
   animated: () => true,
@@ -56,6 +77,12 @@ export default {
     if (!qc) return;
     // This panel's thresholds are the ones QC uses.
     for (const k of Object.keys(QC_DEFAULTS)) if (s[k] != null) qc.settings[k] = Number(s[k]);
+    // The backend counts the pixels outside the luma limits.
+    const limits = `${qc.settings.lumaLo}|${qc.settings.lumaHi}`;
+    if (limits !== qc.sentLimits) {
+      qc.sentLimits = limits;
+      app.invoke("set_qc_limits", { low: qc.settings.lumaLo, high: qc.settings.lumaHi }).catch(() => {});
+    }
 
     const pad = 12 * dpr;
     const now = Date.now();
@@ -64,7 +91,8 @@ export default {
     // Overall state and how long QC has been running.
     const overall = qc.overall;
     const problems = Object.values(qc.current).filter((c) => c.level === "warn" || c.level === "fail").length;
-    const head = overall === "off" ? "Not measuring" : problems ? `${problems} ${problems === 1 ? "problem" : "problems"} now` : "All checks pass";
+    let head = overall === "off" ? "Not measuring" : problems ? `${problems} ${problems === 1 ? "problem" : "problems"} now` : "All checks pass";
+    if (qc.paused) head = "Logging paused";
     ctx.fillStyle = LIGHT[overall];
     ctx.beginPath();
     ctx.arc(pad + 9 * dpr, y + 10 * dpr, 9 * dpr, 0, Math.PI * 2);
@@ -124,6 +152,22 @@ export default {
         ctx.fillStyle = LIGHT[e.level];
         ctx.fillRect(Math.floor(x), y, Math.max(1, Math.ceil(1 / per)), barH);
       }
+      // Camera cut markers: a tick with the camera number.
+      ctx.font = font(dpr, 9);
+      ctx.textAlign = "center";
+      ctx.textBaseline = "bottom";
+      for (const e of qc.events) {
+        if (e.level !== "cut" || e.start / 1000 < start) continue;
+        const x = Math.round(pad + (e.start / 1000 - start) / per) + 0.5;
+        ctx.strokeStyle = LIGHT.cut;
+        ctx.lineWidth = 2 * dpr;
+        ctx.beginPath();
+        ctx.moveTo(x, y - 3 * dpr);
+        ctx.lineTo(x, y + barH);
+        ctx.stroke();
+        ctx.fillStyle = LIGHT.cut;
+        ctx.fillText(String(e.camera), x, y - 3 * dpr);
+      }
       ctx.font = font(dpr, 10);
       ctx.fillStyle = "rgba(220,220,214,0.5)";
       ctx.textBaseline = "top";
@@ -146,7 +190,7 @@ export default {
       ctx.textAlign = "left";
       ctx.fillStyle = "rgba(225,225,220,0.85)";
       const d = ((e.end || now) - e.start) / 1000;
-      const text = `${clock(e.start)}   ${e.name}   ${e.end ? `${d.toFixed(d < 10 ? 1 : 0)} s` : "now"}   ${e.text}`;
+      const text = e.level === "cut" ? `${clock(e.start)}   ${e.name}   cut marker` : `${clock(e.start)}   ${e.name}   ${e.end ? `${d.toFixed(d < 10 ? 1 : 0)} s` : "now"}   ${e.text}`;
       ctx.fillText(fit(ctx, text, w - pad * 2 - 14 * dpr), pad + 14 * dpr, y + lineH / 2);
       y += lineH;
     }

@@ -13,6 +13,10 @@ const MAX_SECONDS = 6 * 3600; // timeline: six hours, one entry per second
 export const QC_DEFAULTS = {
   lumaLo: -1, // EBU R 103: luma -1 % .. 103 %
   lumaHi: 103,
+  errorShare: 0.1, // % of the picture outside the luma limits that is an error
+  warnShare: 0.01, // ... and a warning
+  blankingMin: 4, // black border of this many pixels or more
+  freezeSeconds: 2, // the same frame for this long
   gamutShare: 1, // EBU R 103 tolerates 1 % of the picture outside -5 .. 105 % RGB
   blackBelow: 5, // the whole picture darker than this: black
   silenceDb: -60,
@@ -25,6 +29,8 @@ export const QC_CHECKS = [
   { id: "luma", name: "Luma range" },
   { id: "gamut", name: "RGB gamut" },
   { id: "black", name: "Black picture" },
+  { id: "blanking", name: "Black borders" },
+  { id: "frozen", name: "Frozen picture" },
   { id: "loudness", name: "Loudness" },
   { id: "truepeak", name: "True peak" },
   { id: "silence", name: "Audio silence" },
@@ -49,6 +55,14 @@ export class QC {
     this.counts = Object.fromEntries(QC_CHECKS.map((c) => [c.id, 0]));
     this.silentSince = null;
     this.source = "";
+    this.fps = 25;
+  }
+
+  /** Camera cut marker 1–8 in the log (keys 1–8), like a bookmark. */
+  cut(n, now = Date.now()) {
+    const ev = { check: "cut", name: `Camera ${n}`, level: "cut", camera: n, text: "Cut", start: now, end: now };
+    this.events.push(ev);
+    if (this.events.length > MAX_EVENTS) this.events.splice(0, this.events.length - MAX_EVENTS);
   }
 
   /** The worst current level. */
@@ -61,6 +75,7 @@ export class QC {
   /** Run every check on one status poll. `audio` is AudioState.data (or null). */
   update(status, audio, audioSettings, now = Date.now()) {
     const s = status || {};
+    if (this.paused) return;
     if (!s.running) {
       // Not measuring: close what was open, nothing to check.
       for (const id of Object.keys(this.open)) this.close(id, now);
@@ -70,6 +85,7 @@ export class QC {
     }
     if (!this.started) this.started = now;
     this.source = [s.source, s.mode].filter(Boolean).join(", ");
+    if (s.fps) this.fps = s.fps;
     const set = this.settings;
     const r = {};
 
@@ -79,11 +95,16 @@ export class QC {
 
     const video = !s.noSignal && s.maxPct != null;
     if (!video) {
-      r.luma = r.gamut = r.black = ["off", ""];
+      r.luma = r.gamut = r.black = r.blanking = r.frozen = ["off", ""];
     } else {
       const range = `${pct(s.minPct)} to ${pct(s.maxPct)}`;
-      if (s.maxPct > set.lumaHi || s.minPct < set.lumaLo) r.luma = ["fail", range];
-      else if (s.aboveWhitePct > 0 || s.belowBlackPct > 0) r.luma = ["warn", `${range} (outside 0–100 %)`];
+      // The share of the picture outside the limits decides, not one stray pixel.
+      const out = s.overLimitPct == null ? null : (s.overLimitPct || 0) + (s.underLimitPct || 0);
+      if (out == null) {
+        if (s.maxPct > set.lumaHi || s.minPct < set.lumaLo) r.luma = ["fail", range];
+        else r.luma = ["ok", range];
+      } else if (out > set.errorShare) r.luma = ["fail", `${range}, ${share(out)} outside ${set.lumaLo}–${set.lumaHi} %`];
+      else if (out > set.warnShare) r.luma = ["warn", `${range}, ${share(out)} outside ${set.lumaLo}–${set.lumaHi} %`];
       else r.luma = ["ok", range];
 
       const g = s.rgbOutsideR103Pct;
@@ -93,6 +114,20 @@ export class QC {
       else r.gamut = ["ok", "Within -5–105 %"];
 
       r.black = s.maxPct < set.blackBelow ? ["warn", `Brightest point ${pct(s.maxPct)}`] : ["ok", ""];
+
+      const b = s.blanking || [0, 0, 0, 0];
+      const big = b.some((v) => v >= set.blankingMin);
+      if (big) {
+        const parts = ["top", "bottom", "left", "right"].map((n, i) => (b[i] >= set.blankingMin ? `${n} ${b[i]}` : null)).filter(Boolean);
+        const kind = b[0] >= set.blankingMin && b[1] >= set.blankingMin ? " (letterbox)" : b[2] >= set.blankingMin && b[3] >= set.blankingMin ? " (pillarbox)" : "";
+        r.blanking = ["warn", `${parts.join(", ")} px${kind}`];
+      } else r.blanking = ["ok", ""];
+
+      // The built-in test signal is a still, so it never counts as frozen.
+      const test = /^test signal/i.test(s.source || "");
+      const frozenS = (s.frozenFrames || 0) / (s.fps || this.fps || 25);
+      if (test) r.frozen = ["off", "Not for the test signal"];
+      else r.frozen = frozenS >= set.freezeSeconds ? ["warn", `Same frame for ${frozenS.toFixed(1)} s`] : ["ok", ""];
     }
 
     const a = audio;
@@ -147,7 +182,7 @@ export class QC {
 
   close(id, now) {
     const ev = this.open[id];
-    if (ev) ev.end = now;
+    if (ev) ev.end = Math.max(now, ev.start);
     delete this.open[id];
   }
 
@@ -166,8 +201,46 @@ export class QC {
   /** Total seconds each check was in trouble. */
   durations(now = Date.now()) {
     const out = Object.fromEntries(QC_CHECKS.map((c) => [c.id, 0]));
-    for (const e of this.events) out[e.check] += ((e.end || now) - e.start) / 1000;
+    for (const e of this.events) if (e.check in out) out[e.check] += ((e.end || now) - e.start) / 1000;
     return out;
+  }
+
+  /** The log as CSV (one line per event), for a spreadsheet. */
+  csv(now = Date.now()) {
+    const q = (t) => `"${String(t).replace(/"/g, '""')}"`;
+    const iso = (ms) => new Date(ms).toISOString();
+    const rows = [["Start", "End", "Duration (s)", "Check", "Level", "Detail"].join(",")];
+    for (const e of this.events) {
+      const level = e.level === "cut" ? "Marker" : LEVEL_NAMES[LEVEL[e.level]];
+      rows.push([iso(e.start), e.end ? iso(e.end) : "", (((e.end || now) - e.start) / 1000).toFixed(2), q(e.name), level, q(e.text)].join(","));
+    }
+    return `${rows.join("\r\n")}\r\n`;
+  }
+
+  /**
+   * The log as an EDL of markers for DaVinci Resolve (Timeline > Import >
+   * Timeline Markers from EDL), at time-of-day timecode: set the timeline's
+   * start timecode to match the recording.
+   */
+  edl() {
+    const fps = Math.round(this.fps || 25);
+    const tc = (ms) => {
+      const d = new Date(ms);
+      const f = Math.floor((d.getMilliseconds() / 1000) * fps);
+      return [d.getHours(), d.getMinutes(), d.getSeconds(), f].map((v) => String(v).padStart(2, "0")).join(":");
+    };
+    const colour = { fail: "ResolveColorRed", warn: "ResolveColorYellow", cut: "ResolveColorBlue" };
+    const lines = ["TITLE: Video Analyser QC", "FCM: NON-DROP FRAME", ""];
+    this.events.forEach((e, i) => {
+      const n = String(i + 1).padStart(3, "0");
+      const t = tc(e.start);
+      const frames = Math.max(1, Math.round((((e.end || e.start) - e.start) / 1000) * fps));
+      lines.push(`${n}  001      V     C        ${t} ${t} ${t} ${t}  `);
+      const text = `${e.name}: ${e.text}`.replace(/[|\r\n]/g, " ");
+      lines.push(` |C:${colour[e.level] || "ResolveColorYellow"} |M:${text} |D:${frames}`);
+      lines.push("");
+    });
+    return lines.join("\r\n");
   }
 
   /** A self-contained HTML page with the summary, timeline and log. */
@@ -175,7 +248,7 @@ export class QC {
     const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
     const time = (ms) => new Date(ms).toLocaleTimeString(undefined, { hour12: false });
     const dur = (s) => (s < 60 ? `${s.toFixed(1)} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`);
-    const colour = { off: "#3a3a3a", ok: "#2e9d57", warn: "#d99a1e", fail: "#d23c3c" };
+    const colour = { off: "#3a3a3a", ok: "#2e9d57", warn: "#d99a1e", fail: "#d23c3c", cut: "#3c7dd2" };
     const durations = this.durations(now);
     const total = this.started ? (now - this.started) / 1000 : 0;
     const rows = QC_CHECKS.map((c) => {
@@ -215,7 +288,7 @@ th{font-weight:600;color:#555}.dot{display:inline-block;width:10px;height:10px;b
 <h2>Timeline</h2>${svg || "<p>No data.</p>"}
 <h2>Log</h2>
 <table><tr><th>Start</th><th>Duration</th><th>Check</th><th>Detail (worst)</th></tr>${log}</table>
-<p class="meta">Rules: luma ${this.settings.lumaLo} to ${this.settings.lumaHi} % and RGB -5 to 105 % with ${this.settings.gamutShare} % tolerance (EBU R 103); loudness within ±${this.settings.loudnessTolerance} LU of the target (EBU R 128); silence below ${this.settings.silenceDb} dBFS for ${this.settings.silenceSeconds} s.${this.filtered ? " Measured through the EBU R 103 low-pass filter." : ""}</p>
+<p class="meta">Rules: luma ${this.settings.lumaLo} to ${this.settings.lumaHi} % (error above ${this.settings.errorShare} % of the picture, warning above ${this.settings.warnShare} %) and RGB -5 to 105 % with ${this.settings.gamutShare} % tolerance (EBU R 103); loudness within ±${this.settings.loudnessTolerance} LU of the target (EBU R 128); silence below ${this.settings.silenceDb} dBFS for ${this.settings.silenceSeconds} s.${this.filtered ? " Measured through the EBU R 103 low-pass filter." : ""}</p>
 </body></html>`;
   }
 }
