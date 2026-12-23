@@ -24,6 +24,7 @@ for a release from the section with its version number.
 - The bar that appears when you hover over a scope no longer changes size or jumps: controls that don't apply right now are greyed out instead of hidden, and buttons that step through choices keep one width.
 
 ### Fixed
+- The app didn't build after the QC changes: black borders and the frame fingerprint were measured after the frame buffer had been handed back.
 - A small vertical scrollbar next to the view tabs (the active tab overlapped the bottom line by one pixel).
 
 ## [0.10.0] - 2026-12-22
