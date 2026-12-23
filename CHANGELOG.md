@@ -5,6 +5,9 @@ for a release from the section with its version number.
 
 ## [Unreleased]
 
+### Fixed
+- A small vertical scrollbar next to the view tabs (the active tab overlapped the bottom line by one pixel).
+
 ## [0.10.0] - 2026-12-22
 
 ### Added
