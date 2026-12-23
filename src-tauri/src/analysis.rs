@@ -60,6 +60,8 @@ pub mod mask {
     pub const PREVIEW_SEL: u32 = 1 << 13;
     /// One full-resolution line (Y, Cb, Cr per pixel) at the probe position.
     pub const LINE: u32 = 1 << 14;
+    /// A sharp cut-out of the picture where the picture panel is zoomed in.
+    pub const ZOOM: u32 = 1 << 15;
     pub const PREVIEW_ANY: u32 = PREVIEW | PREVIEW_Y | PREVIEW_C | DETAIL | PREVIEW_SEL;
     /// Waveform bit per channel, indexed by `CH_*`.
     pub const WF: [u32; super::CHANNELS] = [WF_Y, WF_CB, WF_CR, WF_R, WF_G, WF_B];
@@ -280,6 +282,8 @@ pub struct Products {
     /// Histogram counts, CHANNELS x HIST_BINS (RGB clamped to 0..1023).
     pub histogram: Option<Vec<u32>>,
     pub ranges: [Option<ChannelRange>; CHANNELS],
+    /// Cut-out for the zoomed picture panel (set by the pipeline).
+    pub zoom: Option<ZoomCrop>,
 }
 
 #[inline(always)]
@@ -369,8 +373,10 @@ impl Band {
         coeffs: &RgbCoeffs,
         sel: &Selector,
         lut: Option<&YccLut>,
+        lowpass: bool,
     ) {
         let pairs = width.div_ceil(2);
+        let mut tmp = if lowpass { vec![0i32; width] } else { vec![] };
         let mut ly = vec![0i32; width];
         let mut lcb = vec![0i32; pairs];
         let mut lcr = vec![0i32; pairs];
@@ -398,6 +404,13 @@ impl Band {
             }
             if let Some(l) = lut {
                 l.apply_line(&mut ly, &mut pcb, &mut pcr);
+            }
+            if lowpass {
+                lowpass_line(&mut ly, &mut tmp);
+                if px_chroma {
+                    lowpass_line(&mut pcb, &mut tmp);
+                    lowpass_line(&mut pcr, &mut tmp);
+                }
             }
 
             let (ys, cbs, crs, cs): (&[i32], &[i32], &[i32], &[usize]) = if sel.active {
@@ -537,6 +550,9 @@ pub struct FrameAnalyzer {
     width: usize,
     lut: Vec<u8>,
     lut_ref: usize,
+    /// Measure through a horizontal low-pass filter, as EBU R 103 recommends,
+    /// so one-pixel overshoots on sharp edges don't count as errors.
+    pub lowpass: bool,
 }
 
 impl Default for FrameAnalyzer {
@@ -556,6 +572,7 @@ impl FrameAnalyzer {
         Self {
             bands: (0..threads).map(|_| Band::new()).collect(),
             chroma_cache: None,
+            lowpass: false,
             threads,
             cols: Vec::new(),
             width: 0,
@@ -616,18 +633,19 @@ impl FrameAnalyzer {
         let n = self.threads.min(height.div_ceil(64)).max(1);
         let per = height.div_ceil(n);
         let cols = &self.cols;
+        let lowpass = self.lowpass;
         let bands = &mut self.bands[..n];
         for b in bands.iter_mut() {
             b.reset(&wants);
         }
         if n == 1 {
-            bands[0].process(data, row_bytes, width, 0..height, cols, &wants, &coeffs, &selector, measure_lut);
+            bands[0].process(data, row_bytes, width, 0..height, cols, &wants, &coeffs, &selector, measure_lut, lowpass);
         } else {
             std::thread::scope(|s| {
                 for (i, band) in bands.iter_mut().enumerate() {
                     let rows = (i * per).min(height)..((i + 1) * per).min(height);
                     let (wants, coeffs, selector) = (&wants, &coeffs, &selector);
-                    s.spawn(move || band.process(data, row_bytes, width, rows, cols, wants, coeffs, selector, measure_lut));
+                    s.spawn(move || band.process(data, row_bytes, width, rows, cols, wants, coeffs, selector, measure_lut, lowpass));
                 }
             });
             let (first, rest) = bands.split_at_mut(1);
@@ -695,6 +713,83 @@ impl FrameAnalyzer {
             .collect();
         self.lut_ref = per_col;
     }
+}
+
+/// Horizontal 5-tap binomial low-pass (1 4 6 4 1) / 16, edges held.
+fn lowpass_line(v: &mut [i32], tmp: &mut Vec<i32>) {
+    let n = v.len();
+    if n < 3 {
+        return;
+    }
+    tmp.clear();
+    tmp.extend_from_slice(v);
+    let at = |i: isize| tmp[i.clamp(0, n as isize - 1) as usize];
+    for (i, out) in v.iter_mut().enumerate() {
+        let i = i as isize;
+        *out = (at(i - 2) + 4 * at(i - 1) + 6 * at(i) + 4 * at(i + 1) + at(i + 2) + 8) >> 4;
+    }
+}
+
+/// A sharp cut-out of the picture for the zoomed picture panel: the source
+/// pixels in `rect` (fractions of the picture), at most `max_w` wide, picked
+/// without blending so single pixels stay single pixels.
+#[derive(Clone, Debug)]
+pub struct ZoomCrop {
+    /// The cut-out in source pixels.
+    pub x0: u16,
+    pub y0: u16,
+    pub w: u16,
+    pub h: u16,
+    /// Size of the image below.
+    pub width: usize,
+    pub height: usize,
+    pub rgb: Vec<u8>,
+    /// 10-bit luma per pixel, for false colour.
+    pub y: Vec<u16>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn zoom_crop(
+    data: &[u8],
+    width: usize,
+    height: usize,
+    row_bytes: usize,
+    matrix: Matrix,
+    rect: [f32; 4],
+    max_w: usize,
+    view_lut: Option<&YccLut>,
+) -> Option<ZoomCrop> {
+    if width == 0 || height == 0 || data.len() < row_bytes * height {
+        return None;
+    }
+    let [fx0, fy0, fx1, fy1] = rect.map(|v| v.clamp(0.0, 1.0));
+    let x0 = (fx0 * width as f32).floor() as usize;
+    let y0 = (fy0 * height as f32).floor() as usize;
+    let x1 = ((fx1 * width as f32).ceil() as usize).clamp(x0 + 1, width);
+    let y1 = ((fy1 * height as f32).ceil() as usize).clamp(y0 + 1, height);
+    let (sw, sh) = (x1 - x0, y1 - y0);
+    let ow = sw.min(max_w.max(1));
+    let oh = ((sh * ow + sw / 2) / sw).max(1);
+    let coeffs = RgbCoeffs::new(matrix);
+    let to8 = |v: i32| (((v - BLACK_10) * 255 + 438) / (WHITE_10 - BLACK_10)).clamp(0, 255) as u8;
+    let mut rgb = Vec::with_capacity(ow * oh * 3);
+    let mut ys = Vec::with_capacity(ow * oh);
+    let sx_of: Vec<usize> = (0..ow).map(|ox| x0 + ((ox * 2 + 1) * sw / (ow * 2)).min(sw - 1)).collect();
+    for oy in 0..oh {
+        let sy = y0 + ((oy * 2 + 1) * sh / (oh * 2)).min(sh - 1);
+        let line = &data[sy * row_bytes..sy * row_bytes + row_bytes];
+        for &sx in &sx_of {
+            let (y, cb, cr) = sample_v210(line, sx);
+            let (y, cb, cr) = match view_lut {
+                Some(l) => l.apply(y, cb, cr),
+                None => (y, cb, cr),
+            };
+            let (r, g, b) = coeffs.rgb(y, cb, cr);
+            rgb.extend_from_slice(&[to8(r), to8(g), to8(b)]);
+            ys.push(y.clamp(0, 1023) as u16);
+        }
+    }
+    Some(ZoomCrop { x0: x0 as u16, y0: y0 as u16, w: sw as u16, h: sh as u16, width: ow, height: oh, rgb, y: ys })
 }
 
 /// Decode one v210 line into per-pixel Y and per-pair Cb / Cr.
@@ -965,6 +1060,9 @@ impl Products {
         if let (true, Some(l)) = (want & mask::LINE != 0, &self.line) {
             n += section(l.y.len() * 6);
         }
+        if let (true, Some(z)) = (want & mask::ZOOM != 0, &self.zoom) {
+            n += section(8 + z.y.len() * 2 + z.rgb.len());
+        }
         for c in 0..CHANNELS {
             if want & mask::WF[c] != 0 && self.waveforms[c].is_some() {
                 n += section(WF_COLS * WF_ROWS);
@@ -1023,6 +1121,18 @@ impl Products {
         }
         if let (true, Some(l)) = (want & mask::LINE != 0, &self.line) {
             push_u16_section(&mut out, mask::LINE, l.y.len() as u32, l.row as u32, &[l.y.as_slice(), l.cb.as_slice(), l.cr.as_slice()]);
+            count += 1;
+        }
+        if let (true, Some(z)) = (want & mask::ZOOM != 0, &self.zoom) {
+            // Where the cut-out is (source pixels), its luma, then its RGB.
+            let len = 8 + z.y.len() * 2 + z.rgb.len();
+            push_section_with(&mut out, mask::ZOOM, z.width as u32, z.height as u32, len, |o| {
+                for v in [z.x0, z.y0, z.w, z.h] {
+                    o.extend_from_slice(&v.to_le_bytes());
+                }
+                o.extend(z.y.iter().flat_map(|v| v.to_le_bytes()));
+                o.extend_from_slice(&z.rgb);
+            });
             count += 1;
         }
         for c in 0..CHANNELS {
@@ -1371,6 +1481,58 @@ mod tests {
         assert_eq!(s1.ranges, s4.ranges);
         assert_eq!(s1.rgb_outside_r103, s4.rgb_outside_r103);
         assert_eq!(p1.encode(ALL), p4.encode(ALL));
+    }
+
+    #[test]
+    fn lowpass_keeps_flat_and_softens_spikes() {
+        let mut tmp = vec![];
+        let mut flat = vec![500; 16];
+        lowpass_line(&mut flat, &mut tmp);
+        assert!(flat.iter().all(|&v| v == 500));
+        // A one-pixel spike to 1000 on 500 drops well below 103 % (code 966).
+        let mut spike = vec![500; 16];
+        spike[8] = 1000;
+        lowpass_line(&mut spike, &mut tmp);
+        assert_eq!(spike[8], 500 + (500 * 6 + 8) / 16);
+        assert!(spike[8] < 966);
+        // A wide area at 1000 keeps its level.
+        let mut wide = vec![500; 32];
+        wide[8..24].fill(1000);
+        lowpass_line(&mut wide, &mut tmp);
+        assert_eq!(wide[16], 1000);
+    }
+
+    #[test]
+    fn zoom_crop_picks_source_pixels() {
+        let (w, h) = (66, 32);
+        let row_bytes = v210_row_bytes(w);
+        // Luma rises with x and y, so every pixel is different.
+        let mut frame = vec![0u8; row_bytes * h];
+        for y in 0..h {
+            for g in 0..w / 6 {
+                let ys: [u16; 6] = std::array::from_fn(|i| (64 + (g * 6 + i) * 8 + y * 4) as u16);
+                frame[y * row_bytes + g * 16..y * row_bytes + g * 16 + 16].copy_from_slice(&pack_v210_group(ys));
+            }
+        }
+        let z = zoom_crop(&frame, w, h, row_bytes, Matrix::Rec709, [0.25, 0.5, 0.5, 1.0], 640, None).unwrap();
+        assert_eq!((z.x0, z.y0, z.w, z.h), (16, 16, 17, 16));
+        // Smaller than max_w: one output pixel per source pixel.
+        assert_eq!((z.width, z.height), (17, 16));
+        assert_eq!(z.rgb.len(), 17 * 16 * 3);
+        assert_eq!(z.y.len(), 17 * 16);
+        assert_eq!(z.y[0], 64 + 16 * 8 + 16 * 4);
+        assert_eq!(z.y[1], z.y[0] + 8);
+        assert_eq!(z.y[17], z.y[0] + 4);
+        // Wider than max_w: scaled down to max_w.
+        let z = zoom_crop(&frame, w, h, row_bytes, Matrix::Rec709, [0.0, 0.0, 1.0, 1.0], 32, None).unwrap();
+        assert_eq!((z.width, z.height), (32, 16));
+        let mut p = Products { seq: 1, width: w, height: h, zoom: Some(z), ..Default::default() };
+        let bytes = p.encode(mask::ZOOM);
+        assert!(bytes.len() <= p.encoded_len(mask::ZOOM));
+        assert_eq!(u32::from_le_bytes(bytes[16..20].try_into().unwrap()), 1);
+        assert_eq!(u32::from_le_bytes(bytes[20..24].try_into().unwrap()), mask::ZOOM);
+        p.zoom = None;
+        assert_eq!(u32::from_le_bytes(p.encode(mask::ZOOM)[16..20].try_into().unwrap()), 0);
     }
 
     #[test]

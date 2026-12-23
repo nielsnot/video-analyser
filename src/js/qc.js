@@ -215,7 +215,7 @@ th{font-weight:600;color:#555}.dot{display:inline-block;width:10px;height:10px;b
 <h2>Timeline</h2>${svg || "<p>No data.</p>"}
 <h2>Log</h2>
 <table><tr><th>Start</th><th>Duration</th><th>Check</th><th>Detail (worst)</th></tr>${log}</table>
-<p class="meta">Rules: luma ${this.settings.lumaLo} to ${this.settings.lumaHi} % and RGB -5 to 105 % with ${this.settings.gamutShare} % tolerance (EBU R 103); loudness within ±${this.settings.loudnessTolerance} LU of the target (EBU R 128); silence below ${this.settings.silenceDb} dBFS for ${this.settings.silenceSeconds} s.</p>
+<p class="meta">Rules: luma ${this.settings.lumaLo} to ${this.settings.lumaHi} % and RGB -5 to 105 % with ${this.settings.gamutShare} % tolerance (EBU R 103); loudness within ±${this.settings.loudnessTolerance} LU of the target (EBU R 128); silence below ${this.settings.silenceDb} dBFS for ${this.settings.silenceSeconds} s.${this.filtered ? " Measured through the EBU R 103 low-pass filter." : ""}</p>
 </body></html>`;
   }
 }

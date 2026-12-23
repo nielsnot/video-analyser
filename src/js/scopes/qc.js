@@ -11,6 +11,7 @@ const SPANS = { 300: "5 min", 900: "15 min", 3600: "1 hour", 0: "All" };
 async function saveReport(app) {
   const name = `QC report ${new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-")}.html`;
   try {
+    app.qc.filtered = !!(app.lowpass && app.lowpass());
     const path = await app.invoke("save_text_file", { name, contents: app.qc.report() });
     app.notify(`QC report saved: ${path}`);
   } catch (e) {

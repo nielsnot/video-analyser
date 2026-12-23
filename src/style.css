@@ -621,6 +621,7 @@ body.editing .quick,
 .q-label { font-size: 10px; line-height: 1; color: var(--text-dim); white-space: nowrap; }
 
 .q-button {
+  white-space: nowrap;
   min-width: 30px;
   height: 28px;
   padding: 0 6px;

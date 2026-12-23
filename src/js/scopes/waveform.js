@@ -28,6 +28,7 @@ export default {
     "grat",
     { key: "channels", label: "Show", seg: true, short: { luma: "Y", rgb: "RGB", chroma: "CbCr", yuv: "YCbCr", yrgb: "YRGB" } },
     { key: "arrangement", label: "Layout", when: (s) => s.channels !== "luma" },
+    { key: "zoom", label: "Zoom", title: "Zoom in on the blacks or the whites", short: { off: "1×", black20: "0–20", black10: "0–10", white: "80–109" } },
     { key: "scale", label: "Scale", seg: true, short: { pct: "%", ire: "IRE", mv: "mV", b8: "8-bit", b10: "10-bit", pq: "PQ", hlg: "HLG" } },
   ],
   name: "Waveform",
@@ -38,6 +39,7 @@ export default {
     arrangement: "parade",
     scale: "pct",
     ruler: true,
+    zoom: "off",
     gain: 1,
     persistence: 0,
     highlight: true,
@@ -53,6 +55,7 @@ export default {
     { key: "arrangement", label: "Arrangement", type: "select", choices: [["parade", "Parade"], ["overlay", "Overlay"], ["stack", "Stack"]] },
     { key: "scale", label: "Scale", type: "select", choices: [["pct", "Percent"], ["ire", "IRE"], ["mv", "Millivolts"], ["b8", "8-bit codes"], ["b10", "10-bit codes"], ["pq", "HDR PQ (nits)"], ["hlg", "HDR HLG (nits, 1000-nit display)"]] },
     { key: "hdrTargets", label: "HDR reference levels (BT.2408: 18 % grey, reference white)", type: "check", when: (s) => s.scale === "pq" || s.scale === "hlg" },
+    { key: "zoom", label: "Zoom", type: "select", choices: [["off", "Off (whole range)"], ["black20", "Blacks: 0–20 % (5×)"], ["black10", "Blacks: 0–10 % (10×)"], ["white", "Whites: 80–109 % (3.5×)"]] },
     { key: "ruler", label: "Pixel ruler along the top", type: "check" },
     { key: "cursor", label: "Value under the mouse", type: "check" },
     { key: "gain", label: "Trace brightness", type: "range", min: 0.3, max: 4, step: 0.1 },
@@ -124,6 +127,22 @@ export default {
       }
       return plot;
     });
+    // Zoomed on the blacks or whites: draw in a taller rect, clipped to the plot.
+    const zr = arrangement === "stack" ? null : ZOOM_RANGES[s.zoom];
+    if (zr) {
+      const [p0, p1] = zr;
+      const c0 = pctToCode(p0), c1 = pctToCode(p1);
+      rects.forEach((r, i) => {
+        const H = (r.h * 1024) / (c1 - c0);
+        rects[i] = { x: r.x, w: r.w, h: H, y: r.y - ((1024 - c1 - 0.5) / 1024) * H, view: r, zoom: [p0, p1] };
+      });
+    }
+    const clipPlot = (c) => {
+      if (!zr) return;
+      c.beginPath();
+      c.rect(0, plot.y, w, plot.h);
+      c.clip();
+    };
 
     // Trace layer (keeps previous frames when persistence is on).
     if (!state.trace || resized || state.trace.width !== w || state.trace.height !== h) {
@@ -144,6 +163,7 @@ export default {
         any = true;
         const img = channelImage(state, c, wf, s);
         tctx.save();
+        clipPlot(tctx);
         tctx.globalCompositeOperation = "lighter";
         tctx.imageSmoothingEnabled = true;
         tctx.drawImage(img, rects[i].x, rects[i].y, rects[i].w, rects[i].h);
@@ -154,6 +174,9 @@ export default {
     // Compose.
     ctx.fillStyle = "#000";
     ctx.fillRect(0, 0, w, h);
+    // Everything up to the readouts stays inside the plot while zoomed.
+    ctx.save();
+    clipPlot(ctx);
     const seen = new Set();
     rects.forEach((r) => {
       const key = `${r.x},${r.y}`;
@@ -217,19 +240,24 @@ export default {
       });
     }
 
+    ctx.restore(); // end of the zoom clip
+
     if (s.ruler) {
       const width = (frame && frame.width) || (app.status && app.status.width) || 1920;
       const seenX = new Set();
       for (const r of rects) {
         if (seenX.has(r.x)) continue;
         seenX.add(r.x);
-        drawRuler(ctx, r, width, dpr);
+        drawRuler(ctx, r.view || r, width, dpr);
       }
     }
 
     state.geom = { rects, dpr, channels };
+    ctx.save();
+    clipPlot(ctx);
     drawMarkers(ctx, rects, s, dpr);
     drawPins(ctx, frame, rects, channels, s, dpr, app);
+    ctx.restore();
     drawCursor(ctx, state, rects, s, dpr, frame && frame.width);
 
     if (edge && frame) drawEdgeHistogram(ctx, frame, { x: plot.x + plot.w + 4 * dpr, y: plot.y, w: edge - 6 * dpr, h: plot.h });
@@ -276,7 +304,11 @@ function drawRuler(ctx, r, width, dpr) {
 function codeAt(state, x, y) {
   const g = state.geom;
   if (!g) return null;
-  const r = g.rects.find((r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h);
+  // While zoomed, only the visible part of the taller rect counts.
+  const r = g.rects.find((r) => {
+    const v = r.view || r;
+    return x >= r.x && x <= r.x + r.w && y >= v.y && y <= v.y + v.h;
+  });
   if (!r) return null;
   return { code: clampCode(Math.round(1024 - ((y - r.y) / r.h) * 1024 - 0.5)), rect: r };
 }
@@ -322,7 +354,7 @@ function drawCursor(ctx, state, rects, s, dpr, width) {
   const pct = Math.round(((hit.code - 64) / 876) * 1000) / 10;
   const px = width ? `   x ${Math.round(((c.x - r.x) / r.w) * width)}` : "";
   const unit = { pct: "", ire: " IRE", mv: " mV", b8: " (8-bit)", b10: " (10-bit)", pq: " nits (PQ)", hlg: " nits (HLG)" }[s.scale] ?? "";
-  drawTag(ctx, `${scale.fmt(pct)}${unit}${px}`, c.x + 12 * dpr, c.y - 22 * dpr, dpr, font, { bounds: r });
+  drawTag(ctx, `${scale.fmt(pct)}${unit}${px}`, c.x + 12 * dpr, c.y - 22 * dpr, dpr, font, { bounds: r.view || r });
 }
 
 /**
@@ -501,18 +533,35 @@ function drawHdrGraticule(ctx, r, s, dpr, labels, curve) {
   }
 }
 
+/** Waveform zoom ranges in percent: [bottom, top]. */
+const ZOOM_RANGES = { black20: [-2, 20], black10: [-2, 10], white: [80, 109.5] };
+
 function drawGraticule(ctx, r, s, dpr, labels) {
   const scale = SCALES[s.scale] || SCALES.pct;
   if (scale.hdr) return drawHdrGraticule(ctx, r, s, dpr, labels, scale.hdr);
   ctx.font = font(dpr, 10);
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
+  if (r.zoom) {
+    // Zoomed in: a line every 1 % (every 2 % on the whites), labelled every 5 %.
+    const [p0, p1] = r.zoom;
+    const step = p1 - p0 > 25 ? 2 : 1;
+    for (let p = Math.ceil(p0); p <= p1; p += step) {
+      if (GRID_LEVELS.includes(p)) continue;
+      const y = codeY(r, pctToCode(p));
+      hline(ctx, r.x, r.x + r.w, y, p % 5 === 0 ? COLORS.gridMajor : COLORS.grid);
+      if (labels && p % 5 === 0) {
+        ctx.fillStyle = COLORS.label;
+        ctx.fillText(scale.fmt(p), r.x - 6 * dpr, y);
+      }
+    }
+  }
   for (const p of GRID_LEVELS) {
     const y = codeY(r, pctToCode(p));
     const major = MAJOR_LEVELS.includes(p);
     const style = p === 0 || p === 100 ? COLORS.gridLimit : major ? COLORS.gridMajor : COLORS.grid;
     hline(ctx, r.x, r.x + r.w, y, style);
-    if (major && labels && r.h > 120 * dpr) {
+    if ((major || r.zoom) && labels && r.h > 120 * dpr) {
       ctx.fillStyle = COLORS.label;
       ctx.fillText(scale.fmt(p), r.x - 6 * dpr, y);
     } else if ((p === 0 || p === 100) && labels) {

@@ -196,6 +196,8 @@
         <div class="range-row"><input id="set-graticule-level" type="range" min="0.4" max="2" step="0.1" /></div>
         <span>Buttons</span>
         <label class="check"><input id="set-large" type="checkbox" /> Larger toolbar buttons</label>
+        <span>Measuring</span>
+        <label class="check" title="Measure through a horizontal low-pass filter (1-4-6-4-1), as EBU R 103 recommends: a one-pixel overshoot on a sharp edge no longer counts as an error. Affects the scopes, the statistics and QC; the picture stays sharp."><input id="set-lowpass" type="checkbox" /> Measure through the EBU R 103 filter</label>
         <span>Text in scopes</span>
         <select id="set-text-scale">
           <option value="1">Normal</option>

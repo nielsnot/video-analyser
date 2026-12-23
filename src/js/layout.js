@@ -112,7 +112,7 @@ export class Layout {
   /** Union of the data the visible panels need. */
   neededMask() {
     let m = MASK.STATS;
-    for (const p of this.panels) m |= p.scope.needs(p.settings);
+    for (const p of this.panels) m |= p.scope.needs(p.settings, p.state);
     return m;
   }
 

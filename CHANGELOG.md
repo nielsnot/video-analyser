@@ -5,6 +5,12 @@ for a release from the section with its version number.
 
 ## [Unreleased]
 
+### Added
+- **Zoom in the picture panel** up to 16×: the mouse wheel zooms where the mouse is, dragging moves around, the middle button goes back to 1×. **Zoom** in the quick bar steps 2×, 4×, 8× on the followed face, or the upper third of the picture. While zoomed in, the backend sends the visible part at full resolution, so single pixels stay sharp; a small overview shows where you are.
+- **One channel in grey** in the picture panel (R, G, B or luma), also in the quick bar (**Ch**).
+- **Waveform zoom** on the blacks (0–20 % or 0–10 %) or the whites (80–109 %), with a line every percent.
+- **EBU R 103 filter** (Settings): measure through a horizontal low-pass filter, so one-pixel overshoots on sharp edges don't count as errors in the scopes, the statistics and QC.
+
 ### Changed
 - The bar that appears when you hover over a scope no longer changes size or jumps: controls that don't apply right now are greyed out instead of hidden, and buttons that step through choices keep one width.
 
