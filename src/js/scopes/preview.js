@@ -60,6 +60,26 @@ export default {
   // Value under the mouse, and pins placed with Pin in the quick bar.
   cursor: true,
   marks: true,
+  markers: {
+    noun: "pin",
+    list() {
+      return pins.list.map((pin, i) => ({
+        id: i,
+        tag: String(i + 1),
+        label: pin.label || "",
+        fields: [
+          { value: Math.round(pin.x * 1000) / 10, unit: "%", step: 0.1, min: 0, max: 100, title: "Across the picture (0 % = left)" },
+          { value: Math.round(pin.y * 1000) / 10, unit: "%", step: 0.1, min: 0, max: 100, title: "Down the picture (0 % = top)" },
+        ],
+      }));
+    },
+    edit(s, i, change) {
+      if (!pins.list[i]) return;
+      if (change === null) return pins.remove(i);
+      if (change.label !== undefined) pins.setLabel(i, change.label);
+      if (change.values) pins.move(i, change.values[0] / 100, change.values[1] / 100);
+    },
+  },
   quick: [
     {
       type: "action",
@@ -76,7 +96,7 @@ export default {
     { type: "action", label: "False", text: "Legend", title: "Make or edit your own false colour legend (e.g. mark the pitch around 50 %)", run: (p, app) => (openLegendEditor(p, app), false) },
     { key: "channel", label: "Ch", type: "cycle", title: "Show one channel in grey", short: { rgb: "RGB", r: "R", g: "G", b: "B", luma: "Y" } },
     { key: "safe", label: "Safe", type: "cycle", title: "Safe areas", short: { off: "Off", both: "Both", action: "Action", title: "Title" } },
-    { type: "mark", label: "Pin", title: "Click in the picture to pin a point and see its values live, also in the waveform and vectorscope (Shift: several); click a pin in Pin mode to name it; right-click a pin to remove it" },
+    { type: "mark", label: "Pin", title: "Click in the picture to pin a point and see its values live, also in the waveform and vectorscope (Shift: several); click a pin in Pin mode to name it; right-click a pin to remove it. Hover here for the list of pins" },
   ],
   onCursor(cursor) {
     pins.hover = !!cursor;

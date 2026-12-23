@@ -80,6 +80,41 @@ export default {
   id: "vectorscope",
   graticule: true,
   marks: true,
+  markers: {
+    list(s, panel) {
+      const full = (panel && panel.state.geom && panel.state.geom.full) || fullSaturation("709");
+      return (s.markers || []).map((m, i) => {
+        let hue = (Math.atan2(m.cr - 512, m.cb - 512) * 180) / Math.PI;
+        if (hue < 0) hue += 360;
+        return {
+          id: i,
+          label: m.label || "",
+          fields: [
+            { value: Math.round(hue), unit: "°", step: 1, min: 0, max: 360, title: "Hue angle" },
+            { value: Math.round((Math.hypot(m.cb - 512, m.cr - 512) / full) * 1000) / 10, unit: "%", step: 0.5, min: 0, max: 150, title: "Saturation (100 % = the 100 % colour bars)" },
+          ],
+        };
+      });
+    },
+    edit(s, i, change, panel) {
+      const markers = [...(s.markers || [])];
+      if (!markers[i]) return;
+      if (change === null) {
+        markers.splice(i, 1);
+      } else {
+        let m = { ...markers[i] };
+        if (change.label !== undefined) m.label = change.label;
+        if (change.values) {
+          const full = (panel && panel.state.geom && panel.state.geom.full) || fullSaturation("709");
+          const a = (change.values[0] * Math.PI) / 180;
+          const r = (change.values[1] / 100) * full;
+          m = { ...m, cb: Math.round(512 + Math.cos(a) * r), cr: Math.round(512 + Math.sin(a) * r) };
+        }
+        markers[i] = m;
+      }
+      s.markers = markers;
+    },
+  },
   cursor: true,
   quick: [
     { type: "mark", when: (s) => (s.projection || "cbcr") === "cbcr" },
@@ -92,7 +127,7 @@ export default {
     { key: "zoom", label: "Zoom", short: { 1: "1×", 2: "2×", 4: "4×" } },
   ],
   name: "Vectorscope",
-  help: "Colour only: the angle is the hue, the distance from the centre is the saturation; greys sit in the centre. Solid boxes are the 75 % colour-bar targets, dashed boxes 100 %. The dashed diagonal line is the skin tone line. Mark (in the bar that appears while hovering) places a marker that shows its hue and saturation. Double-click to fill the window.",
+  help: "Colour only: the angle is the hue, the distance from the centre is the saturation; greys sit in the centre. Solid boxes are the 75 % colour-bar targets, dashed boxes 100 %. The dashed diagonal line is the skin tone line. Mark (in the bar that appears while hovering) places a marker that shows its hue and saturation; hover Mark for the list of markers, to rename, move or remove them. Double-click to fill the window.",
   hint: (s) => ((s.projection || "cbcr") === "cbcr" ? "Mark: place a marker · right-click a marker: remove it · double-click: fill the window" : "Double-click: fill the window"),
   defaults: {
     standard: "auto",
@@ -139,7 +174,7 @@ export default {
     { key: "degreeRing", label: "Degree ring", type: "check" },
     { key: "alertRing", label: "Saturation alert ring", type: "check", when: (s) => (s.projection || "cbcr") === "cbcr" },
     { key: "alertLevel", label: "Alert ring level (% of 100 % bars)", type: "range", min: 50, max: 130, step: 5, when: (s) => s.alertRing },
-    { label: "Mark (in the bar at the bottom while hovering) places a marker; right-click a marker to remove it.", type: "heading", when: (s) => (s.projection || "cbcr") === "cbcr" },
+    { label: "Mark (in the bar at the bottom while hovering) places a marker; right-click a marker to remove it. Hover Mark to rename, move or remove markers.", type: "heading", when: (s) => (s.projection || "cbcr") === "cbcr" },
     { label: "Clear markers", type: "action", when: (s) => s.markers && s.markers.length > 0, run: (p, app) => {
       p.settings.markers = [];
       app.layout.settingsChanged(p);
