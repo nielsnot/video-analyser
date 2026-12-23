@@ -434,6 +434,8 @@ fn get_status(state: State<'_, AppState>) -> serde_json::Value {
         "underLimitPct": stats.map(|s| s.under_limit_pct()),
         "overLimitPct": stats.map(|s| s.over_limit_pct()),
         "blanking": st.blanking,
+        "frameCll": st.light.map(|l| l.0),
+        "frameFall": st.light.map(|l| l.1),
         "frozenFrames": st.frozen_frames,
         "error": st.error,
     })
@@ -551,6 +553,19 @@ fn set_qc_limits(state: State<'_, AppState>, low: f32, high: f32) {
     state.shared.qc_limits.store(code(low) | (code(high) << 16), Ordering::Relaxed);
 }
 
+/// The source's HDR transfer: "sdr", "pq" or "hlg" (for MaxCLL / MaxFALL).
+#[tauri::command]
+fn set_hdr_transfer(state: State<'_, AppState>, transfer: String) -> Result<(), String> {
+    let t = match transfer.as_str() {
+        "sdr" => 0,
+        "pq" => 1,
+        "hlg" => 2,
+        _ => return Err(format!("Unknown transfer: {transfer}")),
+    };
+    state.shared.hdr_transfer.store(t, Ordering::Relaxed);
+    Ok(())
+}
+
 /// The part of the picture a zoomed picture panel shows, in fractions.
 #[tauri::command]
 fn set_zoom(state: State<'_, AppState>, x0: f32, y0: f32, x1: f32, y1: f32) {
@@ -612,6 +627,7 @@ fn main() {
             set_auto_part,
             set_lowpass,
             set_qc_limits,
+            set_hdr_transfer,
             set_zoom,
             get_faces
         ])

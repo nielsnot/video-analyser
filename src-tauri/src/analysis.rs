@@ -791,6 +791,81 @@ pub fn fingerprint(data: &[u8], width: usize, height: usize, row_bytes: usize) -
     h
 }
 
+/// HDR transfer of the source, for the light-level statistics.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transfer {
+    Sdr = 0,
+    Pq = 1,
+    Hlg = 2,
+}
+
+impl Transfer {
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Transfer::Pq,
+            2 => Transfer::Hlg,
+            _ => Transfer::Sdr,
+        }
+    }
+
+    /// Display light (cd/m²) per 10-bit narrow-range code. PQ: BT.2100 EOTF.
+    /// HLG: per component on a 1000 cd/m² display (system gamma 1.2), the
+    /// usual approximation for light-level statistics.
+    pub fn nits_table(self) -> Vec<f32> {
+        (0..1024)
+            .map(|code| {
+                let e = ((code as f64 - 64.0) / 876.0).clamp(0.0, 1.0);
+                let nits = match self {
+                    Transfer::Pq => {
+                        let (m1, m2, c1, c2, c3) = (0.1593017578125, 78.84375, 0.8359375, 18.8515625, 18.6875);
+                        let v = e.powf(1.0 / m2);
+                        10_000.0 * ((v - c1).max(0.0) / (c2 - c3 * v)).powf(1.0 / m1)
+                    }
+                    Transfer::Hlg => {
+                        let (a, b, c) = (0.17883277, 0.28466892, 0.55991073);
+                        let scene = if e <= 0.5 { e * e / 3.0 } else { (((e - c) / a).exp() + b) / 12.0 };
+                        1000.0 * scene.powf(1.2)
+                    }
+                    Transfer::Sdr => 100.0 * e.powf(2.4),
+                };
+                nits as f32
+            })
+            .collect()
+    }
+}
+
+/// Light levels of one frame (CTA-861.3): the brightest pixel's max(R, G, B)
+/// in cd/m² (towards MaxCLL) and the frame average of max(R, G, B) (towards
+/// MaxFALL). Every pixel counts.
+pub fn light_levels(data: &[u8], width: usize, height: usize, row_bytes: usize, matrix: Matrix, nits: &[f32]) -> (f32, f32) {
+    if width == 0 || height == 0 || data.len() < row_bytes * height || nits.len() < 1024 {
+        return (0.0, 0.0);
+    }
+    let coeffs = RgbCoeffs::new(matrix);
+    let pairs = width.div_ceil(2);
+    let (mut ly, mut lcb, mut lcr) = (vec![0i32; width], vec![0i32; pairs], vec![0i32; pairs]);
+    let (mut pcb, mut pcr) = (vec![0i32; width], vec![0i32; width]);
+    let (mut r, mut g, mut b) = (vec![0i32; width], vec![0i32; width], vec![0i32; width]);
+    let (mut peak, mut sum) = (0f32, 0f64);
+    for y in 0..height {
+        decode_line(&data[y * row_bytes..y * row_bytes + row_bytes], width, &mut ly, &mut lcb, &mut lcr);
+        for x in 0..width {
+            pcb[x] = lcb[x >> 1];
+            pcr[x] = lcr[x >> 1];
+        }
+        coeffs.rgb_line(&ly, &pcb, &pcr, &mut r, &mut g, &mut b);
+        let mut line = 0f32;
+        for x in 0..width {
+            let m = r[x].max(g[x]).max(b[x]).clamp(0, 1023) as usize;
+            let n = nits[m];
+            peak = peak.max(n);
+            line += n;
+        }
+        sum += line as f64;
+    }
+    (peak, (sum / (width * height) as f64) as f32)
+}
+
 /// Horizontal 5-tap binomial low-pass (1 4 6 4 1) / 16, edges held.
 fn lowpass_line(v: &mut [i32], tmp: &mut Vec<i32>) {
     let n = v.len();
@@ -1589,6 +1664,32 @@ mod tests {
             }
         }
         assert_eq!(blanking(&fb, w, h, row_bytes, 80), [0; 4]);
+    }
+
+    #[test]
+    fn light_levels_of_a_pq_frame() {
+        let pq = Transfer::Pq.nits_table();
+        // Code 940 is 10 000 cd/m², 64 is black; about 58 % is 203 cd/m².
+        assert!((pq[940] - 10_000.0).abs() < 1.0 && pq[64] < 0.001);
+        let ref_white = 64 + (0.58 * 876.0f64).round() as usize;
+        assert!((pq[ref_white] - 203.0).abs() < 10.0, "{}", pq[ref_white]);
+        let hlg = Transfer::Hlg.nits_table();
+        assert!((hlg[940] - 1000.0).abs() < 1.0);
+        assert!((hlg[64 + (0.75 * 876.0f64).round() as usize] - 203.0).abs() < 3.0);
+        // A grey frame at 58 % with one column at 100 %.
+        let (w, h) = (12, 4);
+        let row_bytes = v210_row_bytes(w);
+        let mut frame = vec![0u8; row_bytes * h];
+        for y in 0..h {
+            for g in 0..2 {
+                let ys: [u16; 6] = std::array::from_fn(|i| if g == 1 && i == 5 { 940 } else { ref_white as u16 });
+                frame[y * row_bytes + g * 16..y * row_bytes + g * 16 + 16].copy_from_slice(&pack_v210_group(ys));
+            }
+        }
+        let (cll, fall) = light_levels(&frame, w, h, row_bytes, Matrix::Rec2020, &pq);
+        assert!((cll - 10_000.0).abs() < 1.0, "{cll}");
+        let expect = (pq[ref_white] * 11.0 + 10_000.0) / 12.0;
+        assert!((fall - expect).abs() < 1.0, "{fall} vs {expect}");
     }
 
     #[test]

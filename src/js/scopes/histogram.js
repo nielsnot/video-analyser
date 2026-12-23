@@ -2,6 +2,7 @@
 
 import { CH, MASK, CHANNEL_NAMES, histChannel } from "../frame.js";
 import { BLACK, WHITE, COLORS, SCALES, MAJOR_LEVELS, pctToCode, fitCanvas, font, drawMessage, idleText, matrixIdFromName, drawReferenceTag } from "./common.js";
+import { HDR, HDR_TARGETS } from "../hdr.js";
 import { fullSaturation } from "./vectorscope.js";
 
 const CHANNEL_SETS = {
@@ -20,7 +21,7 @@ export default {
   options: [
     { key: "channels", label: "Channels", type: "select", choices: [["rgb", "RGB"], ["luma", "Luma (Y)"], ["yuv", "YCbCr"], ["hue", "Hue"], ["sat", "Saturation"]] },
     { key: "orientation", label: "Orientation", type: "select", choices: [["horizontal", "Horizontal"], ["vertical", "Vertical"]] },
-    { key: "scale", label: "Scale", type: "select", choices: [["pct", "Percent"], ["ire", "IRE"], ["mv", "Millivolts"], ["b8", "8-bit codes"], ["b10", "10-bit codes"]] },
+    { key: "scale", label: "Scale", type: "select", choices: [["pct", "Percent"], ["ire", "IRE"], ["mv", "Millivolts"], ["b8", "8-bit codes"], ["b10", "10-bit codes"], ["pq", "HDR PQ (nits)"], ["hlg", "HDR HLG (nits)"]] },
     { key: "log", label: "Logarithmic counts", type: "check" },
     { key: "showReference", label: "Show the reference snapshot in pink", type: "check" },
     { label: "In hue or saturation mode, drag across the histogram to measure only that range (sets the qualifier).", type: "heading", when: (s) => s.channels === "hue" || s.channels === "sat" },
@@ -216,7 +217,28 @@ function levelAxis(scale) {
         ctx.fillRect(r.x, r.y, a - r.x, r.h);
         ctx.fillRect(b, r.y, r.x + r.w - b, r.h);
       }
-      for (const p of MAJOR_LEVELS) {
+      // HDR scales: lines at round luminances, BT.2408 reference levels in blue.
+      const hdr = scale.hdr ? HDR[scale.hdr] : null;
+      const levels = hdr ? [0, 100, ...hdr.grid.map((n) => hdr.signal(n) * 100)] : MAJOR_LEVELS;
+      if (hdr) {
+        for (const t26 of HDR_TARGETS) {
+          const pos = along(r, vertical, t(pctToCode(hdr.signal(t26.nits) * 100)));
+          ctx.save();
+          ctx.strokeStyle = "rgba(120, 200, 255, 0.75)";
+          ctx.setLineDash([6, 3]);
+          ctx.beginPath();
+          if (vertical) {
+            ctx.moveTo(r.x, Math.round(pos) + 0.5);
+            ctx.lineTo(r.x + r.w, Math.round(pos) + 0.5);
+          } else {
+            ctx.moveTo(Math.round(pos) + 0.5, r.y);
+            ctx.lineTo(Math.round(pos) + 0.5, r.y + r.h);
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+      for (const p of levels) {
         const pos = along(r, vertical, t(pctToCode(p)));
         ctx.strokeStyle = p === 0 || p === 100 ? COLORS.gridLimit : COLORS.grid;
         ctx.beginPath();
@@ -233,13 +255,15 @@ function levelAxis(scale) {
     labels(ctx, r, vertical, dpr) {
       ctx.fillStyle = COLORS.label;
       ctx.font = font(dpr, 10);
-      for (const p of [-7, 0, 25, 50, 75, 100, 109]) {
+      const hdr = scale.hdr ? HDR[scale.hdr] : null;
+      const marks = hdr ? [0, ...hdr.major.map((n) => hdr.signal(n) * 100), hdr.signal(203) * 100] : [-7, 0, 25, 50, 75, 100, 109];
+      for (const p of marks) {
         const pos = along(r, vertical, t(pctToCode(p)));
         if (vertical) {
           ctx.textAlign = "left";
           ctx.textBaseline = "middle";
           ctx.fillText(scale.fmt(p), r.x + r.w + 6 * dpr, pos);
-        } else if (p !== -7 && p !== 109) {
+        } else if (p !== -7 && p !== 109 && !(hdr && p >= 99.99 && hdr.major.length > 2)) {
           ctx.textAlign = "center";
           ctx.textBaseline = "top";
           ctx.fillText(scale.fmt(p), pos, r.y + r.h + 4 * dpr);

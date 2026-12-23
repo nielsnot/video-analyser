@@ -248,10 +248,15 @@ sourceSel.addEventListener("change", updateSourceControls);
 patternSel.addEventListener("change", () => {
   invoke("set_test_pattern", { pattern: patternSel.value }).catch((e) => showError(e));
   // The HDR bars use BT.2020 colours; HD would otherwise be read as Rec. 709.
-  if ((patternSel.value === "hlg" || patternSel.value === "pq") && matrixSel.value === "auto") {
+  const hdrBars = patternSel.value === "hlg" || patternSel.value === "pq";
+  if (hdrBars && app.setHdr && app.hdr() !== patternSel.value) {
+    app.setHdr(patternSel.value);
+    showMessage(`HDR source set to ${patternSel.value.toUpperCase()} for the HDR bars (Settings). Set it back to SDR for other sources.`);
+  }
+  if (hdrBars && matrixSel.value === "auto") {
     matrixSel.value = "2020";
     invoke("set_matrix", { matrix: "2020" }).catch((e) => showError(e));
-    showMessage("Matrix set to Rec. 2020 for the HDR bars. Set it back to Auto for other sources.");
+    showMessage(`Matrix set to Rec. 2020${app.hdr && app.hdr() !== "sdr" ? ` and HDR source to ${app.hdr().toUpperCase()}` : ""} for the HDR bars. Set them back for other sources.`);
   }
 });
 matrixSel.addEventListener("change", () => invoke("set_matrix", { matrix: matrixSel.value }).catch((e) => showError(e)));

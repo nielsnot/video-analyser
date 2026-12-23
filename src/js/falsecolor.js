@@ -1,6 +1,9 @@
 // False colour: map luma levels to colour bands, plus band shares and .cube export.
 
 import { BLACK, WHITE, MATRICES, codeToPct } from "./scopes/common.js";
+import { pqSignal, linearFor } from "./hdr.js";
+
+const pqPct = (nits) => Math.round(pqSignal(nits) * 1000) / 10;
 
 const hex = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
 
@@ -34,6 +37,32 @@ export const PRESETS = {
     bands: [
       [38, 42, "#2ea043", "Mid grey"],
       [52, 62, "#ff8fab", "Skin"],
+    ],
+  },
+  // HDR (BT.2408 levels): 18 % grey 26 cd/m², reference white 203 cd/m².
+  hlg: {
+    name: "HDR HLG (BT.2408)",
+    bands: [
+      [-7, 0, "#2b4bff", "Below 0 %"],
+      [0, 3, "#7b2cbf", "Black"],
+      [35, 41, "#22c3d6", "18 % grey (38 %, 26 nits)"],
+      [45, 60, "#ff8fab", "Skin (45–60 %)"],
+      [72, 78, "#2ea043", "Reference white (75 %, 203 nits)"],
+      [88, 100.01, "#ffd60a", "Highlights (from 88 %, 460 nits)"],
+      [100.01, 109.1, "#ff3b30", "Above 100 % (1000 nits)"],
+    ],
+  },
+  pq: {
+    name: "HDR PQ (BT.2408, 1000-nit master)",
+    bands: [
+      [-7, 0, "#2b4bff", "Below 0 %"],
+      [0, pqPct(0.5), "#7b2cbf", "Black (below 0.5 nits)"],
+      [pqPct(22), pqPct(30), "#22c3d6", "18 % grey (about 26 nits)"],
+      [pqPct(40), pqPct(85), "#ff8fab", "Skin (40–85 nits)"],
+      [pqPct(180), pqPct(230), "#2ea043", "Reference white (203 nits)"],
+      [pqPct(500), pqPct(900), "#ffd60a", "Highlights (500–900 nits)"],
+      [pqPct(900), pqPct(1000), "#ff9500", "Near the 1000-nit peak"],
+      [pqPct(1000), 109.1, "#ff3b30", "Above 1000 nits"],
     ],
   },
   spectrum: { name: "Spectrum", bands: null },
@@ -185,12 +214,14 @@ export function gamutMatrix(signalMatrix, target) {
   return mul3(inv3(rgbToXyz(dst)), rgbToXyz(src));
 }
 
+const LIN = {};
+
 /**
  * Is a YCbCr pixel outside the target gamut? Illegal R'G'B' (outside 0..100 %)
  * always counts. Otherwise the colour is linearised (BT.1886, gamma 2.4) and
  * converted to the target primaries.
  */
-export function outOfGamut(y, cb, cr, signalMatrix, M) {
+export function outOfGamut(y, cb, cr, signalMatrix, M, transfer = "sdr") {
   const [kr, kb] = MATRICES[signalMatrix] || MATRICES[709];
   const kg = 1 - kr - kb;
   const yn = (y - 64) / 876;
@@ -201,7 +232,9 @@ export function outOfGamut(y, cb, cr, signalMatrix, M) {
   const g = (yn - kr * r - kb * b) / kg;
   const tol = 0.005;
   if (r < -tol || g < -tol || b < -tol || r > 1 + tol || g > 1 + tol || b > 1 + tol) return true;
-  const lin = (v) => Math.pow(Math.max(0, v), 2.4);
+  // Linear light through the source's curve (PQ, HLG, or gamma 2.4 for SDR).
+  const curve = LIN[transfer] || (LIN[transfer] = linearFor(transfer));
+  const lin = (v) => curve(Math.max(0, Math.min(1, v)));
   const R = lin(r), G = lin(g), B = lin(b);
   for (let i = 0; i < 3; i++) {
     const v = M[i * 3] * R + M[i * 3 + 1] * G + M[i * 3 + 2] * B;
