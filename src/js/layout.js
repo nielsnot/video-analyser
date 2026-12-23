@@ -656,7 +656,7 @@ export class Layout {
       const b = document.createElement("button");
       b.className = "q-button";
       b.innerHTML = ICONS.tag;
-      b.title = q.title || "Click in the scope to place a marker (hold Shift to place several); right-click a marker to remove it";
+      b.title = q.title || "Click in the scope to place a marker (hold Shift to place several), or click a marker to name it; right-click a marker to remove it";
       b.setAttribute("aria-label", q.label === "Pin" ? "Place a pin" : "Place a marker");
       b.addEventListener("click", () => this.setMarking(p, !p.marking));
       p.quickSync.push(() => {

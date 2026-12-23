@@ -6,6 +6,7 @@
 import { MASK } from "../frame.js";
 import { COLORS, fitCanvas, font, drawMessage, idleText, rgbToYcc, yccToRgb8, matrixIdFromName, Offscreen, MATRICES, drawReferenceTag } from "./common.js";
 import { pins, valuesAt, drawPinMark, drawTag } from "../pins.js";
+import { askText } from "../asktext.js";
 import { SAMPLE_MASK, getSamples, Density, drawDensity, LineTrace } from "../samples.js";
 
 const BARS = [
@@ -108,9 +109,12 @@ export default {
     layout: "circle",
     showReference: true,
     style: "dots",
-    hueRing: false,
-    background: "black",
-    backgroundLevel: 40,
+    hueRing: true,
+    background: "tint",
+    backgroundLevel: 35,
+    skinBand: 10,
+    iqLines: false,
+    maxRing: false,
     percentRings: false,
   },
   options: [
@@ -129,6 +133,9 @@ export default {
     { key: "cursor", label: "Hue and saturation under the mouse", type: "check", when: (s) => (s.projection || "cbcr") === "cbcr" },
     { key: "showReference", label: "Show the reference snapshot in pink", type: "check", when: (s) => (s.projection || "cbcr") === "cbcr" },
     { key: "skinLine", label: "Skin tone line", type: "check" },
+    { key: "skinBand", label: "Skin tone tolerance band", type: "select", when: (s) => s.skinLine, choices: [[0, "Off"], [5, "± 5°"], [10, "± 10°"], [15, "± 15°"], [20, "± 20°"]] },
+    { key: "iqLines", label: "I and Q lines (123° and 33°)", type: "check", when: (s) => (s.projection || "cbcr") === "cbcr" },
+    { key: "maxRing", label: "Max ring: the farthest saturation of the last seconds", type: "check", when: (s) => (s.projection || "cbcr") === "cbcr" },
     { key: "degreeRing", label: "Degree ring", type: "check" },
     { key: "alertRing", label: "Saturation alert ring", type: "check", when: (s) => (s.projection || "cbcr") === "cbcr" },
     { key: "alertLevel", label: "Alert ring level (% of 100 % bars)", type: "range", min: 50, max: 130, step: 5, when: (s) => s.alertRing },
@@ -146,6 +153,17 @@ export default {
     const cb = 512 + (e.x - g.cx) / g.k;
     const cr = 512 - (e.y - g.cy) / g.k;
     if (kind === "mark") {
+      // On an existing marker: name it. Elsewhere: a new marker.
+      const tol = (8 * g.dpr) / g.k;
+      const old = (s.markers || []).find((m) => Math.hypot(m.cb - cb, m.cr - cr) <= tol);
+      if (old) {
+        askText({ x: e.ev.clientX, y: e.ev.clientY, value: old.label || "", title: "Name this marker", placeholder: "e.g. Skin cam 1" }).then((label) => {
+          if (label === null) return;
+          s.markers = s.markers.map((m) => (m === old ? { ...m, label } : m));
+          app.layout.settingsChanged(panel);
+        });
+        return true;
+      }
       s.markers = [...(s.markers || []), { cb: Math.round(cb), cr: Math.round(cr) }];
       app.layout.settingsChanged(panel);
       return true;
@@ -162,7 +180,7 @@ export default {
   },
 
   needs(s) {
-    if (s.style === "lines") return SAMPLE_MASK | ((s.projection || "cbcr") === "cbcr" && s.alertRing ? MASK.VECTOR : 0);
+    if (s.style === "lines") return SAMPLE_MASK | ((s.projection || "cbcr") === "cbcr" && (s.alertRing || s.maxRing) ? MASK.VECTOR : 0);
     return (s.projection || "cbcr") === "cbcr" ? MASK.VECTOR : SAMPLE_MASK;
   },
 
@@ -317,6 +335,23 @@ export default {
       }
     }
 
+    if (s.iqLines && projection === "cbcr") {
+      // I (along the skin tones) and Q, through the centre.
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.22)";
+      ctx.lineWidth = 1 * dpr;
+      ctx.font = font(dpr, 10);
+      ctx.fillStyle = "rgba(255, 255, 255, 0.5)";
+      for (const [deg, name] of [[123, "I"], [33, "Q"]]) {
+        const t = (deg * Math.PI) / 180, r = full * k * 1.15;
+        ctx.beginPath();
+        ctx.moveTo(cx - Math.cos(t) * r, cy + Math.sin(t) * r);
+        ctx.lineTo(cx + Math.cos(t) * r, cy - Math.sin(t) * r);
+        ctx.stroke();
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(name, cx + Math.cos(t) * (r + 8 * dpr), cy - Math.sin(t) * (r + 8 * dpr));
+      }
+    }
     if (s.skinLine) {
       // The skin line follows typical skin colour in the chosen projection.
       let angle = SKIN_ANGLE;
@@ -325,6 +360,19 @@ export default {
         angle = (Math.atan2(y, x) * 180) / Math.PI;
       }
       const t = (angle * Math.PI) / 180;
+      const band = Number(s.skinBand) || 0;
+      if (band) {
+        // Tolerance: skin tones within ± band degrees of the line.
+        const a0 = -(angle + band) * (Math.PI / 180), a1 = -(angle - band) * (Math.PI / 180);
+        ctx.fillStyle = "rgba(255, 196, 140, 0.10)";
+        ctx.strokeStyle = "rgba(255, 196, 140, 0.35)";
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.arc(cx, cy, full * k * 1.1, a0, a1);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
       ctx.strokeStyle = "rgba(255, 255, 255, 0.45)";
       ctx.setLineDash([4 * dpr, 3 * dpr]);
       ctx.beginPath();
@@ -404,9 +452,30 @@ export default {
       ctx.font = font(dpr, 10);
       ctx.textAlign = "left";
       ctx.textBaseline = "bottom";
-      ctx.fillText(`${Math.round(hue)}°, ${Math.round(sat)}%`, x + 7 * dpr, y - 4 * dpr);
+      ctx.fillText(`${m.label ? `${m.label}  ` : ""}${Math.round(hue)}°, ${Math.round(sat)}%`, x + 7 * dpr, y - 4 * dpr);
     }
 
+    if (s.maxRing && projection === "cbcr" && vec) {
+      // The farthest saturation of the last three seconds.
+      const now = performance.now();
+      const far = farthest(vec, full);
+      state.maxHistory = (state.maxHistory || []).filter((m) => now - m.t < 3000);
+      if (far != null) state.maxHistory.push({ t: now, r: far });
+      const r = Math.max(0, ...state.maxHistory.map((m) => m.r));
+      if (r > 0) {
+        ctx.strokeStyle = "rgba(90, 210, 255, 0.85)";
+        ctx.setLineDash([2 * dpr, 3 * dpr]);
+        ctx.beginPath();
+        ctx.arc(cx, cy, r * k, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.font = font(dpr, 10);
+        ctx.fillStyle = "rgba(90, 210, 255, 0.95)";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "bottom";
+        ctx.fillText(`Max ${Math.round((r / full) * 100)} %`, cx + r * k * 0.71 + 4 * dpr, cy - r * k * 0.71);
+      }
+    }
     if (s.alertRing && projection === "cbcr") {
       ctx.strokeStyle = COLORS.warn;
       ctx.setLineDash([5 * dpr, 4 * dpr]);
@@ -436,6 +505,25 @@ export default {
     if (!vec && !(smp && smp.n)) drawMessage(ctx, w, h, dpr, idleText(frame));
   },
 };
+
+/** Distance (in codes) of the farthest vectorscope bin with a few pixels in it. */
+function farthest(vec, full) {
+  const n = vec.size, c = vec.counts;
+  let total = 0;
+  for (let i = 0; i < c.length; i++) total += c[i];
+  if (!total) return null;
+  const min = Math.max(2, total * 0.00002); // ignore lone noise pixels
+  let best = 0;
+  for (let j = 0; j < n; j++) {
+    const dcr = j * 4 + 2 - 512;
+    for (let i = 0; i < n; i++) {
+      if (c[j * n + i] < min) continue;
+      const d = Math.hypot(i * 4 + 2 - 512, dcr);
+      if (d > best) best = d;
+    }
+  }
+  return Math.min(best, full * 1.6);
+}
 
 const fmtShare = (p) => (p === 0 ? "0" : p < 0.01 ? "< 0.01 %" : `${p.toFixed(2)} %`);
 

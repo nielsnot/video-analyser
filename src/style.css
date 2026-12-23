@@ -858,3 +858,27 @@ body.detached .workspace { margin: 2px; }
 
 /* Pause: the button stays lit while what is shown is frozen. */
 #pause[aria-pressed="true"] { background: #4a4a4a; border-color: #8a8a8a; color: #ffffff; }
+
+/* ---------- naming a marker or pin ---------- */
+
+.ask-text {
+  position: fixed;
+  z-index: 60;
+  background: #262626;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius);
+  padding: 8px 10px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+.ask-text label { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--text-dim); }
+.ask-text input {
+  width: 200px;
+  background: #141414;
+  color: var(--text);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  padding: 5px 7px;
+  font: inherit;
+  font-size: 13px;
+}
+.ask-text input:focus { outline: 2px solid #6ea8ff; outline-offset: -1px; }

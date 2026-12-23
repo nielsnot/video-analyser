@@ -4,17 +4,21 @@
 // in the Picture panel.
 //
 // Values come from the 10-bit preview (Y and Cb/Cr per pixel), averaged over
-// 3 x 3 preview pixels so noise doesn't make them jump.
+// a small square of preview pixels (1x1 to 9x9, 3x3 by default) so noise
+// doesn't make them jump. Pins can have a name.
 
 import { MATRICES } from "./scopes/common.js";
+import { pqNits, hlgNits } from "./hdr.js";
 
-const MAX_PINS = 9;
+const MAX_PINS = 30;
 const STORE = "videoAnalyser.pins.v1";
 
 function load() {
   try {
     const v = JSON.parse(localStorage.getItem(STORE) || "[]");
-    return Array.isArray(v) ? v.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y)).slice(0, MAX_PINS) : [];
+    return Array.isArray(v)
+      ? v.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y)).slice(0, MAX_PINS).map((p) => ({ x: p.x, y: p.y, label: typeof p.label === "string" ? p.label.slice(0, 40) : "" }))
+      : [];
   } catch {
     return [];
   }
@@ -31,15 +35,18 @@ export const pins = {
     return this.list.length > 0 || this.hover;
   },
 
+  /** Side of the square the values are averaged over (preview pixels). */
+  size: 3,
+
   add(x, y) {
     if (this.list.length >= MAX_PINS) return false;
-    this.list.push({ x, y });
+    this.list.push({ x, y, label: "" });
     this.save();
     return true;
   },
 
-  /** Remove the pin nearest to (x, y) within `tol` (fractions). */
-  removeNear(x, y, tolX, tolY) {
+  /** Index of the pin nearest to (x, y) within `tol` (fractions), or -1. */
+  near(x, y, tolX, tolY) {
     let best = -1, bd = Infinity;
     this.list.forEach((p, i) => {
       const d = Math.hypot((p.x - x) / tolX, (p.y - y) / tolY);
@@ -48,6 +55,18 @@ export const pins = {
         best = i;
       }
     });
+    return best;
+  },
+
+  setLabel(i, label) {
+    if (!this.list[i]) return;
+    this.list[i].label = String(label || "").slice(0, 40);
+    this.save();
+  },
+
+  /** Remove the pin nearest to (x, y) within `tol` (fractions). */
+  removeNear(x, y, tolX, tolY) {
+    const best = this.near(x, y, tolX, tolY);
     if (best < 0) return false;
     this.list.splice(best, 1);
     this.save();
@@ -80,15 +99,16 @@ export const pins = {
  * luma in %, and R, G, B in % (may go below 0 and above 100). Null without
  * the 10-bit preview.
  */
-export function valuesAt(frame, x, y, matrix) {
+export function valuesAt(frame, x, y, matrix, size = pins.size) {
   if (!frame || !frame.previewY || !frame.previewC) return null;
   const W = frame.previewY.width, H = frame.previewY.height;
   const Y = frame.previewY.values, C = frame.previewC.values;
   const px = Math.min(W - 1, Math.max(0, Math.floor(x * W)));
   const py = Math.min(H - 1, Math.max(0, Math.floor(y * H)));
+  const rad = Math.max(0, Math.min(4, (size - 1) >> 1));
   let sy = 0, sb = 0, sr = 0, n = 0;
-  for (let dy = -1; dy <= 1; dy++) {
-    for (let dx = -1; dx <= 1; dx++) {
+  for (let dy = -rad; dy <= rad; dy++) {
+    for (let dx = -rad; dx <= rad; dx++) {
       const xx = px + dx, yy = py + dy;
       if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
       const i = yy * W + xx;
@@ -108,14 +128,74 @@ export function valuesAt(frame, x, y, matrix) {
   return { y10, cb, cr, luma: yn * 100, r: r * 100, g: g * 100, b: b * 100 };
 }
 
-/** "Y 52.3 %  R 61  G 48  B 40" */
-export function describeValues(v) {
+// RGB (linear) to CIE XYZ for the signal's primaries (D65).
+const TO_XYZ = {
+  709: [0.4124, 0.3576, 0.1805, 0.2126, 0.7152, 0.0722, 0.0193, 0.1192, 0.9505],
+  601: [0.4306, 0.3415, 0.1784, 0.2220, 0.7067, 0.0713, 0.0202, 0.1296, 0.9393],
+  2020: [0.6370, 0.1446, 0.1689, 0.2627, 0.6780, 0.0593, 0.0, 0.0281, 1.0610],
+};
+
+/** How pin values can be shown. */
+export const PIN_FORMATS = [
+  ["pct", "Y and R, G, B in %"],
+  ["b10", "10-bit codes (64–940)"],
+  ["b8", "8-bit codes (16–235)"],
+  ["hex", "HEX (full range)"],
+  ["hsv", "HSV"],
+  ["xy", "CIE xy"],
+  ["nits", "Nits (with an HDR source)"],
+];
+
+/**
+ * The values as text, e.g. "Y 52.3 %   R 61  G 48  B 40". `opts`: format
+ * (PIN_FORMATS), matrix ("709", "601", "2020") and transfer ("sdr", "pq",
+ * "hlg") for CIE xy and nits.
+ */
+export function describeValues(v, opts = {}) {
   if (!v) return "";
+  const { format = "pct", matrix = "709", transfer = "sdr" } = opts;
   const f = (n) => {
     if (Math.abs(n) < 0.05) return "0.0";
     return (Math.abs(n) < 10 ? n.toFixed(1) : Math.round(n).toString()).replace("-", "\u2212");
   };
-  return `Y ${f(v.luma)} %   R ${f(v.r)}  G ${f(v.g)}  B ${f(v.b)}`;
+  const c01 = (n) => Math.max(0, Math.min(1, n / 100));
+  const lin = (n) => {
+    const e = c01(n);
+    return transfer === "pq" ? pqNits(e) / 100 : transfer === "hlg" ? hlgNits(e) / 100 : e ** 2.4;
+  };
+  switch (format) {
+    case "b10":
+      return `Y ${Math.round(v.y10)}   R ${Math.round(64 + v.r * 8.76)}  G ${Math.round(64 + v.g * 8.76)}  B ${Math.round(64 + v.b * 8.76)}`;
+    case "b8":
+      return `Y ${Math.round(16 + v.luma * 2.19)}   R ${Math.round(16 + v.r * 2.19)}  G ${Math.round(16 + v.g * 2.19)}  B ${Math.round(16 + v.b * 2.19)}`;
+    case "hex": {
+      const h = (n) => Math.round(c01(n) * 255).toString(16).padStart(2, "0").toUpperCase();
+      return `#${h(v.r)}${h(v.g)}${h(v.b)}`;
+    }
+    case "hsv": {
+      const r = c01(v.r), g = c01(v.g), b = c01(v.b);
+      const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+      let hue = 0;
+      if (d > 0) hue = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+      hue = (hue * 60 + 360) % 360;
+      return `H ${Math.round(hue)}°  S ${Math.round(max ? (d / max) * 100 : 0)} %  V ${Math.round(max * 100)} %`;
+    }
+    case "xy": {
+      const M = TO_XYZ[matrix] || TO_XYZ[709];
+      const R = lin(v.r), G = lin(v.g), B = lin(v.b);
+      const X = M[0] * R + M[1] * G + M[2] * B, Y = M[3] * R + M[4] * G + M[5] * B, Z = M[6] * R + M[7] * G + M[8] * B;
+      const sum = X + Y + Z;
+      return sum > 0 ? `x ${(X / sum).toFixed(4)}  y ${(Y / sum).toFixed(4)}` : "x –  y –";
+    }
+    case "nits": {
+      if (transfer === "sdr") return `${describeValues(v, { format: "pct" })}   (nits: set an HDR source)`;
+      const nit = (n) => (transfer === "pq" ? pqNits(c01(n)) : hlgNits(c01(n)));
+      const fmt = (n) => (n >= 100 ? Math.round(n) : n.toFixed(1));
+      return `Y ${fmt(nit(v.luma))} nits   R ${fmt(nit(v.r))}  G ${fmt(nit(v.g))}  B ${fmt(nit(v.b))}`;
+    }
+    default:
+      return `Y ${f(v.luma)} %   R ${f(v.r)}  G ${f(v.g)}  B ${f(v.b)}`;
+  }
 }
 
 /** A numbered pin marker. */

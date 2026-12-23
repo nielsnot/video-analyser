@@ -62,6 +62,34 @@ export const BUILT_IN_LAYOUTS = [
   },
 ];
 
+const MIGRATIONS_KEY = "videoAnalyser.migrations.v1";
+
+/**
+ * One-time changes to saved views. "vectorBackdrop": vectorscopes saved with
+ * the old black background get the soft colour tint that is now the default.
+ */
+function migrate(saved) {
+  const done = read(MIGRATIONS_KEY) || {};
+  let changed = false;
+  if (!done.vectorBackdrop) {
+    for (const v of saved.views || []) {
+      for (const it of v.items || []) {
+        if (it.type !== "vectorscope") continue;
+        it.settings = it.settings || {};
+        if (!it.settings.background || it.settings.background === "black") {
+          it.settings.background = "tint";
+          it.settings.backgroundLevel = 35;
+          it.settings.hueRing = true;
+          changed = true;
+        }
+      }
+    }
+    done.vectorBackdrop = true;
+    write(MIGRATIONS_KEY, done);
+  }
+  return changed;
+}
+
 function read(key) {
   try {
     return JSON.parse(localStorage.getItem(key) || "null");
@@ -104,6 +132,7 @@ export class Views {
       const old = read(OLD_LAYOUT_KEY);
       saved = { active: 0, views: [{ name: "Main", items: Array.isArray(old) && old.length ? old : DEFAULT_LAYOUT }] };
     }
+    if (!storage && migrate(saved)) this.storage.save(saved);
     for (const v of saved.views.slice(0, MAX_VIEWS)) this.create(v.name, v.items);
     this.active = Math.min(Math.max(0, saved.active | 0), this.views.length - 1);
     this.show();

@@ -6,6 +6,11 @@ for a release from the section with its version number.
 ## [Unreleased]
 
 ### Added
+- **Names for markers and pins:** in Mark or Pin mode, click an existing marker or pin to name it (e.g. "Cam 1 face"); the name shows next to it.
+- **Pins:** up to 30, averaged over 1×1 to 9×9 pixels, and shown as %, 10-bit or 8-bit codes, HEX, HSV, CIE xy or nits (Picture panel settings).
+- **Vectorscope:** a skin tone tolerance band (±5° to ±20°), I and Q lines, and a max ring that follows the farthest saturation of the last seconds. New vectorscopes have a soft colour backdrop and colour ring by default; existing ones get it once.
+- **Skin tone:** **From face** fits the skin range to the detected face; a saturation alarm hatches skin that is too saturated.
+- **Separate windows** come back where they were when the app starts again.
 - **HDR source** (Settings: SDR, PQ or HLG). With HDR, the picture panel shows the signal converted for an ordinary screen (or the raw signal), can mark everything brighter than 203, 400, 600 or 1000 nits, and checks the gamut through the right curve (for example P3 inside Rec. 2020). QC measures MaxCLL and MaxFALL (CTA-861.3) with limits; the report gives the highest values. New HDR false colour presets for HLG and PQ (BT.2408 levels), and HDR nit scales in the histogram. Choosing the HDR bars sets the HDR source.
 - **QC:** luma limits are judged by the share of the picture outside them (error above 0.1 %, warning above 0.01 %), not by a single pixel. New checks for black borders (letterbox, pillarbox) and a frozen picture. Keys 1–8 add a camera cut marker. Logging can be paused, and the log can be saved as CSV, or as EDL markers for DaVinci Resolve.
 - **Zoom in the picture panel** up to 16×: the mouse wheel zooms where the mouse is, dragging moves around, the middle button goes back to 1×. **Zoom** in the quick bar steps 2×, 4×, 8× on the followed face, or the upper third of the picture. While zoomed in, the backend sends the visible part at full resolution, so single pixels stay sharp; a small overview shows where you are.
