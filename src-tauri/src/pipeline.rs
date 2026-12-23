@@ -6,12 +6,16 @@
 //! update at whatever rate the analyser can keep up with.
 
 use crate::audio::{AudioMeter, AudioOptions};
-use crate::analysis::{code_to_percent, mask, resolve_matrix, FrameAnalyzer, FrameStats, LutUse, Matrix, Products, Transfer, blanking, fingerprint, light_levels, zoom_crop};
+use crate::analysis::{
+    code_to_percent, mask, zoom_crop, FrameAnalyzer, FrameStats, LutUse, Matrix, MatrixSetting, Products, Transfer,
+    DEFAULT_QC_LIMITS,
+};
 use crate::lut::{Cube, YccLut};
 use crate::recorder::Recorder;
 use crate::faces::{Face, FaceDetector, ModelSize};
 use crate::selection::{person_regions, Part, Selection, Shape};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
+use crate::wants::Wants;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 
@@ -39,13 +43,6 @@ pub struct Status {
     pub audio_channels: usize,
     pub stats: Option<FrameStats>,
     pub error: Option<String>,
-    /// Black borders of the latest frame: top, bottom, left, right (pixels).
-    pub blanking: [u32; 4],
-    /// How many frames in a row were exactly the same (a frozen picture).
-    pub frozen_frames: u64,
-    pub last_fingerprint: u64,
-    /// HDR light levels of the latest frame (cd/m²): brightest max(R,G,B), frame average.
-    pub light: Option<(f32, f32)>,
 }
 
 impl Status {
@@ -57,21 +54,60 @@ impl Status {
     }
 }
 
+/// What the UI chose for the analysis. The commands in main.rs only set
+/// fields; the analysis copies the whole set once per frame, so a frame
+/// always sees one consistent set.
+#[derive(Clone, Copy, Debug)]
+pub struct AnalysisSettings {
+    pub matrix: MatrixSetting,
+    /// The source's transfer curve (Settings > HDR source).
+    pub transfer: Transfer,
+    /// Line plot position, 0 (top) .. 1 (bottom).
+    pub probe: f32,
+    /// Measure through the EBU R 103 low-pass filter.
+    pub lowpass: bool,
+    /// QC luma limits as 10-bit codes.
+    pub qc_limits: (u16, u16),
+    pub faces: FaceOptions,
+}
+
+impl Default for AnalysisSettings {
+    fn default() -> Self {
+        Self {
+            matrix: MatrixSetting::Auto,
+            transfer: Transfer::Sdr,
+            probe: 0.5,
+            lowpass: false,
+            qc_limits: DEFAULT_QC_LIMITS,
+            faces: FaceOptions::default(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FaceOptions {
+    /// Look for faces (a scope or the picture shows them).
+    pub detect: bool,
+    /// Measure only (a part of) the people: they replace the drawn regions.
+    pub only: bool,
+    /// Use the larger, slower model that also finds small faces.
+    pub small: bool,
+    /// What "only" measures: skin, hair, clothing or background.
+    pub part: Part,
+}
+
 /// State shared between capture, analysis and the UI commands.
 pub struct Shared {
     pub status: Mutex<Status>,
     /// Latest analysis products (see `Products::encode`).
     pub products: Mutex<Arc<Products>>,
-    /// Products the UI currently needs (`analysis::mask` bits).
-    pub want: AtomicU32,
-    /// Colour matrix setting: 0 = auto, 1 = 601, 2 = 709, 3 = 2020.
-    pub matrix: AtomicU8,
-    /// Selected test pattern (`testsignal::Pattern as u8`).
+    /// What each window asks for (products and zoom cut-outs).
+    pub wants: Mutex<Wants>,
+    pub settings: Mutex<AnalysisSettings>,
+    /// Selected test pattern (`testsignal::Pattern as u8`), read by the generator thread.
     pub test_pattern: Arc<AtomicU8>,
     /// Regions and qualifier limiting the analysis.
     pub selection: Mutex<Selection>,
-    /// Line plot position, 0 (top) .. 1 (bottom), stored as f32 bits.
-    pub probe_line: AtomicU32,
     /// Loaded 3D LUT, if any.
     pub lut: Mutex<Option<LutSetting>>,
     /// Running recording, if any. Receives every captured frame.
@@ -82,22 +118,6 @@ pub struct Shared {
     pub audio_options: Mutex<AudioOptions>,
     /// Faces found in the latest preview (see `start_face_detection`).
     pub faces: Mutex<FaceState>,
-    /// Look for faces (a scope or the picture shows them).
-    pub face_detection: AtomicBool,
-    /// Measure only the faces: they replace the drawn regions in every scope.
-    pub faces_only: AtomicBool,
-    /// Use the larger, slower model that also finds small faces.
-    pub small_faces: AtomicBool,
-    /// What Faces only measures (`selection::Part`): skin, hair, clothing or background.
-    pub auto_part: AtomicU8,
-    /// Measure through the EBU R 103 low-pass filter.
-    pub lowpass: AtomicBool,
-    /// The part of the picture a zoomed picture panel shows (x0, y0, x1, y1 in fractions).
-    pub zoom_rect: Mutex<[f32; 4]>,
-    /// QC luma limits as 10-bit codes (low in the lower 16 bits, high in the upper).
-    pub qc_limits: AtomicU32,
-    /// The source's HDR transfer (`analysis::Transfer`), for MaxCLL / MaxFALL.
-    pub hdr_transfer: AtomicU8,
 }
 
 /// Widest zoom cut-out sent to the UI (pixels).
@@ -135,9 +155,20 @@ impl Shared {
         *self.faces.lock().unwrap() = FaceState::default();
     }
 
+    /// A copy of the current settings.
+    pub fn settings(&self) -> AnalysisSettings {
+        *self.settings.lock().unwrap()
+    }
+
+    /// Change the settings (from a UI command).
+    pub fn update_settings(&self, f: impl FnOnce(&mut AnalysisSettings)) {
+        f(&mut self.settings.lock().unwrap());
+    }
+
     /// Whether faces are being looked for at all.
     pub fn faces_wanted(&self) -> bool {
-        self.face_detection.load(Ordering::Relaxed) || self.faces_only.load(Ordering::Relaxed)
+        let f = self.settings().faces;
+        f.detect || f.only
     }
 }
 
@@ -172,7 +203,7 @@ pub fn start_face_detection(shared: Arc<Shared>) {
                 std::thread::sleep(std::time::Duration::from_millis(20));
                 continue;
             };
-            let model = if shared.small_faces.load(Ordering::Relaxed) { ModelSize::SmallFaces } else { ModelSize::Fast };
+            let model = if shared.settings().faces.small { ModelSize::SmallFaces } else { ModelSize::Fast };
             if detector.as_ref().is_some_and(|d| d.model != model) {
                 detector = None;
             }
@@ -219,24 +250,15 @@ impl Default for Shared {
         Self {
             status: Mutex::default(),
             products: Mutex::new(Arc::new(Products::default())),
-            want: AtomicU32::new(mask::DEFAULT),
-            matrix: AtomicU8::new(0),
+            wants: Mutex::default(),
+            settings: Mutex::default(),
             test_pattern: Arc::new(AtomicU8::new(0)),
             selection: Mutex::default(),
-            probe_line: AtomicU32::new(0.5f32.to_bits()),
             lut: Mutex::new(None),
             recorder: Mutex::new(None),
             audio: Mutex::new(None),
             audio_options: Mutex::default(),
             faces: Mutex::default(),
-            face_detection: AtomicBool::new(false),
-            faces_only: AtomicBool::new(false),
-            small_faces: AtomicBool::new(false),
-            auto_part: AtomicU8::new(0),
-            lowpass: AtomicBool::new(false),
-            zoom_rect: Mutex::new([0.0, 0.0, 1.0, 1.0]),
-            qc_limits: AtomicU32::new(55 | (966 << 16)),
-            hdr_transfer: AtomicU8::new(0),
         }
     }
 }
@@ -386,7 +408,6 @@ fn run(slot: Arc<Slot>, shared: Arc<Shared>) {
     let mut seq: u32 = 0;
     // YCbCr table for the loaded LUT, rebuilt when the LUT or matrix changes.
     let mut lut_cache: Option<(u64, Matrix, YccLut)> = None;
-    let mut nits_cache: Option<(Transfer, Vec<f32>)> = None;
     loop {
         let frame = {
             let mut guard = slot.frame.lock().unwrap();
@@ -401,17 +422,22 @@ fn run(slot: Arc<Slot>, shared: Arc<Shared>) {
             }
         };
         seq = seq.wrapping_add(1).max(1);
+        let settings = shared.settings();
+        let now = std::time::Instant::now();
+        let (asked, zooms) = {
+            let mut w = shared.wants.lock().unwrap();
+            (w.union(now), w.zooms(mask::ZOOM, now))
+        };
         // Face detection works on the preview picture, so it is made then too.
-        let want = shared.want.load(Ordering::Relaxed) | mask::STATS | if shared.faces_wanted() { mask::PREVIEW } else { 0 };
-        let matrix = resolve_matrix(shared.matrix.load(Ordering::Relaxed), frame.height);
+        let faces_wanted = settings.faces.detect || settings.faces.only;
+        let want = asked | mask::STATS | if faces_wanted { mask::PREVIEW } else { 0 };
+        let matrix = settings.matrix.resolve(frame.height, settings.transfer);
         let mut selection = shared.selection.lock().unwrap().clone();
-        if shared.faces_only.load(Ordering::Relaxed) {
-            let part = Part::from_u8(shared.auto_part.load(Ordering::Relaxed));
-            let (shapes, polygons) = part_regions(&shared.faces.lock().unwrap().faces, part);
+        if settings.faces.only {
+            let (shapes, polygons) = part_regions(&shared.faces.lock().unwrap().faces, settings.faces.part);
             selection.shapes = shapes;
             selection.polygons = polygons;
         }
-        let probe = f32::from_bits(shared.probe_line.load(Ordering::Relaxed));
         let lut_setting = shared.lut.lock().unwrap().clone();
         let lut = match lut_setting {
             Some(ls) if ls.view || ls.measure => {
@@ -424,40 +450,25 @@ fn run(slot: Arc<Slot>, shared: Arc<Shared>) {
             _ => None,
         };
         let started = std::time::Instant::now();
-        analyzer.lowpass = shared.lowpass.load(Ordering::Relaxed);
-        let limits = shared.qc_limits.load(Ordering::Relaxed);
-        analyzer.qc_limits = ((limits & 0xffff) as i32, (limits >> 16) as i32);
+        analyzer.lowpass = settings.lowpass;
+        analyzer.qc_limits = settings.qc_limits;
+        analyzer.transfer = settings.transfer;
         let (stats, mut products) =
-            analyzer.analyze(&frame.data, frame.width, frame.height, frame.row_bytes, want, matrix, &selection, probe, lut, seq);
-        if want & mask::ZOOM != 0 {
-            let rect = *shared.zoom_rect.lock().unwrap();
-            let view_lut = lut.filter(|l| l.view).map(|l| l.lut);
-            products.zoom = zoom_crop(&frame.data, frame.width, frame.height, frame.row_bytes, matrix, rect, ZOOM_MAX_W, view_lut);
-        }
-        // HDR light levels, only for a PQ or HLG source.
-        let transfer = Transfer::from_u8(shared.hdr_transfer.load(Ordering::Relaxed));
-        let light = if transfer == Transfer::Sdr {
-            None
-        } else {
-            if nits_cache.as_ref().map(|(t, _)| *t) != Some(transfer) {
-                nits_cache = Some((transfer, transfer.nits_table()));
-            }
-            let table = &nits_cache.as_ref().unwrap().1;
-            Some(light_levels(&frame.data, frame.width, frame.height, frame.row_bytes, matrix, table))
-        };
-        // QC: black borders (at or below 2 %) and a frozen picture.
-        let borders = blanking(&frame.data, frame.width, frame.height, frame.row_bytes, 82);
-        let fp = fingerprint(&frame.data, frame.width, frame.height, frame.row_bytes);
+            analyzer.analyze(&frame.data, frame.width, frame.height, frame.row_bytes, want, matrix, &selection, settings.probe, lut, seq);
+        // A sharp cut-out for each window with a zoomed picture panel.
+        let view_lut = lut.filter(|l| l.view).map(|l| l.lut);
+        products.zooms = zooms
+            .into_iter()
+            .filter_map(|(window, rect)| {
+                zoom_crop(&frame.data, frame.width, frame.height, frame.row_bytes, matrix, rect, ZOOM_MAX_W, view_lut).map(|z| (window, z))
+            })
+            .collect();
         let took = started.elapsed().as_secs_f32() * 1000.0;
         *shared.products.lock().unwrap() = Arc::new(products);
         *slot.spare.lock().unwrap() = Some(frame.data);
         let mut st = shared.status.lock().unwrap();
         st.frames_analyzed += 1;
         st.stats = Some(stats);
-        st.blanking = borders;
-        st.frozen_frames = if fp == st.last_fingerprint { st.frozen_frames + 1 } else { 0 };
-        st.last_fingerprint = fp;
-        st.light = light;
         // Smoothed over ~25 frames; the peak decays so one slow frame fades out.
         st.analysis_ms = if st.frames_analyzed == 1 { took } else { st.analysis_ms * 0.96 + took * 0.04 };
         st.analysis_peak_ms = took.max(st.analysis_peak_ms * 0.96);
@@ -487,7 +498,7 @@ mod tests {
     #[test]
     fn end_to_end_with_test_signal() {
         let shared = Arc::new(Shared::default());
-        shared.want.store(u32::MAX, Ordering::Relaxed);
+        shared.wants.lock().unwrap().update("test", u32::MAX, std::time::Instant::now());
         let (analyzer, sink) = Analyzer::start(shared.clone());
         let mut buf = Vec::new();
         let rb = Generator::default().render(Pattern::Bars, 0.0, &mut buf);

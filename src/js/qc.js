@@ -142,7 +142,8 @@ export class QC {
 
       // The built-in test signal is a still, so it never counts as frozen.
       const test = /^test signal/i.test(s.source || "");
-      const frozenS = (s.frozenFrames || 0) / (s.fps || this.fps || 25);
+      // Measured by the backend in seconds since the picture last changed.
+      const frozenS = s.frozenSeconds || 0;
       if (test) r.frozen = ["off", "Not for the test signal"];
       else r.frozen = frozenS >= set.freezeSeconds ? ["warn", `Same frame for ${frozenS.toFixed(1)} s`] : ["ok", ""];
     }

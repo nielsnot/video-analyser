@@ -4,6 +4,7 @@
 //! 10-bit YCbCr. Levels outside 0-100 % are real code values (down to code 4
 //! = -6.8 %, up to code 1019 = 109 %), exactly as a camera could send them.
 
+use crate::hdr::pq_signal;
 use crate::analysis::{pack_v210_group_yuv, rgb_to_ycbcr_codes, v210_row_bytes, Matrix};
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -176,26 +177,6 @@ fn smpte_bars(x: usize, y: usize) -> Ycc {
         ];
         let level = STEPS.iter().find(|(end, _)| u < *end).map(|s| s.1).unwrap_or(0.0);
         grey(level)
-    }
-}
-
-/// PQ signal (0..1) for a display luminance in cd/m² (BT.2100 inverse EOTF).
-pub fn pq_signal(nits: f64) -> f64 {
-    let (m1, m2) = (0.1593017578125, 78.84375);
-    let (c1, c2, c3) = (0.8359375, 18.8515625, 18.6875);
-    let y = (nits / 10_000.0).clamp(0.0, 1.0).powf(m1);
-    ((c1 + c2 * y) / (1.0 + c3 * y)).powf(m2)
-}
-
-/// HLG signal (0..1) for a display luminance in cd/m² on a 1000 cd/m² display
-/// (BT.2100: system gamma 1.2, black at 0), for neutral greys.
-pub fn hlg_signal(nits: f64) -> f64 {
-    let (a, b, c) = (0.17883277, 0.28466892, 0.55991073);
-    let e = (nits / 1000.0).clamp(0.0, 1.0).powf(1.0 / 1.2);
-    if e <= 1.0 / 12.0 {
-        (3.0 * e).sqrt()
-    } else {
-        a * (12.0 * e - b).ln() + c
     }
 }
 
@@ -582,15 +563,8 @@ mod tests {
 
     #[test]
     fn hdr_reference_levels() {
-        // BT.2408: HDR reference white (203 cd/m²) is 75 % HLG and 58 % PQ;
-        // the 18 % grey card (26 cd/m²) is 38 % in both.
-        assert!((hlg_signal(203.0) - 0.75).abs() < 0.005, "{}", hlg_signal(203.0));
-        assert!((pq_signal(203.0) - 0.58).abs() < 0.005, "{}", pq_signal(203.0));
-        assert!((hlg_signal(26.0) - 0.38).abs() < 0.01, "{}", hlg_signal(26.0));
-        assert!((pq_signal(26.0) - 0.38).abs() < 0.01, "{}", pq_signal(26.0));
-        assert!((pq_signal(10_000.0) - 1.0).abs() < 1e-9 && pq_signal(0.0) < 1e-6);
-        assert!((hlg_signal(1000.0) - 1.0).abs() < 1e-6);
-        // The top bars sit at those levels: white bar of the HLG pattern at 75 %.
+        // The curves themselves are tested in hdr.rs. The top bars sit at the
+        // reference levels: white bar of the HLG pattern at 75 %.
         let white = hdr_bars(WIDTH / 8 + 10, 10, false).0;
         assert!(white.abs_diff(64 + (876.0 * 0.75f64).round() as u16) <= 1, "{white}");
         let s = analyse(Pattern::PqBars, 0.0);

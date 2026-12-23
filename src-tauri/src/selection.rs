@@ -56,9 +56,10 @@ impl Selection {
 }
 
 /// Which part of the people to measure automatically (from detected faces).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Part {
     /// The faces themselves (ellipses inside the face boxes).
+    #[default]
     Skin = 0,
     /// The hair: a cap above each face.
     Hair = 1,
@@ -69,15 +70,6 @@ pub enum Part {
 }
 
 impl Part {
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            1 => Part::Hair,
-            2 => Part::Clothing,
-            3 => Part::Background,
-            _ => Part::Skin,
-        }
-    }
-
     pub fn from_name(name: &str) -> Option<Self> {
         Some(match name {
             "skin" => Part::Skin,

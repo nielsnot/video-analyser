@@ -21,9 +21,13 @@ for a release from the section with its version number.
 - **EBU R 103 filter** (Settings): measure through a horizontal low-pass filter, so one-pixel overshoots on sharp edges don't count as errors in the scopes, the statistics and QC.
 
 ### Changed
+- The HDR light levels (MaxCLL, MaxFALL) are measured on all CPU cores instead of one, together with the other frame measurements, so turning on an HDR source costs less analysis time.
 - The bar that appears when you hover over a scope no longer changes size or jumps: controls that don't apply right now are greyed out instead of hidden, and buttons that step through choices keep one width.
 
 ### Fixed
+- With an HDR source (PQ or HLG) and the matrix on Auto, HD pictures were read with the Rec. 709 matrix; BT.2100 signals now always use BT.2020. This affected MaxCLL/MaxFALL, the RGB waveforms, the gamut check and the vectorscope targets.
+- Two zoomed picture panels in different windows no longer take each other's sharp cut-out: each window gets its own.
+- A frozen picture is now timed in seconds, so it is reported correctly when the analysis drops frames.
 - The app didn't build after the QC changes: black borders and the frame fingerprint were measured after the frame buffer had been handed back.
 - A small vertical scrollbar next to the view tabs (the active tab overlapped the bottom line by one pixel).
 

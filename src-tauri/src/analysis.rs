@@ -69,7 +69,6 @@ pub mod mask {
     pub const PREVIEW_ANY: u32 = PREVIEW | PREVIEW_Y | PREVIEW_C | DETAIL | PREVIEW_SEL;
     /// Waveform bit per channel, indexed by `CH_*`.
     pub const WF: [u32; super::CHANNELS] = [WF_Y, WF_CB, WF_CR, WF_R, WF_G, WF_B];
-    pub const DEFAULT: u32 = PREVIEW | WF_Y | STATS;
 }
 
 /// Magic number at the start of an encoded frame: "VAF1".
@@ -121,15 +120,39 @@ impl Matrix {
     }
 }
 
-/// Matrix selection as stored in settings: 0 = auto, 1 = 601, 2 = 709, 3 = 2020.
-pub fn resolve_matrix(setting: u8, height: usize) -> Matrix {
-    match setting {
-        1 => Matrix::Rec601,
-        2 => Matrix::Rec709,
-        3 => Matrix::Rec2020,
-        _ => Matrix::auto_for(height),
+/// The matrix chosen in the UI: automatic, or a fixed one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MatrixSetting {
+    #[default]
+    Auto,
+    Fixed(Matrix),
+}
+
+impl MatrixSetting {
+    /// "auto", "601", "709" or "2020".
+    pub fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "auto" => MatrixSetting::Auto,
+            "601" => MatrixSetting::Fixed(Matrix::Rec601),
+            "709" => MatrixSetting::Fixed(Matrix::Rec709),
+            "2020" => MatrixSetting::Fixed(Matrix::Rec2020),
+            _ => return None,
+        })
+    }
+
+    /// The matrix to use. Automatic follows the picture height, except that a
+    /// PQ or HLG signal always uses BT.2020 (BT.2100).
+    pub fn resolve(self, height: usize, transfer: Transfer) -> Matrix {
+        match self {
+            MatrixSetting::Fixed(m) => m,
+            MatrixSetting::Auto if transfer != Transfer::Sdr => Matrix::Rec2020,
+            MatrixSetting::Auto => Matrix::auto_for(height),
+        }
     }
 }
+
+/// QC luma limits as 10-bit codes: -1 % and 103 % (EBU R 103).
+pub const DEFAULT_QC_LIMITS: (u16, u16) = (55, 966);
 
 /// Fixed-point (16.16) coefficients to go from YCbCr codes to RGB codes.
 #[derive(Clone, Copy, Debug)]
@@ -245,6 +268,13 @@ pub struct FrameStats {
     pub matrix: Option<Matrix>,
     /// Share of the picture that was analysed, when a region or qualifier is active.
     pub selected_pct: Option<f32>,
+    /// Black borders: top, bottom, left, right (source pixels).
+    pub blanking: [u32; 4],
+    /// How long the picture has been exactly the same (seconds; 0 when it moves).
+    pub frozen_seconds: f32,
+    /// HDR light levels (cd/m²): the brightest max(R,G,B) and the frame
+    /// average, with a PQ or HLG source.
+    pub light: Option<(f32, f32)>,
 }
 
 impl FrameStats {
@@ -295,8 +325,8 @@ pub struct Products {
     /// Histogram counts, CHANNELS x HIST_BINS (RGB clamped to 0..1023).
     pub histogram: Option<Vec<u32>>,
     pub ranges: [Option<ChannelRange>; CHANNELS],
-    /// Cut-out for the zoomed picture panel (set by the pipeline).
-    pub zoom: Option<ZoomCrop>,
+    /// Cut-outs for zoomed picture panels, per window (set by the pipeline).
+    pub zooms: Vec<(String, ZoomCrop)>,
     /// Colour of the luma waveform, WFC_SIZE x WFC_SIZE RGB.
     pub wf_color: Option<Vec<u8>>,
 }
@@ -610,8 +640,15 @@ pub struct FrameAnalyzer {
     /// Measure through a horizontal low-pass filter, as EBU R 103 recommends,
     /// so one-pixel overshoots on sharp edges don't count as errors.
     pub lowpass: bool,
-    /// QC luma limits as 10-bit codes (default -1 % and 103 %).
-    pub qc_limits: (i32, i32),
+    /// QC luma limits as 10-bit codes (pixels below / above are counted).
+    pub qc_limits: (u16, u16),
+    /// The source's transfer: with PQ or HLG the light levels are measured.
+    pub transfer: Transfer,
+    /// Code -> cd/m² table for `transfer`.
+    nits: Option<(Transfer, Vec<f32>)>,
+    /// The previous frame's fingerprint and when the picture last changed.
+    last_fingerprint: u64,
+    changed_at: Option<std::time::Instant>,
 }
 
 impl Default for FrameAnalyzer {
@@ -632,7 +669,11 @@ impl FrameAnalyzer {
             bands: (0..threads).map(|_| Band::new()).collect(),
             chroma_cache: None,
             lowpass: false,
-            qc_limits: (55, 966),
+            qc_limits: DEFAULT_QC_LIMITS,
+            transfer: Transfer::Sdr,
+            nits: None,
+            last_fingerprint: 0,
+            changed_at: None,
             threads,
             cols: Vec::new(),
             width: 0,
@@ -671,7 +712,7 @@ impl FrameAnalyzer {
         let hist = want & mask::HISTOGRAM != 0;
         let vec = want & mask::VECTOR != 0;
         let rgb = wf[CH_R] || wf[CH_G] || wf[CH_B] || hist;
-        let (qc_lo, qc_hi) = self.qc_limits;
+        let (qc_lo, qc_hi) = (self.qc_limits.0 as i32, self.qc_limits.1 as i32);
         let wf_color = want & mask::WF_COLOR != 0 && wf[CH_Y];
         let rgb = rgb || wf_color;
         let wants = Wants { qc_lo, qc_hi, wf_color, wf, vec, hist, rgb, chroma: rgb || wf[CH_CB] || wf[CH_CR] || vec };
@@ -777,6 +818,24 @@ impl FrameAnalyzer {
         if want & mask::LINE != 0 {
             products.line = Some(probe_line(data, width, height, row_bytes, probe, measure_lut));
         }
+
+        // Whole-frame QC measurements (regions don't apply): black borders
+        // (at or below 2 %), a frozen picture, and HDR light levels.
+        stats.blanking = blanking(data, width, height, row_bytes, 82);
+        let fp = fingerprint(data, width, height, row_bytes);
+        let now = std::time::Instant::now();
+        if fp != self.last_fingerprint || self.changed_at.is_none() {
+            self.last_fingerprint = fp;
+            self.changed_at = Some(now);
+        }
+        stats.frozen_seconds = self.changed_at.map_or(0.0, |t| now.duration_since(t).as_secs_f32());
+        if self.transfer != Transfer::Sdr {
+            if self.nits.as_ref().map(|(t, _)| *t) != Some(self.transfer) {
+                self.nits = Some((self.transfer, self.transfer.nits_table()));
+            }
+            let table = &self.nits.as_ref().unwrap().1;
+            stats.light = Some(light_levels_parallel(data, width, height, row_bytes, matrix, table, self.threads));
+        }
         (stats, products)
     }
 
@@ -839,21 +898,24 @@ pub fn fingerprint(data: &[u8], width: usize, height: usize, row_bytes: usize) -
     h
 }
 
-/// HDR transfer of the source, for the light-level statistics.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Transfer curve of the source (Settings > HDR source).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Transfer {
-    Sdr = 0,
-    Pq = 1,
-    Hlg = 2,
+    #[default]
+    Sdr,
+    Pq,
+    Hlg,
 }
 
 impl Transfer {
-    pub fn from_u8(v: u8) -> Self {
-        match v {
-            1 => Transfer::Pq,
-            2 => Transfer::Hlg,
-            _ => Transfer::Sdr,
-        }
+    /// "sdr", "pq" or "hlg".
+    pub fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "sdr" => Transfer::Sdr,
+            "pq" => Transfer::Pq,
+            "hlg" => Transfer::Hlg,
+            _ => return None,
+        })
     }
 
     /// Display light (cd/m²) per 10-bit narrow-range code. PQ: BT.2100 EOTF.
@@ -864,16 +926,8 @@ impl Transfer {
             .map(|code| {
                 let e = ((code as f64 - 64.0) / 876.0).clamp(0.0, 1.0);
                 let nits = match self {
-                    Transfer::Pq => {
-                        let (m1, m2, c1, c2, c3) = (0.1593017578125, 78.84375, 0.8359375, 18.8515625, 18.6875);
-                        let v = e.powf(1.0 / m2);
-                        10_000.0 * ((v - c1).max(0.0) / (c2 - c3 * v)).powf(1.0 / m1)
-                    }
-                    Transfer::Hlg => {
-                        let (a, b, c) = (0.17883277, 0.28466892, 0.55991073);
-                        let scene = if e <= 0.5 { e * e / 3.0 } else { (((e - c) / a).exp() + b) / 12.0 };
-                        1000.0 * scene.powf(1.2)
-                    }
+                    Transfer::Pq => crate::hdr::pq_nits(e),
+                    Transfer::Hlg => crate::hdr::hlg_nits(e),
                     Transfer::Sdr => 100.0 * e.powf(2.4),
                 };
                 nits as f32
@@ -885,17 +939,45 @@ impl Transfer {
 /// Light levels of one frame (CTA-861.3): the brightest pixel's max(R, G, B)
 /// in cd/m² (towards MaxCLL) and the frame average of max(R, G, B) (towards
 /// MaxFALL). Every pixel counts.
+#[cfg(test)]
 pub fn light_levels(data: &[u8], width: usize, height: usize, row_bytes: usize, matrix: Matrix, nits: &[f32]) -> (f32, f32) {
+    light_levels_parallel(data, width, height, row_bytes, matrix, nits, 1)
+}
+
+/// `light_levels` spread over `threads` bands of lines.
+fn light_levels_parallel(data: &[u8], width: usize, height: usize, row_bytes: usize, matrix: Matrix, nits: &[f32], threads: usize) -> (f32, f32) {
     if width == 0 || height == 0 || data.len() < row_bytes * height || nits.len() < 1024 {
         return (0.0, 0.0);
     }
+    let n = threads.min(height.div_ceil(64)).max(1);
+    let per = height.div_ceil(n);
+    let parts: Vec<(f32, f64)> = if n == 1 {
+        vec![light_rows(data, width, 0..height, row_bytes, matrix, nits)]
+    } else {
+        std::thread::scope(|s| {
+            let handles: Vec<_> = (0..n)
+                .map(|i| {
+                    let rows = (i * per).min(height)..((i + 1) * per).min(height);
+                    s.spawn(move || light_rows(data, width, rows, row_bytes, matrix, nits))
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap_or((0.0, 0.0))).collect()
+        })
+    };
+    let peak = parts.iter().fold(0f32, |a, p| a.max(p.0));
+    let sum: f64 = parts.iter().map(|p| p.1).sum();
+    (peak, (sum / (width * height) as f64) as f32)
+}
+
+/// Brightest max(R,G,B) and the sum of max(R,G,B) over some lines, in cd/m².
+fn light_rows(data: &[u8], width: usize, rows: Range<usize>, row_bytes: usize, matrix: Matrix, nits: &[f32]) -> (f32, f64) {
     let coeffs = RgbCoeffs::new(matrix);
     let pairs = width.div_ceil(2);
     let (mut ly, mut lcb, mut lcr) = (vec![0i32; width], vec![0i32; pairs], vec![0i32; pairs]);
     let (mut pcb, mut pcr) = (vec![0i32; width], vec![0i32; width]);
     let (mut r, mut g, mut b) = (vec![0i32; width], vec![0i32; width], vec![0i32; width]);
     let (mut peak, mut sum) = (0f32, 0f64);
-    for y in 0..height {
+    for y in rows {
         decode_line(&data[y * row_bytes..y * row_bytes + row_bytes], width, &mut ly, &mut lcb, &mut lcr);
         for x in 0..width {
             pcb[x] = lcb[x >> 1];
@@ -911,7 +993,7 @@ pub fn light_levels(data: &[u8], width: usize, height: usize, row_bytes: usize, 
         }
         sum += line as f64;
     }
-    (peak, (sum / (width * height) as f64) as f32)
+    (peak, sum)
 }
 
 /// Horizontal 5-tap binomial low-pass (1 4 6 4 1) / 16, edges held.
@@ -1239,7 +1321,7 @@ fn push_u32_section(out: &mut Vec<u8>, tag: u32, a: u32, b: u32, v: &[u32]) {
 
 impl Products {
     /// Upper bound of the encoded size for `want`, so `encode` allocates once.
-    fn encoded_len(&self, want: u32) -> usize {
+    fn encoded_len(&self, want: u32, window: Option<&str>) -> usize {
         let section = |bytes: usize| 16 + bytes + 3;
         let mut n = 20;
         if let Some(p) = &self.preview {
@@ -1259,7 +1341,7 @@ impl Products {
         if let (true, Some(l)) = (want & mask::LINE != 0, &self.line) {
             n += section(l.y.len() * 6);
         }
-        if let (true, Some(z)) = (want & mask::ZOOM != 0, &self.zoom) {
+        if let (true, Some(z)) = (want & mask::ZOOM != 0, self.zoom_for(window)) {
             n += section(8 + z.y.len() * 2 + z.rgb.len());
         }
         if let (true, Some(c)) = (want & mask::WF_COLOR != 0, &self.wf_color) {
@@ -1292,8 +1374,22 @@ impl Products {
     /// - VECTOR: a = b = VEC_SIZE, u32 counts
     /// - HISTOGRAM: a = HIST_BINS, b = CHANNELS, u32 counts
     /// - STATS: a = CHANNELS, per channel i32 present, min, max
+    /// The cut-out for a window (any one when no window is named).
+    pub fn zoom_for(&self, window: Option<&str>) -> Option<&ZoomCrop> {
+        match window {
+            Some(w) => self.zooms.iter().find(|(l, _)| l == w).map(|(_, z)| z),
+            None => self.zooms.first().map(|(_, z)| z),
+        }
+    }
+
+    #[cfg(test)]
     pub fn encode(&self, want: u32) -> Vec<u8> {
-        let mut out = Vec::with_capacity(self.encoded_len(want));
+        self.encode_for(want, None)
+    }
+
+    /// Encode for one window: the zoom cut-out is that window's own.
+    pub fn encode_for(&self, want: u32, window: Option<&str>) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.encoded_len(want, window));
         for v in [FRAME_MAGIC, self.seq, self.width as u32, self.height as u32, 0] {
             out.extend_from_slice(&v.to_le_bytes());
         }
@@ -1329,7 +1425,7 @@ impl Products {
             push_section(&mut out, mask::WF_COLOR, WFC_SIZE as u32, WFC_SIZE as u32, c);
             count += 1;
         }
-        if let (true, Some(z)) = (want & mask::ZOOM != 0, &self.zoom) {
+        if let (true, Some(z)) = (want & mask::ZOOM != 0, self.zoom_for(window)) {
             // Where the cut-out is (source pixels), its luma, then its RGB.
             let len = 8 + z.y.len() * 2 + z.rgb.len();
             push_section_with(&mut out, mask::ZOOM, z.width as u32, z.height as u32, len, |o| {
@@ -1722,6 +1818,54 @@ mod tests {
     }
 
     #[test]
+    fn matrix_setting_follows_hdr() {
+        assert_eq!(MatrixSetting::Auto.resolve(1080, Transfer::Sdr), Matrix::Rec709);
+        assert_eq!(MatrixSetting::Auto.resolve(576, Transfer::Sdr), Matrix::Rec601);
+        // PQ and HLG are BT.2100: always the BT.2020 matrix when automatic.
+        assert_eq!(MatrixSetting::Auto.resolve(1080, Transfer::Pq), Matrix::Rec2020);
+        assert_eq!(MatrixSetting::Auto.resolve(1080, Transfer::Hlg), Matrix::Rec2020);
+        // A fixed choice wins.
+        assert_eq!(MatrixSetting::Fixed(Matrix::Rec709).resolve(2160, Transfer::Pq), Matrix::Rec709);
+        assert_eq!(MatrixSetting::from_name("2020"), Some(MatrixSetting::Fixed(Matrix::Rec2020)));
+        assert_eq!(MatrixSetting::from_name("x"), None);
+        assert_eq!(Transfer::from_name("hlg"), Some(Transfer::Hlg));
+        // The default QC limits are -1 % and 103 %.
+        assert_eq!(DEFAULT_QC_LIMITS, (percent_to_code(-1.0), percent_to_code(103.0)));
+    }
+
+    #[test]
+    fn analyzer_measures_borders_freeze_and_light() {
+        let (w, h) = (96, 60);
+        let row_bytes = v210_row_bytes(w);
+        let mut frame = vec![0u8; row_bytes * h];
+        for y in 0..h {
+            for g in 0..w / 6 {
+                let ys: [u16; 6] = std::array::from_fn(|i| if (6..h - 6).contains(&y) && (12..w - 12).contains(&(g * 6 + i)) { 572 } else { 64 });
+                frame[y * row_bytes + g * 16..y * row_bytes + g * 16 + 16].copy_from_slice(&pack_v210_group(ys));
+            }
+        }
+        let mut a = FrameAnalyzer::with_threads(4);
+        a.transfer = Transfer::Pq;
+        let sel = Selection::default();
+        let (s1, _) = a.analyze(&frame, w, h, row_bytes, mask::STATS, Matrix::Rec2020, &sel, 0.5, None, 1);
+        assert_eq!(s1.blanking, [6, 6, 12, 12]);
+        assert_eq!(s1.frozen_seconds, 0.0);
+        // Light levels in parallel match the single-threaded result.
+        let (cll, fall) = s1.light.expect("PQ measures light");
+        let (cll1, fall1) = light_levels(&frame, w, h, row_bytes, Matrix::Rec2020, &Transfer::Pq.nits_table());
+        assert!((cll - cll1).abs() < 1e-3 && (fall - fall1).abs() < 1e-3, "{cll} {fall} vs {cll1} {fall1}");
+        assert!((cll - crate::hdr::pq_nits(0.58) as f32).abs() < 1.0, "{cll}");
+        // The same frame again: frozen for a moment.
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let (s2, _) = a.analyze(&frame, w, h, row_bytes, mask::STATS, Matrix::Rec2020, &sel, 0.5, None, 2);
+        assert!(s2.frozen_seconds >= 0.02, "{}", s2.frozen_seconds);
+        // SDR: no light levels.
+        a.transfer = Transfer::Sdr;
+        let (s3, _) = a.analyze(&frame, w, h, row_bytes, mask::STATS, Matrix::Rec709, &sel, 0.5, None, 3);
+        assert!(s3.light.is_none());
+    }
+
+    #[test]
     fn light_levels_of_a_pq_frame() {
         let pq = Transfer::Pq.nits_table();
         // Code 940 is 10 000 cd/m², 64 is black; about 58 % is 203 cd/m².
@@ -1823,12 +1967,14 @@ mod tests {
         // Wider than max_w: scaled down to max_w.
         let z = zoom_crop(&frame, w, h, row_bytes, Matrix::Rec709, [0.0, 0.0, 1.0, 1.0], 32, None).unwrap();
         assert_eq!((z.width, z.height), (32, 16));
-        let mut p = Products { seq: 1, width: w, height: h, zoom: Some(z), ..Default::default() };
-        let bytes = p.encode(mask::ZOOM);
-        assert!(bytes.len() <= p.encoded_len(mask::ZOOM));
+        let mut p = Products { seq: 1, width: w, height: h, zooms: vec![("scope-a".into(), z)], ..Default::default() };
+        let bytes = p.encode_for(mask::ZOOM, Some("scope-a"));
+        assert!(bytes.len() <= p.encoded_len(mask::ZOOM, Some("scope-a")));
         assert_eq!(u32::from_le_bytes(bytes[16..20].try_into().unwrap()), 1);
         assert_eq!(u32::from_le_bytes(bytes[20..24].try_into().unwrap()), mask::ZOOM);
-        p.zoom = None;
+        // Another window gets no cut-out of this one.
+        assert_eq!(u32::from_le_bytes(p.encode_for(mask::ZOOM, Some("main"))[16..20].try_into().unwrap()), 0);
+        p.zooms.clear();
         assert_eq!(u32::from_le_bytes(p.encode(mask::ZOOM)[16..20].try_into().unwrap()), 0);
     }
 
@@ -1856,7 +2002,7 @@ mod tests {
         assert_eq!(tags, ALL);
         assert_eq!(off, bytes.len());
         // One allocation: the estimate covers the whole encoding.
-        assert!(bytes.len() <= p.encoded_len(ALL));
+        assert!(bytes.len() <= p.encoded_len(ALL, None));
         // u16 sections hold the values little endian, in order.
         let ys = p.preview.as_ref().unwrap().y.as_ref().unwrap();
         let mut off = 20;
