@@ -5,6 +5,8 @@ for a release from the section with its version number.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-24
+
 ### Added
 - **Several LUTs and A/B comparison:** load up to 32 `.cube` LUTs at once (several files in one go too). In the LUT sheet you pick the one in use, or **No LUT** to switch them all off without unloading them. Mark one LUT **A** and another **B**, then switch between them with **A/B** in the toolbar or the **A** key. The analyser keeps the tables of the 8 most recently used LUTs, so switching back and forth is instant.
 - **Edit markers without removing them:** hover **Mark** (or **Pin** on the picture) for a list of the markers. Each has its name and its values (waveform level in %, vectorscope hue and saturation, pin position) to change in place, and a remove button.
