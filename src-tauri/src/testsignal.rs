@@ -489,14 +489,14 @@ impl Drop for TestSignal {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::analysis::{mask, FrameAnalyzer, CH_R};
+    use crate::analysis::{mask, FrameAnalyzer, Request, CH_R};
 
     fn analyse(p: Pattern, t: f64) -> crate::analysis::FrameStats {
         let mut g = Generator::default();
         let mut buf = Vec::new();
         let rb = g.render(p, t, &mut buf);
         let mut a = FrameAnalyzer::new();
-        a.analyze(&buf, WIDTH, HEIGHT, rb, mask::STATS | mask::HISTOGRAM, Matrix::Rec709, &Default::default(), 0.5, None, 1).0
+        a.analyze(&buf, WIDTH, HEIGHT, rb, &Request { want: mask::STATS | mask::HISTOGRAM, ..Default::default() }).0
     }
 
     #[test]
