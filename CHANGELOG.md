@@ -5,6 +5,10 @@ for a release from the section with its version number.
 
 ## [Unreleased]
 
+### Changed
+- **HDR light levels cost less:** MaxCLL and MaxFALL are now measured in the same pass as the scopes instead of a second pass over the frame. With a PQ source and the RGB parade open, one 1080p frame takes about 4 ms less (29 → 25 ms on one core); with only the picture open, about 1–2 ms less. They are still measured on every untouched pixel, whatever the regions, LUT or R 103 filter.
+- **Less memory:** the analyser allocates its waveform and vectorscope buffers when a scope first needs them, instead of all of them at start. With 8 analysis threads that is 0.2 MB instead of 50 MB at start, and 8 MB with the picture and the luma waveform.
+
 ## [0.12.0] - 2026-12-24
 
 ### Added
