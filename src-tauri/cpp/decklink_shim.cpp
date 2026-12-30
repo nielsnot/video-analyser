@@ -97,8 +97,10 @@ IDeckLinkIterator* create_iterator(long* result = nullptr) {
 #endif
 }
 
-// Version of the installed Desktop Video driver ("" when unknown).
-std::string driver_version() {
+// Version of the installed Desktop Video driver ("" when unknown), and as a
+// number (0xMMmmpp00, 0 when unknown).
+std::string driver_version(int64_t* number = nullptr) {
+    if (number) *number = 0;
     IDeckLinkAPIInformation* info = nullptr;
 #if defined(_WIN32)
     if (FAILED(CoCreateInstance(CLSID_CDeckLinkAPIInformation, nullptr, CLSCTX_ALL, IID_IDeckLinkAPIInformation,
@@ -111,6 +113,10 @@ std::string driver_version() {
     std::string out;
     dl_str_t s = nullptr;
     if (info->GetString(BMDDeckLinkAPIVersion, &s) == S_OK) out = to_utf8(s);
+    if (number) {
+        int64_t v = 0;
+        if (info->GetInt(BMDDeckLinkAPIVersion, &v) == S_OK) *number = v;
+    }
     info->Release();
     return out;
 }
@@ -340,10 +346,18 @@ extern "C" int32_t dl_probe(char* buf, int32_t buf_len) {
         dev->Release();
     }
     it->Release();
-    const std::string version = driver_version();
+    int64_t number = 0;
+    const std::string version = driver_version(&number);
     const std::string driver = version.empty() ? "Desktop Video" : "Desktop Video " + version;
     char msg[300];
-    if (all == 0) {
+    // This app uses the SDK 12.0 interfaces; an older driver lists the
+    // devices but doesn't offer their capture input in that form.
+    if (number > 0 && number < 0x0c000000) {
+        std::snprintf(msg, sizeof msg,
+                      "%s is installed, but this app needs Desktop Video 12.0 or newer. Install the latest "
+                      "Desktop Video from blackmagicdesign.com/support and restart the computer.",
+                      driver.c_str());
+    } else if (all == 0) {
         std::snprintf(msg, sizeof msg,
                       "%s is installed but sees no Blackmagic device. Check that the card or box is connected "
                       "and shows up in Desktop Video Setup; after installing a card, restart the computer.",
