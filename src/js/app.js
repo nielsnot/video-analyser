@@ -154,10 +154,23 @@ async function loadSources() {
     for (const s of sources) sourceSel.append(new Option(s.name, s.id));
     const device = sources.find((s) => s.kind === "decklink");
     sourceSel.value = sources.some((s) => s.id === keep) ? keep : device ? device.id : "test";
+    if (!device) explainNoDevice();
   } catch (e) {
     showError(e);
   }
   updateSourceControls();
+}
+
+/** No Blackmagic device in the list: say why, from the driver's own answer. */
+async function explainNoDevice() {
+  try {
+    const st = await invoke("decklink_status");
+    if (!st.built) return;
+    showMessage(`No Blackmagic device: ${st.report}`, { error: true });
+    el("build").title = st.report;
+  } catch {
+    // ignore
+  }
 }
 
 async function loadPatterns() {
@@ -610,6 +623,10 @@ function updateAudioReadout(s) {
     el("build").textContent = info.decklink
       ? `Version ${info.version}, with DeckLink support`
       : `Version ${info.version}, test patterns only (built without the DeckLink SDK)`;
+    if (info.decklink) {
+      const st = await invoke("decklink_status");
+      el("build").textContent += `. ${st.report}`;
+    }
   } catch (e) {
     // ignore
   }

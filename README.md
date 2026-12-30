@@ -249,7 +249,7 @@ All 1920 × 1080 at 25 fps, generated as real 10-bit YCbCr, so you can try every
 
 Ready-made installers are on the [Releases](../../releases) page: Windows (`.exe` or `.msi`), macOS (one `.dmg` for Apple Silicon and Intel) and Linux (`.deb`, `.rpm` or `.AppImage`).
 
-- Install **Blackmagic Desktop Video**, the driver for the capture card. The app talks to the card through it; you don't need the SDK.
+- Install **Blackmagic Desktop Video 12.0 or newer**, the driver for the capture card. The app talks to the card through it; you don't need the SDK. With an older version the app doesn't see the card.
 - Recording works out of the box: FFmpeg (with H.264 and H.265) comes with the app.
 - The builds are not signed. **Windows:** click *More info* → *Run anyway*. **macOS:** right-click the app → *Open*, or run `xattr -cr "/Applications/Video Analyser.app"` once.
 
@@ -273,7 +273,7 @@ The primary target device is the **UltraStudio Recorder 3G** (Thunderbolt, 3G-SD
 | Node.js | 18 or newer | 18 or newer | 18 or newer |
 | C++ toolchain | Visual Studio 2022 or Build Tools, workload **"Desktop development with C++"** (includes the Windows SDK and MIDL) | Xcode Command Line Tools (`xcode-select --install`) | `build-essential` |
 | WebView | WebView2 (included with Windows 10/11) | built in | `libwebkit2gtk-4.1-dev` and the other [Tauri prerequisites](https://tauri.app/start/prerequisites/) |
-| Blackmagic Desktop Video | driver installed | driver installed | driver installed |
+| Blackmagic Desktop Video | 12.0 or newer | 12.0 or newer | 12.0 or newer |
 | FFmpeg (for recording in a local build only) | `winget install ffmpeg` | `brew install ffmpeg` | `sudo apt install ffmpeg` |
 
 The installers ship their own FFmpeg: the build workflows download a static GPL build with libx264 and libx265 with [`scripts/fetch-ffmpeg.sh`](scripts/fetch-ffmpeg.sh) and bundle it as `video-analyser-ffmpeg`. See [`third_party/ffmpeg`](third_party/ffmpeg) for where it comes from and its license. A local `npm run dev` or `npm run build` uses an installed FFmpeg instead; run the script and build with `--config src-tauri/tauri.ffmpeg.conf.json` to bundle it too.
@@ -467,7 +467,7 @@ video-analyser/
 |---|---|
 | **`midl.exe not found` / `midl.exe failed`** (Windows) | On Windows the SDK ships an `.idl` file that has to be compiled with MIDL from the Windows SDK. Install the "Desktop development with C++" workload, or build from the **x64 Native Tools Command Prompt for VS 2022**. You can also set `MIDL` to the full path of `midl.exe`. |
 | **"Could not enable video input"** | Another application is using the device. Close OBS, Media Express or DaVinci Resolve. |
-| **The device doesn't appear under Source** | Check that Blackmagic Desktop Video Setup sees the device, and that the side panel says "DeckLink support: yes". If it says "no", the app was built with an empty `DECKLINK_SDK_DIR`. |
+| **The device doesn't appear under Source** | The app then says why at the top and in Settings (under the version): Desktop Video not installed or older than 12.0, no device found, or no device with a capture input. Update Desktop Video and restart the computer, and check that Desktop Video Setup sees the device. |
 | **"This device does not support automatic input format detection"** | The device can't report its input format. Fixed-mode capture is not implemented yet. |
 | **Status shows "no signal"** | Check the cable and the **Input** selection (SDI vs. HDMI). |
 | **"Frames analysed" is far below "frames received"** | The analysis can't keep up; **Analysis time** in the side panel shows how close it is to the time between frames. Use an optimised build (`npm run build`, or `npm run dev -- --release`), or close panels you don't need. |

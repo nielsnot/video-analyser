@@ -56,6 +56,20 @@ fn build_info() -> serde_json::Value {
     json!({ "decklink": cfg!(has_decklink), "version": env!("CARGO_PKG_VERSION") })
 }
 
+/// Whether the Blackmagic driver answers, with a report for the user (driver
+/// version and devices, or why none can be used). Async so it runs off the
+/// main thread, like `list_sources`.
+#[tauri::command]
+async fn decklink_status() -> serde_json::Value {
+    #[cfg(has_decklink)]
+    {
+        let (driver, report) = decklink::probe();
+        json!({ "built": true, "driver": driver, "devices": decklink::list_devices().len(), "report": report })
+    }
+    #[cfg(not(has_decklink))]
+    json!({ "built": false, "driver": false, "devices": 0, "report": "This build has no DeckLink support." })
+}
+
 // Async so it runs off the main (UI) thread; on Windows the DeckLink COM
 // objects are created in the multithreaded apartment.
 #[tauri::command]
@@ -611,6 +625,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             build_info,
+            decklink_status,
             list_sources,
             list_test_patterns,
             set_test_pattern,

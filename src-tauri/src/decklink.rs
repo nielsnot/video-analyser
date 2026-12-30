@@ -18,6 +18,7 @@ type FormatCb = extern "C" fn(user: *mut c_void, mode_name: *const c_char, fps: 
 
 extern "C" {
     fn dl_device_count() -> i32;
+    fn dl_probe(buf: *mut c_char, buf_len: i32) -> i32;
     fn dl_device_name(index: i32, buf: *mut c_char, buf_len: i32) -> i32;
     fn dl_open(
         index: i32,
@@ -29,6 +30,14 @@ extern "C" {
         err_len: i32,
     ) -> *mut c_void;
     fn dl_close(session: *mut c_void);
+}
+
+/// Whether the Desktop Video driver answers, and a short report for the user:
+/// the driver version, or why no device can be used.
+pub fn probe() -> (bool, String) {
+    let mut buf = [0 as c_char; 512];
+    let n = unsafe { dl_probe(buf.as_mut_ptr(), buf.len() as i32) };
+    (n >= 0, unsafe { CStr::from_ptr(buf.as_ptr()) }.to_string_lossy().into_owned())
 }
 
 /// Names of all DeckLink devices that have a capture input.

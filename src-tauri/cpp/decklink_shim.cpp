@@ -83,17 +83,42 @@ void com_init() {
 #endif
 }
 
-IDeckLinkIterator* create_iterator() {
+IDeckLinkIterator* create_iterator(long* result = nullptr) {
     com_init();
 #if defined(_WIN32)
     IDeckLinkIterator* it = nullptr;
-    if (FAILED(CoCreateInstance(CLSID_CDeckLinkIterator, nullptr, CLSCTX_ALL, IID_IDeckLinkIterator,
-                                (void**)&it)))
-        return nullptr;
+    HRESULT hr = CoCreateInstance(CLSID_CDeckLinkIterator, nullptr, CLSCTX_ALL, IID_IDeckLinkIterator, (void**)&it);
+    if (result) *result = (long)hr;
+    if (FAILED(hr)) return nullptr;
     return it;
 #else
+    if (result) *result = 0;
     return CreateDeckLinkIteratorInstance();
 #endif
+}
+
+// Version of the installed Desktop Video driver ("" when unknown), and as a
+// number (0xMMmmpp00, 0 when unknown).
+std::string driver_version(int64_t* number = nullptr) {
+    if (number) *number = 0;
+    IDeckLinkAPIInformation* info = nullptr;
+#if defined(_WIN32)
+    if (FAILED(CoCreateInstance(CLSID_CDeckLinkAPIInformation, nullptr, CLSCTX_ALL, IID_IDeckLinkAPIInformation,
+                                (void**)&info)))
+        info = nullptr;
+#else
+    info = CreateDeckLinkAPIInformationInstance();
+#endif
+    if (!info) return "";
+    std::string out;
+    dl_str_t s = nullptr;
+    if (info->GetString(BMDDeckLinkAPIVersion, &s) == S_OK) out = to_utf8(s);
+    if (number) {
+        int64_t v = 0;
+        if (info->GetInt(BMDDeckLinkAPIVersion, &v) == S_OK) *number = v;
+    }
+    info->Release();
+    return out;
 }
 
 // Returns the index-th device that has a capture input (AddRef'd), or nullptr.
@@ -280,6 +305,73 @@ extern "C" int32_t dl_device_count(void) {
     }
     it->Release();
     return n;
+}
+
+extern "C" int32_t dl_probe(char* buf, int32_t buf_len) {
+    long hr = 0;
+    IDeckLinkIterator* it = create_iterator(&hr);
+    if (!it) {
+#if defined(_WIN32)
+        const unsigned long code = (unsigned long)hr;
+        if (code == 0x80040154UL) {
+            // The class ids belong to the SDK version this app was built with
+            // (12.0); older drivers don't register them.
+            set_err(buf, buf_len,
+                    "Blackmagic Desktop Video is not installed, or it is older than version 12.0. "
+                    "Install the latest Desktop Video from blackmagicdesign.com/support and restart the computer.");
+        } else if (code == 0x80004002UL) {
+            set_err(buf, buf_len,
+                    "The installed Desktop Video does not offer the interface this app uses (version mismatch).");
+        } else {
+            char msg[200];
+            std::snprintf(msg, sizeof msg, "Could not reach the Desktop Video driver (error 0x%08lX).", code);
+            set_err(buf, buf_len, msg);
+        }
+#else
+        set_err(buf, buf_len,
+                "Blackmagic Desktop Video is not installed, or it is older than version 12.0. "
+                "Install the latest Desktop Video from blackmagicdesign.com/support.");
+#endif
+        return -1;
+    }
+    int32_t all = 0, inputs = 0;
+    IDeckLink* dev = nullptr;
+    while (it->Next(&dev) == S_OK) {
+        all++;
+        IDeckLinkInput* in = nullptr;
+        if (dev->QueryInterface(IID_IDeckLinkInput, (void**)&in) == S_OK) {
+            in->Release();
+            inputs++;
+        }
+        dev->Release();
+    }
+    it->Release();
+    int64_t number = 0;
+    const std::string version = driver_version(&number);
+    const std::string driver = version.empty() ? "Desktop Video" : "Desktop Video " + version;
+    char msg[300];
+    // This app uses the SDK 12.0 interfaces; an older driver lists the
+    // devices but doesn't offer their capture input in that form.
+    if (number > 0 && number < 0x0c000000) {
+        std::snprintf(msg, sizeof msg,
+                      "%s is installed, but this app needs Desktop Video 12.0 or newer. Install the latest "
+                      "Desktop Video from blackmagicdesign.com/support and restart the computer.",
+                      driver.c_str());
+    } else if (all == 0) {
+        std::snprintf(msg, sizeof msg,
+                      "%s is installed but sees no Blackmagic device. Check that the card or box is connected "
+                      "and shows up in Desktop Video Setup; after installing a card, restart the computer.",
+                      driver.c_str());
+    } else if (inputs == 0) {
+        std::snprintf(msg, sizeof msg,
+                      "%s sees %d device(s), but none with a capture input. In Desktop Video Setup, check the "
+                      "card's profile (connector mapping).",
+                      driver.c_str(), (int)all);
+    } else {
+        std::snprintf(msg, sizeof msg, "%s, %d device(s) with a capture input.", driver.c_str(), (int)inputs);
+    }
+    set_err(buf, buf_len, msg);
+    return all;
 }
 
 extern "C" int32_t dl_device_name(int32_t index, char* buf, int32_t buf_len) {

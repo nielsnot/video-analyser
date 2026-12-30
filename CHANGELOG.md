@@ -5,6 +5,9 @@ for a release from the section with its version number.
 
 ## [Unreleased]
 
+### Added
+- **Why no Blackmagic device is listed:** when no capture device shows up, the app now says why, from the driver's own answer. It reports that Desktop Video is not installed or older than 12.0, that it sees no device, or that no device has a capture input. Settings also shows the installed Desktop Video version. The README now states that Desktop Video 12.0 or newer is needed.
+
 ### Changed
 - **HDR light levels cost less:** MaxCLL and MaxFALL are now measured in the same pass as the scopes instead of a second pass over the frame. With a PQ source and the RGB parade open, one 1080p frame takes about 4 ms less (29 → 25 ms on one core); with only the picture open, about 1–2 ms less. They are still measured on every untouched pixel, whatever the regions, LUT or R 103 filter.
 - **Less memory:** the analyser allocates its waveform and vectorscope buffers when a scope first needs them, instead of all of them at start. With 8 analysis threads that is 0.2 MB instead of 50 MB at start, and 8 MB with the picture and the luma waveform.
