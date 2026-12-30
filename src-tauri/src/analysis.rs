@@ -346,9 +346,9 @@ pub struct LutUse<'a> {
     pub measure: bool,
 }
 
-/// Which products to compute for a frame.
+/// What one frame's analysis computes, derived from a `Request`.
 #[derive(Clone, Copy)]
-struct Wants {
+struct Plan<'a> {
     /// QC luma limits as 10-bit codes: pixels below / above are counted.
     qc_lo: i32,
     qc_hi: i32,
@@ -358,6 +358,8 @@ struct Wants {
     hist: bool,
     rgb: bool,
     chroma: bool,
+    /// Code -> cd/m² table: measure the light levels (HDR source only).
+    nits: Option<&'a [f32]>,
 }
 
 /// Accumulators for one horizontal band of a frame. Bands are analysed in
@@ -377,14 +379,19 @@ struct Band {
     rgb_out: u64,
     /// Pixels that were analysed (all of them, or the selected ones).
     included: u64,
+    /// Brightest pixel (cd/m²) and the sum over all pixels, whole frame.
+    light_peak: f32,
+    light_sum: f64,
 }
 
 impl Band {
     fn new() -> Self {
         Self {
+            // The large planes are allocated the first time they are wanted:
+            // most of the time only a few of them are.
             wfc: Vec::new(),
-            wf: (0..CHANNELS).map(|_| vec![0; WF_COLS * WF_ROWS]).collect(),
-            vec: vec![0; VEC_SIZE * VEC_SIZE],
+            wf: (0..CHANNELS).map(|_| Vec::new()).collect(),
+            vec: Vec::new(),
             hist: vec![0; CHANNELS * HIST_BINS],
             lo: [i32::MAX; CHANNELS],
             hi: [i32::MIN; CHANNELS],
@@ -394,27 +401,25 @@ impl Band {
             over_limit: 0,
             rgb_out: 0,
             included: 0,
+            light_peak: 0.0,
+            light_sum: 0.0,
         }
     }
 
-    fn reset(&mut self, w: &Wants) {
+    fn reset(&mut self, w: &Plan) {
         for (c, buf) in self.wf.iter_mut().enumerate() {
             if w.wf[c] {
-                buf.fill(0);
+                clear_plane(buf, WF_COLS * WF_ROWS);
             }
         }
         if w.vec {
-            self.vec.fill(0);
+            clear_plane(&mut self.vec, VEC_SIZE * VEC_SIZE);
         }
         if w.hist {
             self.hist.fill(0);
         }
         if w.wf_color {
-            if self.wfc.len() != WFC_SIZE * WFC_SIZE * 3 {
-                self.wfc = vec![0; WFC_SIZE * WFC_SIZE * 3];
-            } else {
-                self.wfc.fill(0);
-            }
+            clear_plane(&mut self.wfc, WFC_SIZE * WFC_SIZE * 3);
         }
         self.lo = [i32::MAX; CHANNELS];
         self.hi = [i32::MIN; CHANNELS];
@@ -424,6 +429,8 @@ impl Band {
         self.over_limit = 0;
         self.rgb_out = 0;
         self.included = 0;
+        self.light_peak = 0.0;
+        self.light_sum = 0.0;
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -434,7 +441,7 @@ impl Band {
         width: usize,
         rows: Range<usize>,
         cols: &[usize],
-        w: &Wants,
+        w: &Plan,
         coeffs: &RgbCoeffs,
         sel: &Selector,
         lut: Option<&YccLut>,
@@ -446,7 +453,14 @@ impl Band {
         let mut lcb = vec![0i32; pairs];
         let mut lcr = vec![0i32; pairs];
         // Chroma expanded to one value per pixel (simple, vectorisable loops).
-        let px_chroma = w.chroma || sel.active || lut.is_some();
+        let px_chroma = w.chroma || sel.active || lut.is_some() || w.nits.is_some();
+        // Light levels are measured on the untouched signal of every pixel.
+        // On a plain pass the RGB computed below already is that; otherwise
+        // (selection, measuring LUT, low-pass, or no RGB wanted) they get
+        // their own RGB conversion here.
+        let light_apart = w.nits.is_some() && (sel.active || lut.is_some() || lowpass || !w.rgb);
+        let (mut xr, mut xg, mut xb) =
+            if light_apart { (vec![0i32; width], vec![0i32; width], vec![0i32; width]) } else { (vec![], vec![], vec![]) };
         let (mut pcb, mut pcr) = if px_chroma { (vec![0i32; width], vec![0i32; width]) } else { (vec![], vec![]) };
         // With a selection, the selected pixels of each line are copied into
         // these compact buffers and everything below runs on them.
@@ -466,6 +480,10 @@ impl Band {
                     pcb[x] = lcb[x >> 1];
                     pcr[x] = lcr[x >> 1];
                 }
+            }
+            if light_apart {
+                coeffs.rgb_line(&ly, &pcb, &pcr, &mut xr, &mut xg, &mut xb);
+                add_light(&mut self.light_peak, &mut self.light_sum, &xr, &xg, &xb, w.nits.unwrap_or(&[]));
             }
             if let Some(l) = lut {
                 l.apply_line(&mut ly, &mut pcb, &mut pcr);
@@ -563,6 +581,9 @@ impl Band {
                         as u32;
                 }
                 self.rgb_out += out as u64;
+                if let (Some(nits), false) = (w.nits, light_apart) {
+                    add_light(&mut self.light_peak, &mut self.light_sum, lr, lg, lb, nits);
+                }
                 if w.wf_color {
                     // Colour of the luma trace: the pixels' RGB per (coarser) cell.
                     let wfc = &mut self.wfc;
@@ -593,7 +614,7 @@ impl Band {
     }
 
     /// Add another band's results into this one.
-    fn merge(&mut self, other: &Band, w: &Wants) {
+    fn merge(&mut self, other: &Band, w: &Plan) {
         for c in 0..CHANNELS {
             if w.wf[c] {
                 for (a, b) in self.wf[c].iter_mut().zip(&other.wf[c]) {
@@ -624,7 +645,72 @@ impl Band {
         self.over_limit += other.over_limit;
         self.rgb_out += other.rgb_out;
         self.included += other.included;
+        self.light_peak = self.light_peak.max(other.light_peak);
+        self.light_sum += other.light_sum;
     }
+}
+
+/// What to measure in one frame, and how. Fields have names so that, for
+/// example, the product mask and the sequence number can't be swapped.
+#[derive(Clone, Copy)]
+pub struct Request<'a> {
+    /// Products to compute, a combination of `mask` bits.
+    pub want: u32,
+    pub matrix: Matrix,
+    /// Regions and qualifier limiting the measurements.
+    pub selection: &'a Selection,
+    /// Line plot position, 0 (top) .. 1 (bottom).
+    pub probe: f32,
+    pub lut: Option<LutUse<'a>>,
+    /// Sequence number the products carry.
+    pub seq: u32,
+    /// Measure through a horizontal low-pass filter, as EBU R 103 recommends,
+    /// so one-pixel overshoots on sharp edges don't count as errors.
+    pub lowpass: bool,
+    /// QC luma limits as 10-bit codes (pixels below / above are counted).
+    pub qc_limits: (u16, u16),
+    /// The source's transfer: with PQ or HLG the light levels are measured.
+    pub transfer: Transfer,
+}
+
+static NO_SELECTION: Selection = Selection { shapes: Vec::new(), polygons: Vec::new(), qualifier: None };
+
+impl Default for Request<'_> {
+    fn default() -> Self {
+        Self {
+            want: mask::STATS,
+            matrix: Matrix::Rec709,
+            selection: &NO_SELECTION,
+            probe: 0.5,
+            lut: None,
+            seq: 0,
+            lowpass: false,
+            qc_limits: DEFAULT_QC_LIMITS,
+            transfer: Transfer::Sdr,
+        }
+    }
+}
+
+/// Zero a plane, allocating it the first time.
+fn clear_plane(buf: &mut Vec<u32>, len: usize) {
+    if buf.len() == len {
+        buf.fill(0);
+    } else {
+        *buf = vec![0; len];
+    }
+}
+
+/// Add one line to the light levels: each pixel's largest RGB component in
+/// cd/m² (as MaxCLL and MaxFALL define it).
+fn add_light(peak: &mut f32, sum: &mut f64, r: &[i32], g: &[i32], b: &[i32], nits: &[f32]) {
+    let mut line = 0f32;
+    for x in 0..r.len() {
+        let m = r[x].max(g[x]).max(b[x]).clamp(0, 1023) as usize;
+        let n = nits[m];
+        *peak = peak.max(n);
+        line += n;
+    }
+    *sum += line as f64;
 }
 
 /// Reusable per-frame analyser. Keeps its buffers between frames and spreads
@@ -637,15 +723,8 @@ pub struct FrameAnalyzer {
     width: usize,
     lut: Vec<u8>,
     lut_ref: usize,
-    /// Measure through a horizontal low-pass filter, as EBU R 103 recommends,
-    /// so one-pixel overshoots on sharp edges don't count as errors.
-    pub lowpass: bool,
-    /// QC luma limits as 10-bit codes (pixels below / above are counted).
-    pub qc_limits: (u16, u16),
-    /// The source's transfer: with PQ or HLG the light levels are measured.
-    pub transfer: Transfer,
-    /// Code -> cd/m² table for `transfer`.
-    nits: Option<(Transfer, Vec<f32>)>,
+    /// Code -> cd/m² table for the last HDR transfer measured.
+    nits: Option<(Transfer, Arc<[f32]>)>,
     /// The previous frame's fingerprint and when the picture last changed.
     last_fingerprint: u64,
     changed_at: Option<std::time::Instant>,
@@ -668,9 +747,6 @@ impl FrameAnalyzer {
         Self {
             bands: (0..threads).map(|_| Band::new()).collect(),
             chroma_cache: None,
-            lowpass: false,
-            qc_limits: DEFAULT_QC_LIMITS,
-            transfer: Transfer::Sdr,
             nits: None,
             last_fingerprint: 0,
             changed_at: None,
@@ -682,21 +758,9 @@ impl FrameAnalyzer {
         }
     }
 
-    /// Analyse one v210 frame. `want` is a combination of `mask` bits.
-    #[allow(clippy::too_many_arguments)]
-    pub fn analyze(
-        &mut self,
-        data: &[u8],
-        width: usize,
-        height: usize,
-        row_bytes: usize,
-        want: u32,
-        matrix: Matrix,
-        sel: &Selection,
-        probe: f32,
-        lut: Option<LutUse>,
-        seq: u32,
-    ) -> (FrameStats, Products) {
+    /// Analyse one v210 frame.
+    pub fn analyze(&mut self, data: &[u8], width: usize, height: usize, row_bytes: usize, req: &Request) -> (FrameStats, Products) {
+        let Request { want, matrix, selection: sel, probe, lut, seq, lowpass, qc_limits, transfer } = *req;
         let mut stats = FrameStats { matrix: Some(matrix), ..Default::default() };
         let mut products = Products { seq, width, height, ..Default::default() };
         if width == 0 || height == 0 || row_bytes < width.div_ceil(6) * 16 || data.len() < row_bytes * height {
@@ -712,10 +776,16 @@ impl FrameAnalyzer {
         let hist = want & mask::HISTOGRAM != 0;
         let vec = want & mask::VECTOR != 0;
         let rgb = wf[CH_R] || wf[CH_G] || wf[CH_B] || hist;
-        let (qc_lo, qc_hi) = (self.qc_limits.0 as i32, self.qc_limits.1 as i32);
+        let (qc_lo, qc_hi) = (qc_limits.0 as i32, qc_limits.1 as i32);
         let wf_color = want & mask::WF_COLOR != 0 && wf[CH_Y];
         let rgb = rgb || wf_color;
-        let wants = Wants { qc_lo, qc_hi, wf_color, wf, vec, hist, rgb, chroma: rgb || wf[CH_CB] || wf[CH_CR] || vec };
+        // HDR light levels: code -> cd/m² table, built when the transfer changes.
+        if transfer != Transfer::Sdr && self.nits.as_ref().map(|(t, _)| *t) != Some(transfer) {
+            self.nits = Some((transfer, transfer.nits_table().into()));
+        }
+        let nits_table = if transfer == Transfer::Sdr { None } else { self.nits.as_ref().map(|(_, t)| t.clone()) };
+        let nits = nits_table.as_deref();
+        let wants = Plan { qc_lo, qc_hi, wf_color, wf, vec, hist, rgb, chroma: rgb || wf[CH_CB] || wf[CH_CR] || vec, nits };
         let coeffs = RgbCoeffs::new(matrix);
 
         // Regions and qualifier. The qualifier's chroma table is cached.
@@ -737,7 +807,6 @@ impl FrameAnalyzer {
         let n = self.threads.min(height.div_ceil(64)).max(1);
         let per = height.div_ceil(n);
         let cols = &self.cols;
-        let lowpass = self.lowpass;
         let bands = &mut self.bands[..n];
         for b in bands.iter_mut() {
             b.reset(&wants);
@@ -778,6 +847,9 @@ impl FrameAnalyzer {
         }
         if wants.rgb {
             stats.rgb_outside_r103 = Some(acc.rgb_out);
+        }
+        if wants.nits.is_some() {
+            stats.light = Some((acc.light_peak, (acc.light_sum / (width * height) as f64) as f32));
         }
         products.ranges = stats.ranges;
 
@@ -829,13 +901,6 @@ impl FrameAnalyzer {
             self.changed_at = Some(now);
         }
         stats.frozen_seconds = self.changed_at.map_or(0.0, |t| now.duration_since(t).as_secs_f32());
-        if self.transfer != Transfer::Sdr {
-            if self.nits.as_ref().map(|(t, _)| *t) != Some(self.transfer) {
-                self.nits = Some((self.transfer, self.transfer.nits_table()));
-            }
-            let table = &self.nits.as_ref().unwrap().1;
-            stats.light = Some(light_levels_parallel(data, width, height, row_bytes, matrix, table, self.threads));
-        }
         (stats, products)
     }
 
@@ -941,35 +1006,15 @@ impl Transfer {
 /// MaxFALL). Every pixel counts.
 #[cfg(test)]
 pub fn light_levels(data: &[u8], width: usize, height: usize, row_bytes: usize, matrix: Matrix, nits: &[f32]) -> (f32, f32) {
-    light_levels_parallel(data, width, height, row_bytes, matrix, nits, 1)
-}
-
-/// `light_levels` spread over `threads` bands of lines.
-fn light_levels_parallel(data: &[u8], width: usize, height: usize, row_bytes: usize, matrix: Matrix, nits: &[f32], threads: usize) -> (f32, f32) {
     if width == 0 || height == 0 || data.len() < row_bytes * height || nits.len() < 1024 {
         return (0.0, 0.0);
     }
-    let n = threads.min(height.div_ceil(64)).max(1);
-    let per = height.div_ceil(n);
-    let parts: Vec<(f32, f64)> = if n == 1 {
-        vec![light_rows(data, width, 0..height, row_bytes, matrix, nits)]
-    } else {
-        std::thread::scope(|s| {
-            let handles: Vec<_> = (0..n)
-                .map(|i| {
-                    let rows = (i * per).min(height)..((i + 1) * per).min(height);
-                    s.spawn(move || light_rows(data, width, rows, row_bytes, matrix, nits))
-                })
-                .collect();
-            handles.into_iter().map(|h| h.join().unwrap_or((0.0, 0.0))).collect()
-        })
-    };
-    let peak = parts.iter().fold(0f32, |a, p| a.max(p.0));
-    let sum: f64 = parts.iter().map(|p| p.1).sum();
+    let (peak, sum) = light_rows(data, width, 0..height, row_bytes, matrix, nits);
     (peak, (sum / (width * height) as f64) as f32)
 }
 
 /// Brightest max(R,G,B) and the sum of max(R,G,B) over some lines, in cd/m².
+#[cfg(test)]
 fn light_rows(data: &[u8], width: usize, rows: Range<usize>, row_bytes: usize, matrix: Matrix, nits: &[f32]) -> (f32, f64) {
     let coeffs = RgbCoeffs::new(matrix);
     let pairs = width.div_ceil(2);
@@ -1573,7 +1618,7 @@ mod tests {
         let (w, h) = (1920, 4);
         let (data, rb) = frame_from_fn(w, h, |x, _| (if x < w / 2 { 20 } else { 1000 }, 512, 512));
         let mut a = FrameAnalyzer::new();
-        let (s, p) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &Selection::default(), 0.5, None, 1);
+        let (s, p) = a.analyze(&data, w, h, rb, &Request { want: ALL, ..Default::default() });
         assert_eq!(s.luma.min_code, 20);
         assert_eq!(s.luma.max_code, 1000);
         assert_eq!(s.luma.below_black, (w / 2 * h) as u64);
@@ -1592,7 +1637,7 @@ mod tests {
         let (w, h) = (1280, 2);
         let (data, rb) = frame_from_fn(w, h, |x, _| (if x == w - 1 { 1019 } else { 502 }, 512, 512));
         let mut a = FrameAnalyzer::new();
-        let (s, _) = a.analyze(&data, w, h, rb, mask::STATS, Matrix::Rec709, &Selection::default(), 0.5, None, 1);
+        let (s, _) = a.analyze(&data, w, h, rb, &Request { want: mask::STATS, ..Default::default() });
         assert_eq!(s.luma.total, (w * h) as u64);
         assert_eq!(s.luma.max_code, 1019);
         assert_eq!(s.luma.above_white, 2);
@@ -1619,7 +1664,7 @@ mod tests {
         let (w, h) = (12, 2);
         let (data, rb) = frame_from_fn(w, h, |_, _| (y, cb, cr));
         let mut a = FrameAnalyzer::new();
-        let (s, _) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &Selection::default(), 0.5, None, 1);
+        let (s, _) = a.analyze(&data, w, h, rb, &Request { want: ALL, ..Default::default() });
         assert_eq!(s.rgb_outside_r103, Some((w * h) as u64));
         assert!(s.ranges[CH_R].unwrap().max > R103_HI);
     }
@@ -1630,7 +1675,7 @@ mod tests {
         let (w, h) = (6, 1);
         let (data, rb) = frame_from_fn(w, h, |_, _| (y, cb, cr));
         let mut a = FrameAnalyzer::new();
-        let (_, p) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &Selection::default(), 0.5, None, 1);
+        let (_, p) = a.analyze(&data, w, h, rb, &Request { want: ALL, ..Default::default() });
         let v = p.vectorscope.unwrap();
         assert_eq!(v[(cr as usize >> 2) * VEC_SIZE + (cb as usize >> 2)], 6); // one per pixel
         assert_eq!(v.iter().sum::<u32>(), 6);
@@ -1646,7 +1691,7 @@ mod tests {
         let (w, h) = (1920, 1080);
         let (data, rb) = frame_from_fn(w, h, |_, _| (y, cb, cr));
         let mut a = FrameAnalyzer::new();
-        let (_, p) = a.analyze(&data, w, h, rb, mask::PREVIEW, Matrix::Rec709, &Selection::default(), 0.5, None, 1);
+        let (_, p) = a.analyze(&data, w, h, rb, &Request { want: mask::PREVIEW, ..Default::default() });
         let pv = p.preview.unwrap();
         assert_eq!((pv.width, pv.height), (640, 360));
         let rgb = pv.rgb.as_ref().unwrap();
@@ -1676,7 +1721,7 @@ mod tests {
         let (data, rb) = frame_from_fn(w, h, |x, _| (if x < w / 2 { 64 } else { 940 }, 512, 600));
         let mut a = FrameAnalyzer::new();
         let want = mask::PREVIEW_Y | mask::PREVIEW_C | mask::DETAIL;
-        let (_, p) = a.analyze(&data, w, h, rb, want, Matrix::Rec709, &Selection::default(), 0.5, None, 1);
+        let (_, p) = a.analyze(&data, w, h, rb, &Request { want, ..Default::default() });
         let pv = p.preview.unwrap();
         assert!(pv.rgb.is_none());
         let (pw, ph) = (pv.width, pv.height);
@@ -1699,7 +1744,7 @@ mod tests {
         let (data, rb) = frame_from_fn(w, h, |x, _| (if x < w / 2 { 502 } else { 1000 }, 512, 512));
         let mut a = FrameAnalyzer::new();
         let left = Selection { shapes: vec![Shape { ellipse: false, x0: 0.0, y0: 0.0, x1: 0.5, y1: 1.0 }], polygons: vec![], qualifier: None };
-        let (s, p) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &left, 0.5, None, 1);
+        let (s, p) = a.analyze(&data, w, h, rb, &Request { want: ALL, selection: &left, ..Default::default() });
         assert_eq!(s.luma.total, (w / 2 * h) as u64);
         assert_eq!(s.luma.max_code, 502);
         assert_eq!(s.luma.above_white, 0);
@@ -1711,7 +1756,7 @@ mod tests {
         // Qualifier on luma only: keep the super-white half.
         let q = Qualifier { hue_lo: 0.0, hue_hi: 360.0, sat_lo: 0.0, sat_hi: 150.0, y_lo: 941, y_hi: 1023 };
         let bright = Selection { shapes: vec![], polygons: vec![], qualifier: Some(q) };
-        let (s, _) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &bright, 0.5, None, 2);
+        let (s, _) = a.analyze(&data, w, h, rb, &Request { want: ALL, selection: &bright, ..Default::default() });
         assert_eq!(s.luma.min_code, 1000);
         assert_eq!(s.luma.total, (w / 2 * h) as u64);
     }
@@ -1725,7 +1770,7 @@ mod tests {
         let mut a = FrameAnalyzer::new();
         let left = Selection { shapes: vec![Shape { ellipse: false, x0: 0.0, y0: 0.0, x1: 0.25, y1: 1.0 }], polygons: vec![], qualifier: None };
         let want = mask::PREVIEW_SEL | mask::LINE;
-        let (_, p) = a.analyze(&data, w, h, rb, want, Matrix::Rec709, &left, 0.25, None, 1);
+        let (_, p) = a.analyze(&data, w, h, rb, &Request { want, selection: &left, probe: 0.25, ..Default::default() });
         let sel = p.preview.as_ref().unwrap().selected.as_ref().unwrap();
         assert_eq!(sel.len(), 640 * 360);
         assert_eq!((sel[0], sel[159], sel[161], sel[639]), (1, 1, 0, 0));
@@ -1737,7 +1782,7 @@ mod tests {
         let bytes = p.encode(want);
         assert_eq!(u32::from_le_bytes(bytes[16..20].try_into().unwrap()), 2);
         // Without a selection no mask is sent.
-        let (_, p) = a.analyze(&data, w, h, rb, want, Matrix::Rec709, &Selection::default(), 0.0, None, 2);
+        let (_, p) = a.analyze(&data, w, h, rb, &Request { want, probe: 0.0, ..Default::default() });
         assert!(p.preview.unwrap().selected.is_none());
         assert_eq!(p.line.unwrap().row, 0);
     }
@@ -1760,11 +1805,11 @@ mod tests {
         let want = mask::STATS | mask::PREVIEW_Y;
         let sel = Selection::default();
         let only_view = Some(LutUse { lut: &lut, view: true, measure: false });
-        let (s, p) = a.analyze(&data, w, h, rb, want, Matrix::Rec709, &sel, 0.5, only_view, 1);
+        let (s, p) = a.analyze(&data, w, h, rb, &Request { want, selection: &sel, lut: only_view, ..Default::default() });
         assert_eq!(s.luma.max_code, 64); // measurements untouched
         assert!(p.preview.unwrap().y.unwrap()[0] > 930); // picture shows white
         let only_measure = Some(LutUse { lut: &lut, view: false, measure: true });
-        let (s, p) = a.analyze(&data, w, h, rb, want, Matrix::Rec709, &sel, 0.5, only_measure, 2);
+        let (s, p) = a.analyze(&data, w, h, rb, &Request { want, selection: &sel, lut: only_measure, ..Default::default() });
         assert!(s.luma.min_code > 930); // scopes see white
         assert_eq!(p.preview.unwrap().y.unwrap()[0], 64);
     }
@@ -1777,8 +1822,8 @@ mod tests {
         });
         let mut one = FrameAnalyzer::with_threads(1);
         let mut four = FrameAnalyzer::with_threads(4);
-        let (s1, p1) = one.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &Selection::default(), 0.5, None, 1);
-        let (s4, p4) = four.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &Selection::default(), 0.5, None, 1);
+        let (s1, p1) = one.analyze(&data, w, h, rb, &Request { want: ALL, ..Default::default() });
+        let (s4, p4) = four.analyze(&data, w, h, rb, &Request { want: ALL, ..Default::default() });
         assert_eq!(s1.luma, s4.luma);
         assert_eq!(s1.ranges, s4.ranges);
         assert_eq!(s1.rgb_outside_r103, s4.rgb_outside_r103);
@@ -1845,9 +1890,8 @@ mod tests {
             }
         }
         let mut a = FrameAnalyzer::with_threads(4);
-        a.transfer = Transfer::Pq;
         let sel = Selection::default();
-        let (s1, _) = a.analyze(&frame, w, h, row_bytes, mask::STATS, Matrix::Rec2020, &sel, 0.5, None, 1);
+        let (s1, _) = a.analyze(&frame, w, h, row_bytes, &Request { want: mask::STATS, matrix: Matrix::Rec2020, selection: &sel, transfer: Transfer::Pq, ..Default::default() });
         assert_eq!(s1.blanking, [6, 6, 12, 12]);
         assert_eq!(s1.frozen_seconds, 0.0);
         // Light levels in parallel match the single-threaded result.
@@ -1857,12 +1901,65 @@ mod tests {
         assert!((cll - crate::hdr::pq_nits(0.58) as f32).abs() < 1.0, "{cll}");
         // The same frame again: frozen for a moment.
         std::thread::sleep(std::time::Duration::from_millis(30));
-        let (s2, _) = a.analyze(&frame, w, h, row_bytes, mask::STATS, Matrix::Rec2020, &sel, 0.5, None, 2);
+        let (s2, _) = a.analyze(&frame, w, h, row_bytes, &Request { want: mask::STATS, matrix: Matrix::Rec2020, selection: &sel, transfer: Transfer::Pq, ..Default::default() });
         assert!(s2.frozen_seconds >= 0.02, "{}", s2.frozen_seconds);
         // SDR: no light levels.
-        a.transfer = Transfer::Sdr;
-        let (s3, _) = a.analyze(&frame, w, h, row_bytes, mask::STATS, Matrix::Rec709, &sel, 0.5, None, 3);
+        let (s3, _) = a.analyze(&frame, w, h, row_bytes, &Request { want: mask::STATS, selection: &sel, ..Default::default() });
         assert!(s3.light.is_none());
+    }
+
+    #[test]
+    fn light_levels_ignore_regions_lut_and_lowpass() {
+        // The light levels are measured in the same pass as the scopes, but
+        // always on every untouched pixel: regions, a measuring LUT and the
+        // low-pass filter only change what the scopes see.
+        let (w, h) = (192, 64);
+        let row_bytes = w / 6 * 16;
+        let mut frame = vec![0u8; row_bytes * h];
+        for y in 0..h {
+            for g in 0..w / 6 {
+                let ys: [u16; 6] = std::array::from_fn(|i| (64 + ((g * 6 + i) * 4 + y * 3) % 876) as u16);
+                frame[y * row_bytes + g * 16..y * row_bytes + g * 16 + 16].copy_from_slice(&pack_v210_group(ys));
+            }
+        }
+        let reference = light_levels(&frame, w, h, row_bytes, Matrix::Rec2020, &Transfer::Pq.nits_table());
+        let mut left = Selection::default();
+        left.shapes.push(crate::selection::Shape { x0: 0.0, y0: 0.0, x1: 0.5, y1: 1.0, ellipse: false });
+        let cube = crate::lut::parse_cube("LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n0.5 0.5 0.5\n").unwrap();
+        let table = crate::lut::YccLut::new(&cube, Matrix::Rec2020);
+        let measure = Some(LutUse { lut: &table, view: false, measure: true });
+        let parade = mask::WF[CH_R] | mask::WF[CH_G] | mask::WF[CH_B] | mask::STATS;
+        for threads in [1, 3] {
+            let mut a = FrameAnalyzer::with_threads(threads);
+            for (name, req) in [
+                ("plain, no RGB", Request { want: mask::STATS, ..Default::default() }),
+                ("plain, with RGB", Request { want: parade, ..Default::default() }),
+                ("region", Request { want: parade, selection: &left, ..Default::default() }),
+                ("measuring LUT", Request { want: parade, lut: measure, ..Default::default() }),
+                ("low-pass", Request { want: parade, lowpass: true, ..Default::default() }),
+            ] {
+                let req = Request { matrix: Matrix::Rec2020, transfer: Transfer::Pq, ..req };
+                let (s, _) = a.analyze(&frame, w, h, row_bytes, &req);
+                let (cll, fall) = s.light.expect("PQ measures light");
+                assert!((cll - reference.0).abs() < 1e-3, "{name}, {threads} threads: {cll} vs {}", reference.0);
+                assert!((fall - reference.1).abs() < 1e-3, "{name}, {threads} threads: {fall} vs {}", reference.1);
+            }
+        }
+    }
+
+    #[test]
+    fn planes_are_allocated_only_when_wanted() {
+        let mut a = FrameAnalyzer::with_threads(2);
+        let (w, h) = (384, 96);
+        let (data, rb) = frame_from_fn(w, h, |x, y| (64 + ((x + y) % 800) as u16, 400 + (x % 200) as u16, 600 - (y % 150) as u16));
+        a.analyze(&data, w, h, rb, &Request { want: mask::WF_Y | mask::STATS, ..Default::default() });
+        let allocated: Vec<bool> = a.bands[0].wf.iter().map(|p| !p.is_empty()).collect();
+        assert_eq!(allocated, [true, false, false, false, false, false]);
+        assert!(a.bands[0].vec.is_empty() && a.bands[0].wfc.is_empty());
+        // Wanted later: allocated then, and counted from zero.
+        let (_, p) = a.analyze(&data, w, h, rb, &Request { want: mask::VECTOR | mask::STATS, ..Default::default() });
+        let total: u64 = p.vectorscope.unwrap().iter().map(|&c| c as u64).sum();
+        assert_eq!(total, (w * h) as u64);
     }
 
     #[test]
@@ -1909,7 +2006,7 @@ mod tests {
         }
         let mut a = FrameAnalyzer::with_threads(1);
         let sel = Selection::default();
-        let (_, p) = a.analyze(&frame, w, h, row_bytes, mask::WF_Y | mask::WF_COLOR, Matrix::Rec709, &sel, 0.5, None, 1);
+        let (_, p) = a.analyze(&frame, w, h, row_bytes, &Request { want: mask::WF_Y | mask::WF_COLOR, selection: &sel, ..Default::default() });
         let c = p.wf_color.expect("colour");
         let at = |code: i32, col: usize| {
             let i = ((wf_row(code) >> 1) * WFC_SIZE + (col >> 1)) * 3;
@@ -1920,7 +2017,7 @@ mod tests {
         let (r, g, b) = at(gy as i32, 90 * WF_COLS / w); // the column of pixel 90
         assert!(g > 200 && r < 40 && b < 40, "green cell {r} {g} {b}");
         // Not asked for: not made.
-        let (_, p) = a.analyze(&frame, w, h, row_bytes, mask::WF_Y, Matrix::Rec709, &sel, 0.5, None, 2);
+        let (_, p) = a.analyze(&frame, w, h, row_bytes, &Request { want: mask::WF_Y, selection: &sel, ..Default::default() });
         assert!(p.wf_color.is_none());
     }
 
@@ -1983,7 +2080,7 @@ mod tests {
         let (w, h) = (64, 8);
         let (data, rb) = frame_from_fn(w, h, |_, _| (502, 512, 512));
         let mut a = FrameAnalyzer::new();
-        let (_, p) = a.analyze(&data, w, h, rb, ALL, Matrix::Rec709, &Selection::default(), 0.5, None, 9);
+        let (_, p) = a.analyze(&data, w, h, rb, &Request { want: ALL, seq: 9, ..Default::default() });
         let bytes = p.encode(ALL);
         let rd = |o: usize| u32::from_le_bytes(bytes[o..o + 4].try_into().unwrap());
         assert_eq!(rd(0), FRAME_MAGIC);

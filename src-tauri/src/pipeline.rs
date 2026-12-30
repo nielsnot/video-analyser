@@ -7,7 +7,7 @@
 
 use crate::audio::{AudioMeter, AudioOptions};
 use crate::analysis::{
-    code_to_percent, mask, zoom_crop, FrameAnalyzer, FrameStats, LutUse, MatrixSetting, Products, Transfer,
+    code_to_percent, mask, zoom_crop, FrameAnalyzer, FrameStats, LutUse, MatrixSetting, Products, Request, Transfer,
     DEFAULT_QC_LIMITS,
 };
 use crate::lut::{Cube, TableCache};
@@ -446,11 +446,18 @@ fn run(slot: Arc<Slot>, shared: Arc<Shared>) {
             _ => None,
         };
         let started = std::time::Instant::now();
-        analyzer.lowpass = settings.lowpass;
-        analyzer.qc_limits = settings.qc_limits;
-        analyzer.transfer = settings.transfer;
-        let (stats, mut products) =
-            analyzer.analyze(&frame.data, frame.width, frame.height, frame.row_bytes, want, matrix, &selection, settings.probe, lut, seq);
+        let request = Request {
+            want,
+            matrix,
+            selection: &selection,
+            probe: settings.probe,
+            lut,
+            seq,
+            lowpass: settings.lowpass,
+            qc_limits: settings.qc_limits,
+            transfer: settings.transfer,
+        };
+        let (stats, mut products) = analyzer.analyze(&frame.data, frame.width, frame.height, frame.row_bytes, &request);
         // A sharp cut-out for each window with a zoomed picture panel.
         let view_lut = lut.filter(|l| l.view).map(|l| l.lut);
         products.zooms = zooms
