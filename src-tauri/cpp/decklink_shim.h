@@ -23,6 +23,12 @@ typedef void (*dl_format_cb)(void* user, const char* mode_name, double fps, int3
 // Number of DeckLink devices that have a capture input.
 int32_t dl_device_count(void);
 
+// Checks whether the Desktop Video driver can be reached and writes a short
+// UTF-8 report to `buf`: the driver version, or why it could not be reached.
+// Returns the number of devices (with or without a capture input), or -1 when
+// the driver could not be reached at all.
+int32_t dl_probe(char* buf, int32_t buf_len);
+
 // UTF-8 display name of capture device `index`. Returns 0 on success.
 int32_t dl_device_name(int32_t index, char* buf, int32_t buf_len);
 
